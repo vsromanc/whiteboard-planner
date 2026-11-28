@@ -96,7 +96,7 @@ function guard(fn) {
 }
 
 const server = new McpServer(
-  { name: "whiteboard", version: "0.1.0" },
+  { name: "whiteboard", version: "0.2.0" },
   {
     instructions:
       "Tools for a shared whiteboard in the user's browser. Start with open_board. " +
