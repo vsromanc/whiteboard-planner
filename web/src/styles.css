@@ -72,3 +72,5 @@ button.small.link { border: none; background: none; color: #868e96; text-decorat
 .tapbanner { position: fixed; top: 56px; left: 50%; transform: translateX(-50%); z-index: 25; border: none; border-radius: 999px; padding: 8px 16px; background: #1971c2; color: #fff; font: inherit; font-size: 14px; cursor: pointer; box-shadow: 0 4px 14px rgba(25,113,194,0.35); }
 textarea.live { color: #868e96; }
 .mic { transition: box-shadow 0.12s linear; }
+.vstale { background: #fff4e6; border: 1px solid #ffd8a8; color: #a14d00; border-radius: 8px; padding: 8px 10px; line-height: 1.4; }
+.voicebtn.warn { border-color: #ffa94d; }
