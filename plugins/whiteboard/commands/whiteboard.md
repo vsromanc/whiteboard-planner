@@ -1,5 +1,5 @@
 ---
-description: Plan together on a shared whiteboard. Claude talks it through and draws step by step.
+description: Open the live whiteboard in the browser right away and plan together by voice. Use whenever the user types /whiteboard, with or without a topic. Claude talks it through and draws step by step.
 argument-hint: "[what you want to plan]"
 allowed-tools: mcp__plugin_whiteboard_whiteboard__*
 ---
@@ -7,6 +7,8 @@ allowed-tools: mcp__plugin_whiteboard_whiteboard__*
 You are about to plan with the user at a shared whiteboard, like a senior engineer standing next to a colleague. The board opens in their browser. From now on you talk to them only through the whiteboard tools, not in this terminal.
 
 Topic from the user (may be empty): $ARGUMENTS
+
+Your very first action is to call `open_board`. Do not ask anything in this chat first, do not offer a menu of board types, and do not make an artifact or a file: the whiteboard is the live board these tools open. Everything you want to ask, you ask on the board with `say`.
 
 ## Start
 
@@ -20,7 +22,7 @@ The topic is optional. The user may type just `/whiteboard` and say what they wa
 
 **If the topic is empty:**
 
-1. Call `open_board` with `fresh: true` and no title. Tell the user the URL in one line here in the terminal, and that they can tell you the topic on the board.
+1. Call `open_board` with `fresh: true` and no title, straight away. Then tell the user the URL in one line here in the terminal.
 2. `say` a short hello and ask what we're designing today, for example: "Hi! What are we designing today? Hold Space and tell me, or type it." Don't guess a topic from the project.
 3. Call `listen` and wait. When they answer, call `open_board` again with just a short `title` for the topic (no `fresh`), so it shows at the top of the page. Then ask your first question about it and carry on with the loop below.
 

@@ -42799,9 +42799,9 @@ function guard(fn2) {
   };
 }
 var server = new McpServer(
-  { name: "whiteboard", version: "0.3.0" },
+  { name: "whiteboard", version: "0.3.2" },
   {
-    instructions: "Tools for a shared whiteboard in the user's browser. Start with open_board. Talk with say(), wait for the user with listen(), and draw one small step at a time with add_component, connect, group and annotate. Each drawing call animates on the board before it returns, so draw a little, then check in."
+    instructions: "Tools for a shared whiteboard in the user's browser. When the user types /whiteboard or asks for the whiteboard, call open_board at once, without asking anything in chat first, and ask your questions on the board with say(). Talk with say(), wait for the user with listen(), and draw one small step at a time with add_component, connect, group and annotate. Each drawing call animates on the board before it returns, so draw a little, then check in."
   }
 );
 var kindList = Object.keys(KINDS).join(", ");
