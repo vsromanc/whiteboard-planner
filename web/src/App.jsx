@@ -25,6 +25,7 @@ export default function App() {
   const [voiceName, setVoiceName] = useState(() => ls("wb-voice-name", ""));
   const [handsFree, setHandsFree] = useState(() => ls("wb-handsfree", "0") === "1");
   const [vstatus, setVstatus] = useState(null); // what the server has keys for
+  const [staleServer, setStaleServer] = useState(false); // page is newer than the board server
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [elevenVoices, setElevenVoices] = useState([]);
   const [keyDraft, setKeyDraft] = useState({});
@@ -75,7 +76,11 @@ export default function App() {
   useEffect(() => { localStorage.setItem("wb-voice-name", voiceName); }, [voiceName]);
   useEffect(() => { localStorage.setItem("wb-handsfree", handsFree ? "1" : "0"); }, [handsFree]);
 
-  const loadVoiceStatus = useCallback(() => voiceApi("/api/voice").then(setVstatus).catch(() => {}), []);
+  const loadVoiceStatus = useCallback(() => voiceApi("/api/voice")
+    .then((st) => { setVstatus(st); setStaleServer(false); })
+    // An older board server still running for this conversation serves this
+    // newer page but has no speech API: say how to restart it.
+    .catch((err) => { if (/HTTP 404/.test(err.message)) setStaleServer(true); }), []);
   useEffect(() => { loadVoiceStatus(); }, [loadVoiceStatus]);
   useEffect(() => {
     if (!keys.elevenlabs || !settingsOpen) return;
@@ -582,7 +587,7 @@ export default function App() {
             <option value={2}>fast</option>
           </select>
         </label>
-        <button className="voicebtn" onClick={() => setSettingsOpen((o) => !o)} title="Voice settings">{voiceLabel} ▾</button>
+        <button className={`voicebtn ${staleServer ? "warn" : ""}`} onClick={() => { setSettingsOpen((o) => !o); loadVoiceStatus(); }} title="Voice settings">{voiceLabel}{staleServer ? " ⚠" : ""} ▾</button>
         <button
           className="finish"
           onClick={finish}
@@ -594,6 +599,13 @@ export default function App() {
       </header>
       {settingsOpen && (
         <div className="voicepanel" role="dialog" aria-label="Voice settings">
+          {staleServer && (
+            <div className="vstale">
+              This board is still run by an older copy of the whiteboard plugin, from before voice was added, so ElevenLabs
+              and keys aren't available here. In Claude Code, run <b>/reload-plugins</b> (or <b>/mcp</b> and reconnect
+              whiteboard), then ask Claude to open the board again and use the new tab.
+            </div>
+          )}
           <div className="vrow">
             <label>Claude's voice</label>
             <select value={ttsPick} onChange={(e) => setTtsPick(e.target.value)}>
