@@ -121,7 +121,7 @@ function guard(fn) {
 }
 
 const server = new McpServer(
-  { name: "whiteboard", version: "0.5.0" },
+  { name: "whiteboard", version: "0.6.0" },
   {
     instructions:
       "Tools for a shared whiteboard in the user's browser. When the user types /whiteboard or asks for the whiteboard, call open_board at once, without asking anything in chat first, and ask your questions on the board with say(). " +
@@ -542,19 +542,27 @@ server.registerTool(
 server.registerTool(
   "set_direction",
   {
-    description: "Change the flow direction of the diagram: LR (left to right, default) or TB (top to bottom).",
-    inputSchema: { direction: z.enum(["LR", "TB"]) },
+    description:
+      "Re-lay out the whole drawing. direction: LR (left to right, default), TB (top to bottom), RL or BT. " +
+      "Give root to draw it as a tree: that box on top (for TB) and everything else hanging below it level by level, evenly spaced, whichever way the arrows point. " +
+      "Pass root: '' to go back to a flow. Use reset_positions when the user asks to redraw or tidy up, so boxes you or they moved by hand rejoin the layout.",
+    inputSchema: {
+      direction: z.enum(["LR", "TB", "RL", "BT"]).optional(),
+      root: z.string().optional().describe("Id of the box at the top of the tree; '' to stop drawing it as a tree"),
+      reset_positions: z.boolean().optional().describe("Forget manual placements and drags so the layout places everything afresh"),
+    },
   },
-  guard(async ({ direction }) => {
-    board.direction = direction;
-    return drawStep(`Layout is now ${direction}.`);
+  guard(async (args) => {
+    board.setLayout(args);
+    const mode = board.root ? `a ${board.direction} tree from ${board.root}` : board.direction;
+    return drawStep(`Layout is now ${mode}.\n\n${board.summary()}`);
   }),
 );
 
 server.registerTool(
   "read_board",
   {
-    description: "Get a text summary of everything on the board, including what the user drew themselves.",
+    description: "Get a text summary of everything on the board, with where each thing actually sits in the picture, including what the user drew themselves. Check it before describing the layout to the user.",
     inputSchema: {},
   },
   guard(async () => text(board.summary())),

@@ -72,6 +72,7 @@ This is step 1 of the [build plan](docs/design.md#8-build-plan) plus the typed h
 - Conversation tools: `open_board`, `say`, `listen`, `finish_plan`.
 - Automatic layout with dagre. Claude never deals with coordinates: it marks the boxes the design hangs on as core (drawn bigger and kept in the middle) and minor helpers as detail, and the layout routes arrows apart (two-way pairs included), puts notes right beside their box, and keeps the drawing centred in view.
 - Draws anything the editor can: text, bullet lists, sticky notes, shapes, icons, lines, freehand strokes, images and frames, placed below, above, beside, inside or over anything on the board. It can circle, strike, cross out or tick things, restyle them (colours, fill, stroke, sloppiness, fonts, arrowheads, opacity, layer), move them, and fall back to raw Excalidraw elements.
+- Ask for a tree and it redraws as one: the root on top, one row per level, each parent centred over its children, elbow connectors. Arrows never run through lists, notes or labels, and Claude's view of the board says where each thing actually sits.
 - Finish & send plan wraps up: the board shows a short done screen (or closes) and brings you back to Claude with the plan.
 - Voice: push-to-talk or hands-free, speech-to-text with ElevenLabs Scribe, OpenAI or Deepgram (the board's labels go along as key terms), Claude's voice from ElevenLabs or OpenAI, narrated in step with the drawing and interruptible. The browser's own speech is the free fallback.
 - Not yet: background research subagents.
