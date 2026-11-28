@@ -19,6 +19,8 @@ export default function App() {
   const [voice, setVoice] = useState(() => localStorage.getItem("wb-voice") === "1");
   const [speed, setSpeed] = useState(() => Number(localStorage.getItem("wb-speed") || 1));
   const [draft, setDraft] = useState("");
+  const [recording, setRecording] = useState(false);
+  const [micError, setMicError] = useState("");
 
   const wsRef = useRef(null);
   const animRef = useRef(null);
@@ -30,6 +32,8 @@ export default function App() {
   const chatEndRef = useRef(null);
   const reportTimer = useRef(null);
   const msgKey = useRef(0);
+  const recRef = useRef(null); // {rec, finalText, interim, stopMode}
+  const pressRef = useRef(0);
 
   voiceRef.current = voice;
 
@@ -202,6 +206,96 @@ export default function App() {
     }, 700);
   }, []);
 
+  // ---- push-to-talk (browser speech-to-text) ----------------------------
+  const SpeechRec = typeof window !== "undefined" && (window.SpeechRecognition || window.webkitSpeechRecognition);
+
+  const startTalk = () => {
+    if (recRef.current) return;
+    if (!SpeechRec) { setMicError("Voice input needs Chrome, Edge or Safari. You can still type."); return; }
+    setMicError("");
+    // Talking over Claude interrupts it, like in a real conversation.
+    if (sayRef.current) sayRef.current.finish(true);
+    window.speechSynthesis?.cancel();
+    const rec = new SpeechRec();
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.lang = navigator.language || "en-US";
+    const state = { rec, finalText: "", interim: "", stopMode: null };
+    recRef.current = state;
+    rec.onresult = (ev) => {
+      let interim = "";
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const r = ev.results[i];
+        if (r.isFinal) state.finalText += r[0].transcript;
+        else interim += r[0].transcript;
+      }
+      state.interim = interim;
+      setDraft((state.finalText + interim).trim());
+    };
+    rec.onerror = (ev) => {
+      if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+        setMicError("Microphone access is blocked. Allow it in the address bar, or type instead.");
+        state.stopMode = "cancel";
+      } else if (ev.error === "network") {
+        setMicError("Speech recognition needs an internet connection. You can still type.");
+        state.stopMode = "cancel";
+      }
+    };
+    rec.onend = () => {
+      // Chrome ends a session after a long silence; keep listening until the user stops.
+      if (!state.stopMode) { try { rec.start(); return; } catch { /* fall through */ } }
+      recRef.current = null;
+      setRecording(false);
+      const text = (state.finalText + " " + state.interim).trim();
+      if (state.stopMode === "send" && text) {
+        send({ type: "user_message", text, source: "voice" });
+        setDraft("");
+      } else if (state.stopMode === "cancel") setDraft("");
+    };
+    try { rec.start(); setRecording(true); } catch (err) { recRef.current = null; setMicError(String(err.message || err)); }
+  };
+
+  const stopTalk = (mode = "send") => {
+    const st = recRef.current;
+    if (!st) return;
+    st.stopMode = mode;
+    // Give the recognizer a moment to finalize the last words.
+    setTimeout(() => { try { st.rec.stop(); } catch { /* already stopped */ } }, 350);
+  };
+
+  // Mic button: hold it to talk, or click once to start and again to send.
+  const onMicDown = (e) => {
+    e.preventDefault();
+    if (recRef.current) { stopTalk("send"); pressRef.current = 0; return; }
+    pressRef.current = Date.now();
+    startTalk();
+  };
+  const onMicUp = () => {
+    if (pressRef.current && Date.now() - pressRef.current > 450) stopTalk("send");
+    pressRef.current = 0;
+  };
+
+  // Hold Space anywhere (except while typing) to talk.
+  useEffect(() => {
+    const typing = (el) => el && (el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.isContentEditable);
+    const down = (e) => {
+      if (e.code === "Escape" && recRef.current) { stopTalk("cancel"); return; }
+      if (e.code !== "Space" || typing(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) startTalk();
+    };
+    const up = (e) => {
+      if (e.code !== "Space" || typing(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      stopTalk("send");
+    };
+    window.addEventListener("keydown", down, true);
+    window.addEventListener("keyup", up, true);
+    return () => { window.removeEventListener("keydown", down, true); window.removeEventListener("keyup", up, true); };
+  });
+
   const submit = (e) => {
     e.preventDefault();
     const t = draft.trim();
@@ -218,6 +312,8 @@ export default function App() {
 
   const status = !connected
     ? { text: "Reconnecting to Claude…", cls: "off" }
+    : recording
+      ? { text: "Listening to you…", cls: "rec" }
     : listening
       ? { text: "Your turn", cls: "you" }
       : drawing
@@ -246,7 +342,7 @@ export default function App() {
       <main>
         <div className="board">
           <Excalidraw
-            excalidrawAPI={setApi}
+            excalidrawAPI={(a) => { window.__wbApi = a; setApi(a); }}
             onChange={onBoardChange}
             initialData={{ appState: { viewBackgroundColor: "#ffffff", currentItemFontFamily: 5 } }}
             UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false } }}
@@ -267,15 +363,37 @@ export default function App() {
             )}
             <div ref={chatEndRef} />
           </div>
-          <form onSubmit={submit}>
-            <textarea
-              value={draft}
-              onChange={onDraftChange}
-              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) submit(e); }}
-              placeholder={listening ? "Your turn. Type and press Enter…" : "Type to cut in…"}
-              rows={3}
-              autoFocus
-            />
+          <form onSubmit={submit} className={recording ? "recording" : ""}>
+            <div className="inputrow">
+              <button
+                type="button"
+                className={`mic ${recording ? "on" : ""} ${listening && !recording ? "invite" : ""}`}
+                onPointerDown={onMicDown}
+                onPointerUp={onMicUp}
+                onPointerLeave={onMicUp}
+                title="Hold to talk, or click to start and click again to send"
+                aria-label={recording ? "Stop and send" : "Talk"}
+              >
+                {recording ? "■" : "🎤"}
+              </button>
+              <textarea
+                value={draft}
+                onChange={onDraftChange}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    if (recRef.current) { e.preventDefault(); stopTalk("send"); } else submit(e);
+                  }
+                }}
+                placeholder={recording ? "Listening… release to send" : listening ? "Your turn: hold Space to talk, or type and press Enter" : "Hold Space to talk, or type to cut in…"}
+                rows={3}
+                readOnly={recording}
+              />
+            </div>
+            <div className="hint">
+              {micError || (recording
+                ? "Release Space (or click ■) to send · Esc to cancel"
+                : "Hold Space or the 🎤 to talk · Enter sends typed text")}
+            </div>
           </form>
         </aside>
       </main>

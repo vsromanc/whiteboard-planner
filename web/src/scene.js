@@ -81,7 +81,7 @@ export function buildSkeleton(layout, pins) {
       fillStyle: "solid",
       strokeWidth: 1,
       roughness: 1,
-      label: { text: n.text, fontSize: 16, strokeColor: "#5c3c00" },
+      label: { text: n.text, fontSize: 16, strokeColor: "#5c3c00", textAlign: "left" },
       customData: { wb: "note", key: n.id },
     });
     const target = comps.get(n.target);
@@ -91,10 +91,14 @@ export function buildSkeleton(layout, pins) {
       const a = clipToBox(note, center(target));
       const b = clipToBox(target, center(note));
       sk.push({
-        type: "line",
+        type: "arrow",
         id: `${PREFIX}nl:${n.id}`,
         x: a[0], y: a[1],
-        points: [[0, 0], [b[0] - a[0], b[1] - a[1]]],
+        width: b[0] - a[0], height: b[1] - a[1],
+        start: { id: `${PREFIX}n:${n.id}` },
+        end: { id: `${PREFIX}c:${n.target}` },
+        startArrowhead: null,
+        endArrowhead: null,
         strokeColor: "#f08c00",
         strokeStyle: "dotted",
         strokeWidth: 1,

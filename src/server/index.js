@@ -47,7 +47,7 @@ const hub = new Hub({
       const text = msg.text.trim();
       transcript.push({ who: "user", text, at: Date.now() });
       hub.broadcast({ type: "transcript", entry: transcript.at(-1) });
-      pushInbox({ text });
+      pushInbox({ text, source: msg.source === "voice" ? "spoke" : "typed" });
     } else if (msg.type === "user_board") {
       board.userElements = Array.isArray(msg.elements) ? msg.elements : [];
       board.userSummary = Array.isArray(msg.summary) ? msg.summary : [];
@@ -158,7 +158,7 @@ server.registerTool(
   "listen",
   {
     description:
-      "Wait for the user's next message from the board's chat box, and get any changes they drew on the board since the last listen(). " +
+      "Wait for the user's next message (spoken with push-to-talk or typed in the board's chat box), and get any changes they drew on the board since the last listen(). Spoken messages come from speech-to-text, so read past small transcription errors. " +
       "Blocks until they send something. Call it whenever it is the user's turn.",
     inputSchema: {
       timeout_seconds: z.number().int().min(5).max(1800).optional().describe("Give up waiting after this long (default 600)"),
@@ -181,7 +181,7 @@ server.registerTool(
 
     const parts = [];
     const msgs = inbox.splice(0);
-    if (msgs.length) parts.push(`User (typed): ${msgs.map((m) => m.text).join("\n")}`);
+    for (const m of msgs) parts.push(`User (${m.source || "typed"}): ${m.text}`);
 
     const now = new Map(board.userSummary.map((u) => [u.id, u.desc]));
     const added = [...now].filter(([id]) => !lastSeenUser.has(id)).map(([, d]) => `added ${d}`);
@@ -251,7 +251,7 @@ server.registerTool(
 server.registerTool(
   "annotate",
   {
-    description: "Stick a short note next to a component or group: a tradeoff, an open question, or a number.",
+    description: "Stick a short note next to a component or group: a tradeoff, an open question, or a number. One line, or a few bullet lines each starting with \"- \". Prefer connected boxes over notes for anything structural.",
     inputSchema: {
       target: z.string().describe("Component or group id"),
       text: z.string().describe("One short sentence"),

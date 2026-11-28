@@ -29,6 +29,16 @@ const ctx = await browser.newContext({
   viewport: { width: 1400, height: 850 },
   ...(process.env.RECORD ? { recordVideo: { dir: `${out}/video`, size: { width: 1400, height: 850 } } } : {}),
 });
+// Fake speech recognition so push-to-talk can be tested headless.
+await ctx.addInitScript(() => {
+  window.SpeechRecognition = class {
+    start() {
+      this.stopped = false;
+      setTimeout(() => this.onresult?.({ resultIndex: 0, results: [Object.assign([{ transcript: "can we also show the hashing options" }], { isFinal: true })] }), 200);
+    }
+    stop() { this.stopped = true; setTimeout(() => this.onend?.(), 10); }
+  };
+});
 const page = await ctx.newPage();
 page.on("console", (m) => m.type() === "error" && console.log("PAGE:", m.text()));
 await new Promise((r) => setTimeout(r, 300));
@@ -58,6 +68,31 @@ await call("group", { label: "Backend", members: ["api", "cache", "db"] });
 await call("highlight", { ids: ["cache"] });
 await call("update", { id: "db", label: "URLs (Postgres)" });
 await page.screenshot({ path: `${out}/4.png` });
+
+// Push-to-talk: hold Space, release, and listen() gets the spoken words.
+const heard = call("listen", { timeout_seconds: 30 });
+await page.mouse.click(300, 700);
+await page.keyboard.down("Space");
+await new Promise((r) => setTimeout(r, 900));
+await page.screenshot({ path: `${out}/5-talking.png` });
+await page.keyboard.up("Space");
+console.log(await heard);
+
+// Literal \n in a label, bullet notes, decision diamond wired to options.
+await call("add_component", { id: "codegen", label: "Short code\\ngeneration", kind: "decision", near: "api" });
+await call("connect", { from: "api", to: "codegen" });
+await call("add_component", { id: "hash", label: "Hash + truncate", kind: "generic" });
+await call("connect", { from: "codegen", to: "hash", label: "dedupes, collides", style: "dashed" });
+await call("annotate", { target: "codegen", text: "- A: hash the URL and truncate\n- B: counter ID in base62\n- C: random base62 plus a collision check" });
+await page.screenshot({ path: `${out}/6.png` });
+
+// Drag Claude's API box: its arrows must follow.
+const before = await page.evaluate(() => window.__wbArrow?.());
+console.log("arrow bindings:", await page.evaluate(() => {
+  const api = window.__wbApi;
+  const els = api.getSceneElements();
+  return els.filter((e) => e.type === "arrow").map((e) => `${e.id}: ${e.startBinding?.elementId || "-"} -> ${e.endBinding?.elementId || "-"}`).join("\n");
+}));
 // User draws a box
 await page.mouse.click(700, 760);
 console.log(await call("read_board"));
