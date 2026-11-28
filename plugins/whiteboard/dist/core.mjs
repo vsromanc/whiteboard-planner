@@ -5706,15 +5706,15 @@ var $o = kr;
 
 // src/server/board.js
 var KINDS = {
-  service: { shape: "rectangle", bg: "#a5d8ff", stroke: "#1971c2" },
-  database: { shape: "ellipse", bg: "#b2f2bb", stroke: "#2f9e44" },
-  queue: { shape: "rectangle", bg: "#ffec99", stroke: "#f08c00" },
-  cache: { shape: "rectangle", bg: "#ffc9c9", stroke: "#e03131" },
-  client: { shape: "rectangle", bg: "#e9ecef", stroke: "#495057" },
-  storage: { shape: "ellipse", bg: "#d0bfff", stroke: "#6741d9" },
+  service: { shape: "rectangle", bg: "#d0ebff", stroke: "#1971c2" },
+  database: { shape: "ellipse", bg: "#d3f9d8", stroke: "#2f9e44" },
+  queue: { shape: "rectangle", bg: "#fff3bf", stroke: "#f08c00" },
+  cache: { shape: "rectangle", bg: "#ffe3e3", stroke: "#e03131" },
+  client: { shape: "rectangle", bg: "#f1f3f5", stroke: "#495057" },
+  storage: { shape: "ellipse", bg: "#e5dbff", stroke: "#6741d9" },
   external: { shape: "rectangle", bg: "transparent", stroke: "#495057", dashed: true },
   generic: { shape: "rectangle", bg: "transparent", stroke: "#1e1e1e" },
-  decision: { shape: "diamond", bg: "#fff3bf", stroke: "#f08c00" }
+  decision: { shape: "diamond", bg: "#fff9db", stroke: "#f08c00" }
 };
 var COLORS = {
   black: { stroke: "#1e1e1e", bg: "#e9ecef" },
@@ -5832,7 +5832,7 @@ function wrap(text, max) {
   }
   return out.join("\n");
 }
-var CHAR_W = 11.5;
+var CHAR_W = 13.4;
 var LINE_H = 25;
 var IMPORTANCE = {
   core: { scale: 1.3, font: 26, stroke: 3 },
@@ -5848,16 +5848,16 @@ function sizeFor(label, kind, importance = "normal") {
   const th = lines.length * LINE_H * k;
   const s = imp.scale;
   const shape = (KINDS[kind] || KINDS.generic).shape;
-  if (shape === "diamond") return { w: Math.round(Math.max(180 * s, tw * 2 + 30)), h: Math.round(Math.max(100 * s, th * 2 + 30)) };
-  if (shape === "ellipse") return { w: Math.round(Math.max(160 * s, tw * 1.45 + 30)), h: Math.round(Math.max(80 * s, th * 1.45 + 24)) };
-  return { w: Math.round(Math.max(140 * s, tw + 44 * s)), h: Math.round(Math.max(60 * s, th + 30 * s)) };
+  if (shape === "diamond") return { w: Math.round(Math.max(190 * s, tw * 2 + 40)), h: Math.round(Math.max(110 * s, th * 2 + 40)) };
+  if (shape === "ellipse") return { w: Math.round(Math.max(170 * s, tw * 1.45 + 40)), h: Math.round(Math.max(86 * s, th * 1.45 + 34)) };
+  return { w: Math.round(Math.max(150 * s, tw + 64 * s)), h: Math.round(Math.max(66 * s, th + 40 * s)) };
 }
 function noteSize(text) {
   const lines = String(text).split("\n");
   const longest = Math.max(...lines.map((l) => l.length));
-  return { w: Math.round(Math.max(150, longest * 9.2 + 30)), h: Math.round(lines.length * 21 + 26) };
+  return { w: Math.round(Math.max(160, longest * 10.8 + 36)), h: Math.round(lines.length * 21 + 32) };
 }
-var EDGE_FONT_W = 9;
+var EDGE_FONT_W = 10.8;
 function edgeLabelSize(label) {
   if (!label) return { w: 0, h: 0 };
   const lines = String(label).split("\n");
@@ -5929,7 +5929,7 @@ function centerOn(points, label) {
 }
 function placeRel(a, place, w, h, obstacles) {
   const side = place.side || "below";
-  const gap = place.gap ?? 20;
+  const gap = place.gap ?? 28;
   const al = place.align;
   const ax = al === "start" ? a.x : al === "end" ? a.x + a.w - w : a.x + a.w / 2 - w / 2;
   const ay = al === "start" ? a.y : al === "end" ? a.y + a.h - h : a.y + a.h / 2 - h / 2;
@@ -5940,7 +5940,7 @@ function placeRel(a, place, w, h, obstacles) {
   const at2 = (d) => side === "below" ? { x: ax, y: a.y + a.h + d } : side === "above" ? { x: ax, y: a.y - h - d } : side === "right" ? { x: a.x + a.w + d, y: ay } : { x: a.x - w - d, y: ay };
   for (let k = 0; k < 20; k++) {
     const r = { ...at2(gap + k * 24), w, h };
-    if (!obstacles.some((o) => overlaps(r, o, 8) && !overlaps(o, a, -1))) return r;
+    if (!obstacles.some((o) => overlaps(r, o, 16) && !overlaps(o, a, -1))) return r;
   }
   return at2(gap);
 }
@@ -5956,7 +5956,7 @@ function clipRect(r, p) {
 var textSize = (text, f) => {
   const lines = String(text).split("\n");
   const longest = Math.max(1, ...lines.map((l) => [...l].length));
-  return { w: Math.round(longest * f * 0.58 + 10), h: Math.round(lines.length * f * 1.25 + 6) };
+  return { w: Math.round(longest * f * 0.68 + 12), h: Math.round(lines.length * f * 1.25 + 8) };
 };
 var shapeKind = { rectangle: "generic", ellipse: "database", diamond: "decision" };
 var sizeImportance = { small: "detail", medium: "normal", large: "core", xl: "core" };
@@ -6417,7 +6417,7 @@ ${label}` : label;
   // own row, children evenly spaced, elbow connectors between levels. Works
   // in all four directions. Fills in the graph's node positions and edge
   // routes the same way dagre would.
-  treeLayout(g, { root, links, reversed, blocks, sizes, routed }) {
+  treeLayout(g, { root, links, reversed, blocks, sizes, routed, nodeOf: nodeOfEnd }) {
     const vertical = this.direction === "TB" || this.direction === "BT";
     const nodes = g.nodes().filter((n) => !n.startsWith("grp:"));
     const dims = (n) => {
@@ -6445,8 +6445,12 @@ ${label}` : label;
         }
       }
     }
-    const roots = [root, ...nodes.filter((n) => n !== root && !parent.has(n) && !seen.has(n))];
-    for (const r of roots.slice(1)) {
+    const roots = [root];
+    const pointedAt = new Set(links.map(([a, b]) => reversed(a, b) ? a : b));
+    const unseen = () => nodes.filter((n) => !seen.has(n));
+    while (unseen().length) {
+      const r = unseen().find((n) => !pointedAt.has(n)) || unseen()[0];
+      roots.push(r);
       const q2 = [r];
       seen.add(r);
       while (q2.length) {
@@ -6478,11 +6482,19 @@ ${label}` : label;
     }
     const gapAfter = (d) => {
       const hasLabel = nodes.some((n) => depth.get(n) === d + 1 && parent.has(n) && labelled.has(`${parent.get(n)}|${n}`));
-      return hasLabel ? 110 : 80;
+      return hasLabel ? 150 : 110;
     };
     const rowStart = [0];
     for (let d = 1; d < rowFlow.length; d++) rowStart[d] = rowStart[d - 1] + (rowFlow[d - 1] || 0) + gapAfter(d - 1);
-    const sep = 50;
+    const sep = 90;
+    const gapBetween = (a, b) => {
+      let g2 = sep;
+      for (const e of this.edges.values()) {
+        const ends = [nodeOfEnd(e.from), nodeOfEnd(e.to)];
+        if (e.label && ends.includes(a) && ends.includes(b)) g2 = Math.max(g2, edgeLabelSize(e.label).w + 70);
+      }
+      return g2;
+    };
     const ext = /* @__PURE__ */ new Map();
     const measure = (n) => {
       const dm = dims(n);
@@ -6494,7 +6506,7 @@ ${label}` : label;
         let pos = 0;
         const centres = [];
         ks.forEach((k, i) => {
-          if (i > 0) pos += ext.get(ks[i - 1]).R + sep + ext.get(k).L;
+          if (i > 0) pos += ext.get(ks[i - 1]).R + gapBetween(ks[i - 1], k) + ext.get(k).L;
           centres.push(pos);
         });
         const mid = (centres[0] + centres[centres.length - 1]) / 2;
@@ -6632,7 +6644,7 @@ ${label}` : label;
       for (const it2 of items) {
         if (attachedTo(it2) !== c.id) continue;
         const s = sizes.get(it2.id);
-        const gap = it2.place.gap ?? 16;
+        const gap = it2.place.gap ?? 24;
         const al = it2.place.align;
         const side = sideFor(c.id, it2.place.side);
         const alongX = al === "start" ? 0 : al === "end" ? w - s.w : (w - s.w) / 2;
@@ -6673,14 +6685,14 @@ ${label}` : label;
       blocks.set(c.id, { w: maxX - minX, h: maxY - minY, ox: -minX, oy: -minY, parts });
     }
     const g = new $o.graphlib.Graph({ compound: true, multigraph: true });
-    g.setGraph({ rankdir: this.direction, nodesep: 60, edgesep: 24, ranksep: 70, marginx: 40, marginy: 40 });
+    g.setGraph({ rankdir: this.direction, nodesep: 90, edgesep: 40, ranksep: 100, marginx: 40, marginy: 40 });
     g.setDefaultEdgeLabel(() => ({}));
     for (const c of comps) if (!movedComp(c)) g.setNode(c.id, { width: blocks.get(c.id).w, height: blocks.get(c.id).h });
     for (const it2 of items) if (freeItem(it2)) g.setNode(it2.id, { width: sizes.get(it2.id).w, height: sizes.get(it2.id).h });
     for (const grp of this.groups.values()) {
       const ms = grp.members.filter((m) => g.hasNode(m));
       if (!ms.length) continue;
-      g.setNode(`grp:${grp.id}`, { label: grp.label, paddingTop: 40, paddingLeft: 24, paddingRight: 24, paddingBottom: 24 });
+      g.setNode(`grp:${grp.id}`, { label: grp.label, paddingTop: 56, paddingLeft: 36, paddingRight: 36, paddingBottom: 36 });
       for (const m of ms) g.setParent(m, `grp:${grp.id}`);
     }
     for (const it2 of items) {
@@ -6707,7 +6719,7 @@ ${label}` : label;
       const n = nodeOf(x.near);
       if (n && n !== x.id && g.hasNode(n)) g.setEdge(n, x.id, { weight: 1, minlen: 1 }, `near-${x.id}`);
     }
-    if (root) this.treeLayout(g, { root, links, reversed, blocks, sizes, routed });
+    if (root) this.treeLayout(g, { root, links, reversed, blocks, sizes, routed, nodeOf });
     else $o.layout(g);
     const rects = /* @__PURE__ */ new Map();
     const blockRects = /* @__PURE__ */ new Map();
@@ -6754,7 +6766,7 @@ ${label}` : label;
       pts = centerOn(pts, label);
       edgeRoutes.set(e.id, { pts, label, elbow: !!ge2.elbow });
     }
-    const obstacles = () => [...rects.values()];
+    const obstacles = (self) => [...rects].filter(([id]) => id !== self).map(([, r]) => r);
     const pending = [];
     for (const c of comps) if (movedComp(c)) pending.push({ kind: "comp", x: c });
     for (const it2 of items) if (!rects.has(it2.id) && it2.type !== "raw") pending.push({ kind: "item", x: it2 });
@@ -6762,8 +6774,8 @@ ${label}` : label;
       const grp = this.groups.get(gid);
       const ms = grp.members.map((m) => blockRects.get(m) || rects.get(m)).filter(Boolean);
       if (!ms.length) return null;
-      const x1 = Math.min(...ms.map((m) => m.x)) - 24, y1 = Math.min(...ms.map((m) => m.y)) - 44;
-      const x2 = Math.max(...ms.map((m) => m.x + m.w)) + 24, y2 = Math.max(...ms.map((m) => m.y + m.h)) + 24;
+      const x1 = Math.min(...ms.map((m) => m.x)) - 32, y1 = Math.min(...ms.map((m) => m.y)) - 52;
+      const x2 = Math.max(...ms.map((m) => m.x + m.w)) + 32, y2 = Math.max(...ms.map((m) => m.y + m.h)) + 32;
       return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
     };
     const anchorRect = (id) => rects.get(id) || (this.groups.has(id) ? frameRect(id) : null) || noteRects.get(id) || edgeLabelRect(id);
@@ -6784,19 +6796,24 @@ ${label}` : label;
     for (let pass = 0; pass < 6 && pending.length; pass++) {
       for (let i = 0; i < pending.length; i++) {
         const p = pending[i];
+        if (p.kind === "item" && rects.has(p.x.id)) {
+          pending.splice(i--, 1);
+          continue;
+        }
         const pin = this.pinned.get(p.x.id);
         const place = p.x.place;
         let ar2 = place ? anchorRect(place.anchor) : null;
         if (place && !ar2 && !pin) continue;
         if (p.kind === "comp") {
           const b = blocks.get(p.x.id);
-          const r = pin ? { x: pin.x - b.ox, y: pin.y - b.oy } : placeRel(ar2, place, b.w, b.h, obstacles());
+          const own = /* @__PURE__ */ new Set([p.x.id, ...b.parts.keys()]);
+          const r = pin ? { x: pin.x - b.ox, y: pin.y - b.oy } : placeRel(ar2, place, b.w, b.h, [...rects].filter(([id]) => !own.has(id)).map(([, v]) => v));
           placeBlock(p.x, r.x, r.y);
         } else {
           const s = sizes.get(p.x.id);
           let r;
           if (pin) r = { x: pin.x, y: pin.y };
-          else if (ar2) r = placeRel(ar2, place, s.w, s.h, obstacles());
+          else if (ar2) r = placeRel(ar2, place, s.w, s.h, obstacles(p.x.id));
           else {
             const all = obstacles();
             const maxX = all.length ? Math.max(...all.map((o) => o.x + o.w)) : 40;
@@ -6861,8 +6878,8 @@ ${label}` : label;
     const frames = new Map(liveGroups.map((grp) => {
       const ms = [...tagAlong(grp.id)].map((m) => blockRects.get(m) || rects.get(m)).filter(Boolean);
       for (const it2 of items) if (it2.place?.side === "inside" && it2.place.anchor === grp.id && rects.has(it2.id)) ms.push(rects.get(it2.id));
-      const x1 = Math.min(...ms.map((m) => m.x)) - 24, y1 = Math.min(...ms.map((m) => m.y)) - 44;
-      const x2 = Math.max(...ms.map((m) => m.x + m.w)) + 24, y2 = Math.max(...ms.map((m) => m.y + m.h)) + 24;
+      const x1 = Math.min(...ms.map((m) => m.x)) - 32, y1 = Math.min(...ms.map((m) => m.y)) - 52;
+      const x2 = Math.max(...ms.map((m) => m.x + m.w)) + 32, y2 = Math.max(...ms.map((m) => m.y + m.h)) + 32;
       return [grp.id, { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }];
     }));
     const groupOf = (id) => liveGroups.find((grp) => grp.members.includes(id))?.id;
@@ -6915,7 +6932,7 @@ ${label}` : label;
       if (!e.points) continue;
       for (let i = 1; i < e.points.length; i++) segs.push([e.points[i - 1], e.points[i]]);
     }
-    const gap = 22;
+    const gap = 30;
     const preferBelow = !(this.direction === "TB" || this.direction === "BT");
     const out = [];
     for (const n of this.notes.values()) {
@@ -6940,7 +6957,7 @@ ${label}` : label;
         const f = { x: x1, y: y1, w: Math.max(own.x + own.w, r.x + r.w + 16) - x1, h: Math.max(own.y + own.h, r.y + r.h + 16) - y1 };
         return [...rects].some(([id, c]) => !members.has(id) && overlaps(f, c, 8) && !overlaps(own, c, 0)) || [...frames].some(([gid, g]) => gid !== ownGroup && overlaps(f, g, 8));
       };
-      const blocked = (r) => boxes.some((b) => overlaps(r, b, 14)) || labels.some((b) => overlaps(r, b, 6)) || placed.some((b) => overlaps(r, b, 12)) || [...frames].some(([gid, f]) => gid !== ownGroup && overlaps(r, f, 10)) || segs.some(([p, q2]) => segHitsRect(p, q2, { x: r.x - 6, y: r.y - 6, w: r.w + 12, h: r.h + 12 })) || stretchHits(r);
+      const blocked = (r) => boxes.some((b) => overlaps(r, b, 22)) || labels.some((b) => overlaps(r, b, 6)) || placed.some((b) => overlaps(r, b, 12)) || [...frames].some(([gid, f]) => gid !== ownGroup && overlaps(r, f, 10)) || segs.some(([p, q2]) => segHitsRect(p, q2, { x: r.x - 6, y: r.y - 6, w: r.w + 12, h: r.h + 12 })) || stretchHits(r);
       const cx = t.x + t.w / 2, cy = t.y + t.h / 2;
       const spots = (d) => {
         const below = [[cx - w / 2, t.y + t.h + d], [t.x, t.y + t.h + d], [t.x + t.w - w, t.y + t.h + d]];

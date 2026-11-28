@@ -74,3 +74,14 @@ textarea.live { color: #868e96; }
 .mic { transition: box-shadow 0.12s linear; }
 .vstale { background: #fff4e6; border: 1px solid #ffd8a8; color: #a14d00; border-radius: 8px; padding: 8px 10px; line-height: 1.4; }
 .voicebtn.warn { border-color: #ffa94d; }
+
+/* Quieter chrome around the board. */
+.excalidraw .HintViewer { display: none; }
+.ctl select { border: 1px solid #ced4da; border-radius: 8px; padding: 5px 8px; background: #fff; font: inherit; font-size: 13px; color: #343a40; cursor: pointer; }
+.ctl select:hover { border-color: #adb5bd; }
+header { gap: 12px; }
+.chat.closed { display: none; }
+.chatbtn { border: 1px solid #ced4da; border-radius: 8px; padding: 6px 10px; background: #fff; font: inherit; font-size: 13px; color: #343a40; cursor: pointer; }
+.chatbtn:hover { border-color: #adb5bd; }
+.caption { position: absolute; left: 50%; bottom: 72px; transform: translateX(-50%); max-width: min(640px, 70%); background: rgba(33, 37, 41, 0.86); color: #fff; padding: 8px 14px; border-radius: 10px; font-size: 15px; line-height: 1.4; z-index: 5; pointer-events: none; }
+main { position: relative; }

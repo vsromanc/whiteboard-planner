@@ -112,7 +112,7 @@ export function buildSkeleton(layout, pins) {
       x, y, width: c.w, height: c.h,
       strokeColor: c.highlight ? HIGHLIGHT : c.style.stroke,
       backgroundColor: c.style.bg,
-      fillStyle: "hachure",
+      fillStyle: "solid",
       strokeWidth: c.highlight ? (c.strokeWidth || 2) + 2 : c.strokeWidth || 2,
       strokeStyle: c.style.dashed ? "dashed" : "solid",
       roughness: 1,
