@@ -21,6 +21,10 @@ export default function App() {
   const [draft, setDraft] = useState("");
   const [recording, setRecording] = useState(false);
   const [micError, setMicError] = useState("");
+  const [finishing, setFinishing] = useState(false);
+  const [plan, setPlan] = useState(null); // {plan, files}
+  const [copied, setCopied] = useState(false);
+  const [planSent, setPlanSent] = useState(false);
 
   const wsRef = useRef(null);
   const animRef = useRef(null);
@@ -103,6 +107,7 @@ export default function App() {
     switch (msg.type) {
       case "snapshot": {
         setListening(!!msg.listening);
+        if (!msg.transcript.length) setPlanSent(false);
         if (msg.title) { setTitle(msg.title); document.title = `${msg.title} · Whiteboard`; }
         setMessages(msg.transcript.map((t) => ({ key: ++msgKey.current, who: t.who, text: t.text, shown: t.text.length })));
         enqueue(async () => {
@@ -138,6 +143,11 @@ export default function App() {
         break;
       case "listening":
         setListening(msg.on);
+        break;
+      case "plan":
+        setFinishing(false);
+        setPlan({ plan: msg.plan, files: msg.files });
+        setPlanSent(true);
         break;
       case "title":
         setTitle(msg.title);
@@ -310,8 +320,24 @@ export default function App() {
     if (sayRef.current) sayRef.current.finish(true);
   };
 
+  const finish = () => {
+    if (finishing) return;
+    if (sayRef.current) sayRef.current.finish(true);
+    window.speechSynthesis?.cancel();
+    setFinishing(true);
+    send({ type: "finish" });
+  };
+
+  const copyPlan = async () => {
+    try { await navigator.clipboard.writeText(plan.plan); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* ignore */ }
+  };
+
   const status = !connected
     ? { text: "Reconnecting to Claude…", cls: "off" }
+    : finishing
+      ? { text: "Claude is writing up the plan…", cls: "busy" }
+    : planSent && !listening
+      ? { text: "Plan sent. Continue in your terminal", cls: "you" }
     : recording
       ? { text: "Listening to you…", cls: "rec" }
     : listening
@@ -338,7 +364,31 @@ export default function App() {
         <label className="ctl" title="Read Claude's replies aloud with the browser's voice">
           <input type="checkbox" checked={voice} onChange={(e) => setVoice(e.target.checked)} /> Voice
         </label>
+        <button
+          className="finish"
+          onClick={finish}
+          disabled={!connected || finishing}
+          title="End the session: Claude writes up the plan and hands it back to your Claude Code conversation"
+        >
+          {finishing ? "Writing plan…" : planSent ? "✓ Plan sent" : "✓ Finish & send plan"}
+        </button>
       </header>
+      {plan && (
+        <div className="planwrap" onClick={() => setPlan(null)}>
+          <div className="plan" onClick={(e) => e.stopPropagation()}>
+            <div className="planhead">
+              <div>
+                <div className="plantitle">Plan sent to Claude Code</div>
+                <div className="plansub">It's in your terminal conversation now. Go back there and say “build it”, or ask for changes.</div>
+              </div>
+              <button onClick={copyPlan}>{copied ? "Copied" : "Copy plan"}</button>
+              <button onClick={() => setPlan(null)} aria-label="Close">✕</button>
+            </div>
+            <pre>{plan.plan}</pre>
+            <div className="planfiles">Saved: {Object.values(plan.files || {}).join(" · ")}</div>
+          </div>
+        </div>
+      )}
       <main>
         <div className="board">
           <Excalidraw
@@ -358,7 +408,7 @@ export default function App() {
                 <div className="text">{m.text.slice(0, m.shown)}{m.shown < m.text.length && <span className="caret">▍</span>}</div>
               </div>
             ))}
-            {connected && !listening && !speaking && !drawing && messages.length > 0 && (
+            {connected && !listening && !speaking && !drawing && !planSent && messages.length > 0 && (
               <div className="msg claude thinking"><div className="text"><span>●</span><span>●</span><span>●</span></div></div>
             )}
             <div ref={chatEndRef} />

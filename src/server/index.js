@@ -48,6 +48,10 @@ const hub = new Hub({
       transcript.push({ who: "user", text, at: Date.now() });
       hub.broadcast({ type: "transcript", entry: transcript.at(-1) });
       pushInbox({ text, source: msg.source === "voice" ? "spoke" : "typed" });
+    } else if (msg.type === "finish") {
+      transcript.push({ who: "user", text: "(pressed Finish & send plan)", at: Date.now() });
+      hub.broadcast({ type: "transcript", entry: transcript.at(-1) });
+      pushInbox({ text: "(pressed Finish & send plan)", source: "button", finish: true });
     } else if (msg.type === "user_board") {
       board.userElements = Array.isArray(msg.elements) ? msg.elements : [];
       board.userSummary = Array.isArray(msg.summary) ? msg.summary : [];
@@ -96,7 +100,7 @@ function guard(fn) {
 }
 
 const server = new McpServer(
-  { name: "whiteboard", version: "0.2.0" },
+  { name: "whiteboard", version: "0.3.0" },
   {
     instructions:
       "Tools for a shared whiteboard in the user's browser. Start with open_board. " +
@@ -181,7 +185,12 @@ server.registerTool(
 
     const parts = [];
     const msgs = inbox.splice(0);
-    for (const m of msgs) parts.push(`User (${m.source || "typed"}): ${m.text}`);
+    for (const m of msgs) if (!m.finish) parts.push(`User (${m.source || "typed"}): ${m.text}`);
+    if (msgs.some((m) => m.finish)) {
+      parts.push(
+        "The user pressed the Finish & send plan button. Wrap up now: say() a one-sentence recap, then call finish_plan() with the full written plan. Don't ask more questions first.",
+      );
+    }
 
     const now = new Map(board.userSummary.map((u) => [u.id, u.desc]));
     const added = [...now].filter(([id]) => !lastSeenUser.has(id)).map(([, d]) => `added ${d}`);
@@ -339,32 +348,72 @@ server.registerTool(
   }),
 );
 
+async function saveBoard(p, plan) {
+  await hub.start();
+  const res = await hub.request({ type: "export" }, 30000);
+  if (res.noPage || res.timeout || !res.scene) throw new Error("The board tab is not open, so there is nothing to export. Ask the user to open " + hub.url);
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  const base = path.resolve(process.cwd(), p || path.join("whiteboard", `board-${stamp}`));
+  fs.mkdirSync(path.dirname(base), { recursive: true });
+  const files = { excalidraw: `${base}.excalidraw` };
+  fs.writeFileSync(files.excalidraw, JSON.stringify(res.scene, null, 2));
+  if (res.png) {
+    files.png = `${base}.png`;
+    fs.writeFileSync(files.png, Buffer.from(res.png, "base64"));
+  }
+  const md = transcript.map((t) => `**${t.who === "user" ? "You" : "Claude"}:** ${t.text}`).join("\n\n");
+  files.transcript = `${base}-transcript.md`;
+  fs.writeFileSync(files.transcript, `# Whiteboard session\n\n${md}\n`);
+  if (plan) {
+    files.plan = `${base}-plan.md`;
+    const rel = (f) => path.relative(path.dirname(files.plan), f);
+    const links = [
+      files.png ? `![Board](${rel(files.png)})` : null,
+      `Board: [${path.basename(files.excalidraw)}](${rel(files.excalidraw)}) (open at excalidraw.com) · Transcript: [${path.basename(files.transcript)}](${rel(files.transcript)})`,
+    ].filter(Boolean).join("\n\n");
+    fs.writeFileSync(files.plan, `${plan.trim()}\n\n---\n\n${links}\n`);
+  }
+  return files;
+}
+
 server.registerTool(
   "save_board",
   {
     description:
-      "Save the board as an .excalidraw file and a PNG, plus the chat transcript as Markdown. Use this at the end of a session, before writing up the plan.",
+      "Save the board as an .excalidraw file and a PNG, plus the chat transcript as Markdown, without ending the session.",
     inputSchema: {
       path: z.string().optional().describe("File path without extension (default: whiteboard/board-<timestamp> in the current project)"),
     },
   },
   guard(async ({ path: p }) => {
-    await hub.start();
-    const res = await hub.request({ type: "export" }, 30000);
-    if (res.noPage || res.timeout || !res.scene) return fail("The board tab is not open, so there is nothing to export. Ask the user to open " + hub.url);
-    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    const base = path.resolve(process.cwd(), p || path.join("whiteboard", `board-${stamp}`));
-    fs.mkdirSync(path.dirname(base), { recursive: true });
-    fs.writeFileSync(`${base}.excalidraw`, JSON.stringify(res.scene, null, 2));
-    const written = [`${base}.excalidraw`];
-    if (res.png) {
-      fs.writeFileSync(`${base}.png`, Buffer.from(res.png, "base64"));
-      written.push(`${base}.png`);
-    }
-    const md = transcript.map((t) => `**${t.who === "user" ? "You" : "Claude"}:** ${t.text}`).join("\n\n");
-    fs.writeFileSync(`${base}-transcript.md`, `# Whiteboard session\n\n${md}\n`);
-    written.push(`${base}-transcript.md`);
-    return text(`Saved:\n${written.join("\n")}\n\nBoard summary:\n${board.summary()}`);
+    const files = await saveBoard(p);
+    return text(`Saved:\n${Object.values(files).join("\n")}\n\nBoard summary:\n${board.summary()}`);
+  }),
+);
+
+server.registerTool(
+  "finish_plan",
+  {
+    description:
+      "End the whiteboard session and hand the plan back to this conversation. Saves the board (.excalidraw, .png), the transcript, and your plan as Markdown, " +
+      "and shows the plan on the board page. Call it when the user says they are done or presses Finish & send plan.",
+    inputSchema: {
+      plan: z
+        .string()
+        .describe(
+          "The full plan in Markdown: # title, ## Goal, ## Components (and how they connect), ## Decisions (each with the options considered and why one won), ## Open questions, ## Next steps (concrete build steps in order).",
+        ),
+    },
+  },
+  guard(async ({ plan }) => {
+    const files = await saveBoard(undefined, plan);
+    hub.broadcast({ type: "plan", plan, files });
+    return text(
+      `Plan handed back. Files:\n${Object.values(files).join("\n")}\n\n` +
+        "Now, in this conversation (not with say), show the user the plan in full, link the plan file, and ask whether to start building it. " +
+        "From here on, work normally in the terminal; the board tab stays open for reference.\n\n" +
+        `Board summary:\n${board.summary()}`,
+    );
   }),
 );
 

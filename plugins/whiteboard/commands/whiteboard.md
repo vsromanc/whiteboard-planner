@@ -58,8 +58,15 @@ If `listen` returns "No reply yet", call `listen` again. After three empty waits
 
 ## Finishing
 
-When the user says they're done (for example "let's build it", "that's it", "wrap up"):
+The session ends when the user says they're done (for example "let's build it", "that's it", "wrap up") or presses the **Finish & send plan** button on the board (`listen` tells you when they do).
 
 1. `say` a one-sentence recap and that you're writing it up.
-2. Call `save_board`. It saves the board as `.excalidraw` and `.png` files plus the chat transcript, and returns their paths.
-3. Back in this terminal, write the plan in Markdown: the goal, the components and how they connect, each decision with the options you considered and why you picked one, open questions, and next steps. Link the saved board files. Then ask whether to start building.
+2. Call `finish_plan` with the full plan in Markdown:
+   - `# <title>`
+   - `## Goal`: what we're building and the key numbers or constraints
+   - `## Components`: each box on the board, what it does, and how it connects to the others
+   - `## Decisions`: each decision, the options you considered, which one won and why
+   - `## Open questions`
+   - `## Next steps`: concrete build steps, in order, small enough to start on now
+   `finish_plan` saves the board (`.excalidraw` and `.png`), the transcript and the plan file in `whiteboard/`, and shows the plan on the board page.
+3. Back in this terminal, show the plan in full, link the plan file, and ask whether to start building. From here on, continue the normal conversation in the terminal: the plan is now part of it.
