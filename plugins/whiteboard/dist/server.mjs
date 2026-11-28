@@ -42597,6 +42597,8 @@ var Board = class {
     this.pinned = /* @__PURE__ */ new Map();
     this.highlights = /* @__PURE__ */ new Set();
     this.direction = "LR";
+    this.root = null;
+    this.lastLayout = null;
     this.userElements = [];
     this.userSummary = [];
     this.files = /* @__PURE__ */ new Map();
@@ -42830,6 +42832,7 @@ var Board = class {
         if (c.place?.anchor === x) c.place = void 0;
       }
       this.pinned.delete(x);
+      if (this.root === x) this.root = null;
       this.order.delete(x);
       this.highlights.delete(x);
     };
@@ -42863,6 +42866,15 @@ var Board = class {
     if (this.marks.has(sid)) {
       this.marks.delete(sid);
       return;
+    }
+  }
+  setLayout({ direction, root, reset_positions }) {
+    if (direction) this.direction = direction;
+    if (root !== void 0) this.root = root ? this.must(root, "the root of the tree") : null;
+    if (reset_positions) {
+      for (const c of this.components.values()) c.place = void 0;
+      this.pinned.clear();
+      this.sides.clear();
     }
   }
   // ---- sizes ---------------------------------------------------------------
@@ -43023,6 +43035,149 @@ ${label}` : label;
     }
     return flips;
   }
+  // A tidy tree: each parent centred over its children, every level on its
+  // own row, children evenly spaced, elbow connectors between levels. Works
+  // in all four directions. Fills in the graph's node positions and edge
+  // routes the same way dagre would.
+  treeLayout(g, { root, links, reversed, blocks, sizes, routed }) {
+    const vertical = this.direction === "TB" || this.direction === "BT";
+    const nodes = g.nodes().filter((n) => !n.startsWith("grp:"));
+    const dims = (n) => {
+      const b = blocks.get(n);
+      const s = sizes.get(n);
+      const bw = b ? b.w : s.w, bh = b ? b.h : s.h;
+      const ax = b ? b.ox + s.w / 2 : bw / 2, ay = b ? b.oy + s.h / 2 : bh / 2;
+      return vertical ? { cross: bw, flow: bh, a: ax, boxStart: b ? b.oy : 0, boxEnd: b ? b.oy + s.h : bh } : { cross: bh, flow: bw, a: ay, boxStart: b ? b.ox : 0, boxEnd: b ? b.ox + s.w : bw };
+    };
+    const kids = new Map(nodes.map((n) => [n, []]));
+    const parent = /* @__PURE__ */ new Map();
+    const treeEdges = /* @__PURE__ */ new Set();
+    const seen = /* @__PURE__ */ new Set([root]);
+    const queue = [root];
+    while (queue.length) {
+      const x = queue.shift();
+      for (const [a, b] of links) {
+        const [v, w] = reversed(a, b) ? [b, a] : [a, b];
+        if (v === x && !seen.has(w) && kids.has(w)) {
+          seen.add(w);
+          parent.set(w, x);
+          kids.get(x).push(w);
+          queue.push(w);
+          treeEdges.add(`${v}>${w}`);
+        }
+      }
+    }
+    const roots = [root, ...nodes.filter((n) => n !== root && !parent.has(n) && !seen.has(n))];
+    for (const r of roots.slice(1)) {
+      const q2 = [r];
+      seen.add(r);
+      while (q2.length) {
+        const x = q2.shift();
+        for (const [a, b] of links) {
+          const [v, w] = reversed(a, b) ? [b, a] : [a, b];
+          if (v === x && !seen.has(w) && kids.has(w)) {
+            seen.add(w);
+            parent.set(w, x);
+            kids.get(x).push(w);
+            q2.push(w);
+            treeEdges.add(`${v}>${w}`);
+          }
+        }
+      }
+    }
+    const depth = /* @__PURE__ */ new Map();
+    const setDepth = (n, d) => {
+      depth.set(n, d);
+      for (const k of kids.get(n)) setDepth(k, d + 1);
+    };
+    for (const r of roots) setDepth(r, 0);
+    const labelled = /* @__PURE__ */ new Set();
+    for (const e of this.edges.values()) if (e.label) labelled.add(`${e.from}|${e.to}`), labelled.add(`${e.to}|${e.from}`);
+    const rowFlow = [];
+    for (const n of nodes) {
+      const d = depth.get(n) || 0;
+      rowFlow[d] = Math.max(rowFlow[d] || 0, dims(n).flow);
+    }
+    const gapAfter = (d) => {
+      const hasLabel = nodes.some((n) => depth.get(n) === d + 1 && parent.has(n) && labelled.has(`${parent.get(n)}|${n}`));
+      return hasLabel ? 110 : 80;
+    };
+    const rowStart = [0];
+    for (let d = 1; d < rowFlow.length; d++) rowStart[d] = rowStart[d - 1] + (rowFlow[d - 1] || 0) + gapAfter(d - 1);
+    const sep = 50;
+    const ext = /* @__PURE__ */ new Map();
+    const measure = (n) => {
+      const dm = dims(n);
+      const ks = kids.get(n);
+      const offs = /* @__PURE__ */ new Map();
+      let L = dm.a, R = dm.cross - dm.a;
+      if (ks.length) {
+        ks.forEach(measure);
+        let pos = 0;
+        const centres = [];
+        ks.forEach((k, i) => {
+          if (i > 0) pos += ext.get(ks[i - 1]).R + sep + ext.get(k).L;
+          centres.push(pos);
+        });
+        const mid = (centres[0] + centres[centres.length - 1]) / 2;
+        ks.forEach((k, i) => {
+          const o = centres[i] - mid;
+          offs.set(k, o);
+          L = Math.max(L, -o + ext.get(k).L);
+          R = Math.max(R, o + ext.get(k).R);
+        });
+      }
+      ext.set(n, { L, R, offs });
+    };
+    const centre = /* @__PURE__ */ new Map();
+    const assign = (n, c) => {
+      centre.set(n, c);
+      for (const [k, o] of ext.get(n).offs) assign(k, c + o);
+    };
+    let cursor = 0;
+    for (const r of roots) {
+      measure(r);
+      const e = ext.get(r);
+      assign(r, cursor + e.L);
+      cursor += e.L + e.R + sep * 2;
+    }
+    const sign = this.direction === "BT" || this.direction === "RL" ? -1 : 1;
+    const toXY = (cross, flow) => vertical ? { x: cross, y: sign * flow } : { x: sign * flow, y: cross };
+    for (const n of nodes) {
+      const dm = dims(n);
+      const d = depth.get(n) || 0;
+      const crossStart = centre.get(n) - dm.a;
+      const flowStart = sign > 0 ? rowStart[d] : rowStart[d] + dm.flow;
+      const c = toXY(crossStart + dm.cross / 2, sign > 0 ? flowStart + dm.flow / 2 : flowStart - dm.flow / 2);
+      const node2 = g.node(n);
+      node2.x = c.x;
+      node2.y = c.y;
+    }
+    routed.clear();
+    for (const e of g.edges()) {
+      const v = e.v, w = e.w;
+      if (!treeEdges.has(`${v}>${w}`) || e.name?.startsWith("near-")) continue;
+      const dv = dims(v), dw = dims(w);
+      const pv = rowStart[depth.get(v)] + dv.boxEnd;
+      const cw = rowStart[depth.get(w)] + dw.boxStart;
+      const mid = rowStart[depth.get(w)] - gapAfter(depth.get(v)) / 2;
+      const a = centre.get(v), b = centre.get(w);
+      const label = this.edges.get(e.name)?.label;
+      const lp = toXY(b, label ? (mid + cw) / 2 + 6 : (mid + cw) / 2);
+      const pts = [toXY(a, pv), toXY(a, mid), toXY(b, mid), lp, toXY(b, cw)].filter((p, i, arr) => i === 0 || Math.hypot(p.x - arr[i - 1].x, p.y - arr[i - 1].y) > 1);
+      const ge2 = g.edge(e);
+      ge2.points = pts;
+      ge2.elbow = true;
+      if (label) {
+        ge2.x = lp.x;
+        ge2.y = lp.y;
+      } else {
+        delete ge2.x;
+        delete ge2.y;
+      }
+      routed.set(e.name, [v, w]);
+    }
+  }
   layout() {
     const comps = [...this.components.values()];
     const items = [...this.items.values()];
@@ -43033,6 +43188,63 @@ ${label}` : label;
     const sizes = /* @__PURE__ */ new Map();
     for (const c of comps) sizes.set(c.id, this.componentSize(c));
     for (const it2 of items) sizes.set(it2.id, this.itemSize(it2));
+    const nodeOf = (id) => {
+      if (this.components.has(id)) return movedComp(this.components.get(id)) ? null : id;
+      const it2 = this.items.get(id);
+      if (!it2) return null;
+      if (freeItem(it2)) return id;
+      const a = attachedTo(it2);
+      if (a && !movedComp(this.components.get(a))) return a;
+      return null;
+    };
+    const cores = new Set(this.coreIds());
+    const links = [];
+    for (const e of this.edges.values()) {
+      const a = nodeOf(e.from), b = nodeOf(e.to);
+      if (!a || !b || a === b) continue;
+      links.push([a, b]);
+    }
+    const pairKey = (a, b) => a < b ? `${a}|${b}` : `${b}|${a}`;
+    const depth = /* @__PURE__ */ new Map();
+    const root = this.root && nodeOf(this.root);
+    if (root) {
+      depth.set(root, 0);
+      const queue = [root];
+      while (queue.length) {
+        const x = queue.shift();
+        for (const [a, b] of links) {
+          const y = a === x ? b : b === x ? a : null;
+          if (y && !depth.has(y)) {
+            depth.set(y, depth.get(x) + 1);
+            queue.push(y);
+          }
+        }
+      }
+    }
+    const flowMode = !root && (this.direction === "LR" || this.direction === "RL");
+    const flips = flowMode ? this.hubFlips(links, cores) : /* @__PURE__ */ new Set();
+    const reversed = (a, b) => root && depth.has(a) && depth.has(b) ? depth.get(a) > depth.get(b) : flips.has(pairKey(a, b));
+    const busy = /* @__PURE__ */ new Map();
+    for (const [a, b] of links) {
+      const [v, w] = reversed(a, b) ? [b, a] : [a, b];
+      if (!busy.has(v)) busy.set(v, /* @__PURE__ */ new Set());
+      if (!busy.has(w)) busy.set(w, /* @__PURE__ */ new Set());
+      busy.get(v).add("out");
+      busy.get(w).add("in");
+    }
+    const vertical = this.direction === "TB" || this.direction === "BT";
+    const flowSide = {
+      LR: { in: "left", out: "right" },
+      RL: { in: "right", out: "left" },
+      TB: { in: "above", out: "below" },
+      BT: { in: "below", out: "above" }
+    }[this.direction];
+    const crossSide = vertical ? "right" : "below";
+    const sideFor = (compId, side) => {
+      const b = busy.get(compId);
+      if (b && (side === flowSide.in && b.has("in") || side === flowSide.out && b.has("out"))) return crossSide;
+      return side;
+    };
     const blocks = /* @__PURE__ */ new Map();
     for (const c of comps) {
       const { w, h } = sizes.get(c.id);
@@ -43044,24 +43256,25 @@ ${label}` : label;
         const s = sizes.get(it2.id);
         const gap = it2.place.gap ?? 16;
         const al = it2.place.align;
+        const side = sideFor(c.id, it2.place.side);
         const alongX = al === "start" ? 0 : al === "end" ? w - s.w : (w - s.w) / 2;
         const alongY = al === "start" ? 0 : al === "end" ? h - s.h : (h - s.h) / 2;
         let rx, ry;
-        if (it2.place.side === "below") {
+        if (side === "below") {
           rx = alongX;
           ry = stack.below + gap;
           stack.below = ry + s.h;
-        } else if (it2.place.side === "above") {
+        } else if (side === "above") {
           rx = alongX;
           ry = stack.above - gap - s.h;
           stack.above = ry;
-        } else if (it2.place.side === "right") {
+        } else if (side === "right") {
           rx = stack.right + gap;
-          ry = alongY;
+          ry = vertical ? 0 : alongY;
           stack.right = rx + s.w;
         } else {
           rx = stack.left - gap - s.w;
-          ry = alongY;
+          ry = vertical ? 0 : alongY;
           stack.left = rx;
         }
         parts.set(it2.id, { rx: Math.round(rx), ry: Math.round(ry) });
@@ -43070,21 +43283,20 @@ ${label}` : label;
         maxX = Math.max(maxX, rx + s.w);
         maxY = Math.max(maxY, ry + s.h);
       }
+      if (!root && vertical) {
+        const e = Math.max(-minX, maxX - w);
+        minX = -e;
+        maxX = w + e;
+      } else if (!root) {
+        const e = Math.max(-minY, maxY - h);
+        minY = -e;
+        maxY = h + e;
+      }
       blocks.set(c.id, { w: maxX - minX, h: maxY - minY, ox: -minX, oy: -minY, parts });
     }
-    const nodeOf = (id) => {
-      if (this.components.has(id)) return movedComp(this.components.get(id)) ? null : id;
-      const it2 = this.items.get(id);
-      if (!it2) return null;
-      if (freeItem(it2)) return id;
-      const a = attachedTo(it2);
-      if (a && !movedComp(this.components.get(a))) return a;
-      return null;
-    };
     const g = new $o.graphlib.Graph({ compound: true, multigraph: true });
     g.setGraph({ rankdir: this.direction, nodesep: 60, edgesep: 24, ranksep: 70, marginx: 40, marginy: 40 });
     g.setDefaultEdgeLabel(() => ({}));
-    const cores = new Set(this.coreIds());
     for (const c of comps) if (!movedComp(c)) g.setNode(c.id, { width: blocks.get(c.id).w, height: blocks.get(c.id).h });
     for (const it2 of items) if (freeItem(it2)) g.setNode(it2.id, { width: sizes.get(it2.id).w, height: sizes.get(it2.id).h });
     for (const grp of this.groups.values()) {
@@ -43096,19 +43308,11 @@ ${label}` : label;
     for (const it2 of items) {
       if (freeItem(it2) && it2.place?.side === "inside" && g.hasNode(`grp:${it2.place.anchor}`)) g.setParent(it2.id, `grp:${it2.place.anchor}`);
     }
-    const links = [];
     const routed = /* @__PURE__ */ new Map();
     for (const e of this.edges.values()) {
       const a = nodeOf(e.from), b = nodeOf(e.to);
       if (!a || !b || a === b) continue;
-      links.push([a, b]);
-    }
-    const flips = this.hubFlips(links, cores);
-    const pairKey = (a, b) => a < b ? `${a}|${b}` : `${b}|${a}`;
-    for (const e of this.edges.values()) {
-      const a = nodeOf(e.from), b = nodeOf(e.to);
-      if (!a || !b || a === b) continue;
-      const rev = flips.has(pairKey(a, b));
+      const rev = reversed(a, b);
       const { w, h } = edgeLabelSize(e.label);
       const weight = cores.has(a) || cores.has(b) ? 3 : 2;
       const [v, wv] = rev ? [b, a] : [a, b];
@@ -43125,7 +43329,8 @@ ${label}` : label;
       const n = nodeOf(x.near);
       if (n && n !== x.id && g.hasNode(n)) g.setEdge(n, x.id, { weight: 1, minlen: 1 }, `near-${x.id}`);
     }
-    $o.layout(g);
+    if (root) this.treeLayout(g, { root, links, reversed, blocks, sizes, routed });
+    else $o.layout(g);
     const rects = /* @__PURE__ */ new Map();
     const blockRects = /* @__PURE__ */ new Map();
     const placeBlock = (c, bx, by) => {
@@ -43169,7 +43374,7 @@ ${label}` : label;
       if (d1 < d0) pts.reverse();
       const label = e.label && ge2.x != null ? { x: Math.round(ge2.x), y: Math.round(ge2.y) } : null;
       pts = centerOn(pts, label);
-      edgeRoutes.set(e.id, { pts, label });
+      edgeRoutes.set(e.id, { pts, label, elbow: !!ge2.elbow });
     }
     const obstacles = () => [...rects.values()];
     const pending = [];
@@ -43256,7 +43461,7 @@ ${label}` : label;
         pts[pts.length - 1] = clipRect(b, pts[pts.length - 2]);
       }
       const label = route.label;
-      return { ...e, points: pts, labelBox: label ? (({ w, h }) => ({ x: label.x - w / 2, y: label.y - h / 2, w, h }))(edgeLabelSize(e.label)) : null };
+      return { ...e, points: pts, elbow: route.elbow, labelBox: label ? (({ w, h }) => ({ x: label.x - w / 2, y: label.y - h / 2, w, h }))(edgeLabelSize(e.label)) : null };
     });
     const liveGroups = [...this.groups.values()].filter((grp) => grp.members.some((m) => rects.has(m)));
     const tagAlong = (gid) => {
@@ -43307,9 +43512,10 @@ ${label}` : label;
       const r = anchorRect(m.target) || noteRects.get(m.target);
       return r ? { ...m, x: r.x, y: r.y, w: r.w, h: r.h } : null;
     }).filter(Boolean);
-    return {
+    return this.lastLayout = {
       rev: ++this.rev,
       direction: this.direction,
+      root: this.root,
       components,
       edges,
       groups,
@@ -43332,7 +43538,7 @@ ${label}` : label;
       for (let i = 1; i < e.points.length; i++) segs.push([e.points[i - 1], e.points[i]]);
     }
     const gap = 22;
-    const preferBelow = this.direction === "LR";
+    const preferBelow = !(this.direction === "TB" || this.direction === "BT");
     const out = [];
     for (const n of this.notes.values()) {
       const { w, h } = noteSize(n.text);
@@ -43422,6 +43628,24 @@ ${label}` : label;
     if (this.marks.size) {
       lines.push("Marks:");
       for (const m of this.marks.values()) lines.push(`- ${m.mark} on ${m.target}`);
+    }
+    const L = this.layout();
+    const placed = [
+      ...L.components.map((c) => ({ id: c.id, x: c.x, y: c.y, w: c.w, h: c.h })),
+      ...L.items.map((i) => ({ id: i.id, x: i.x, y: i.y, w: i.w, h: i.h })),
+      ...L.notes.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: n.h }))
+    ].filter((r) => [r.x, r.y, r.w, r.h].every(Number.isFinite));
+    if (placed.length) {
+      const x1 = Math.min(...placed.map((r) => r.x)), x2 = Math.max(...placed.map((r) => r.x + r.w));
+      const y1 = Math.min(...placed.map((r) => r.y)), y2 = Math.max(...placed.map((r) => r.y + r.h));
+      const third = (v, a, b, names) => b - a < 1 ? names[1] : names[Math.min(2, Math.floor((v - a) / (b - a) * 3))];
+      const mode = this.root ? `a tree hanging ${{ TB: "down", BT: "up", LR: "right", RL: "left" }[this.direction]} from ${this.root}` : `flowing ${{ LR: "left to right", RL: "right to left", TB: "top to bottom", BT: "bottom to top" }[this.direction]}`;
+      lines.push(`Where things are, as drawn (layout: ${mode}; x grows right, y grows down):`);
+      for (const r of placed) {
+        const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+        const row = third(cy, y1, y2, ["top", "middle", "bottom"]), col = third(cx, x1, x2, ["left", "centre", "right"]);
+        lines.push(`- ${r.id}: ${row === "middle" && col === "centre" ? "centre" : `${row} ${col}`} (x ${Math.round(r.x - x1)}, y ${Math.round(r.y - y1)}, ${Math.round(r.w)}x${Math.round(r.h)})`);
+      }
     }
     if (this.userSummary.length) {
       lines.push("Drawn by the user:");
@@ -44096,7 +44320,7 @@ function guard(fn2) {
   };
 }
 var server = new McpServer(
-  { name: "whiteboard", version: "0.5.0" },
+  { name: "whiteboard", version: "0.6.0" },
   {
     instructions: "Tools for a shared whiteboard in the user's browser. When the user types /whiteboard or asks for the whiteboard, call open_board at once, without asking anything in chat first, and ask your questions on the board with say(). Talk with say(), wait for the user with listen(), and draw one small step at a time with add_component, draw, connect, group and annotate. You can draw anything a person could draw in the editor (text, lists, shapes, icons, lines, freehand, images, frames, any style), placed relative to anything, so never tell the user you can't draw something. Each drawing call animates on the board before it returns, so draw a little, then check in."
   }
@@ -44480,18 +44704,25 @@ server.registerTool(
 server.registerTool(
   "set_direction",
   {
-    description: "Change the flow direction of the diagram: LR (left to right, default) or TB (top to bottom).",
-    inputSchema: { direction: external_exports.enum(["LR", "TB"]) }
+    description: "Re-lay out the whole drawing. direction: LR (left to right, default), TB (top to bottom), RL or BT. Give root to draw it as a tree: that box on top (for TB) and everything else hanging below it level by level, evenly spaced, whichever way the arrows point. Pass root: '' to go back to a flow. Use reset_positions when the user asks to redraw or tidy up, so boxes you or they moved by hand rejoin the layout.",
+    inputSchema: {
+      direction: external_exports.enum(["LR", "TB", "RL", "BT"]).optional(),
+      root: external_exports.string().optional().describe("Id of the box at the top of the tree; '' to stop drawing it as a tree"),
+      reset_positions: external_exports.boolean().optional().describe("Forget manual placements and drags so the layout places everything afresh")
+    }
   },
-  guard(async ({ direction }) => {
-    board.direction = direction;
-    return drawStep(`Layout is now ${direction}.`);
+  guard(async (args) => {
+    board.setLayout(args);
+    const mode = board.root ? `a ${board.direction} tree from ${board.root}` : board.direction;
+    return drawStep(`Layout is now ${mode}.
+
+${board.summary()}`);
   })
 );
 server.registerTool(
   "read_board",
   {
-    description: "Get a text summary of everything on the board, including what the user drew themselves.",
+    description: "Get a text summary of everything on the board, with where each thing actually sits in the picture, including what the user drew themselves. Check it before describing the layout to the user.",
     inputSchema: {}
   },
   guard(async () => text(board.summary()))

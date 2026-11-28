@@ -257,6 +257,8 @@ export class Board {
     this.pinned = new Map(); // id -> {x,y} positions the user dragged by hand
     this.highlights = new Set();
     this.direction = "LR";
+    this.root = null; // when set, the drawing is laid out as a tree hanging from this box
+    this.lastLayout = null;
     this.userElements = []; // raw Excalidraw elements the user drew
     this.userSummary = []; // [{id, desc}]
     this.files = new Map(); // fileId -> {id, mimeType, dataURL} for images
@@ -493,6 +495,7 @@ export class Board {
         if (c.place?.anchor === x) c.place = undefined;
       }
       this.pinned.delete(x);
+      if (this.root === x) this.root = null;
       this.order.delete(x);
       this.highlights.delete(x);
     };
@@ -513,6 +516,16 @@ export class Board {
     if (this.notes.has(sid)) { this.notes.delete(sid); dropRefs(sid); return; }
     if (this.edges.has(sid)) { this.edges.delete(sid); return; }
     if (this.marks.has(sid)) { this.marks.delete(sid); return; }
+  }
+
+  setLayout({ direction, root, reset_positions }) {
+    if (direction) this.direction = direction;
+    if (root !== undefined) this.root = root ? this.must(root, "the root of the tree") : null;
+    if (reset_positions) {
+      for (const c of this.components.values()) c.place = undefined;
+      this.pinned.clear();
+      this.sides.clear();
+    }
   }
 
   // ---- sizes ---------------------------------------------------------------
@@ -663,6 +676,141 @@ export class Board {
     return flips;
   }
 
+  // A tidy tree: each parent centred over its children, every level on its
+  // own row, children evenly spaced, elbow connectors between levels. Works
+  // in all four directions. Fills in the graph's node positions and edge
+  // routes the same way dagre would.
+  treeLayout(g, { root, links, reversed, blocks, sizes, routed }) {
+    const vertical = this.direction === "TB" || this.direction === "BT";
+    const nodes = g.nodes().filter((n) => !n.startsWith("grp:"));
+    const dims = (n) => {
+      const b = blocks.get(n);
+      const s = sizes.get(n);
+      // Block size, and where the box's centre sits inside it.
+      const bw = b ? b.w : s.w, bh = b ? b.h : s.h;
+      const ax = b ? b.ox + s.w / 2 : bw / 2, ay = b ? b.oy + s.h / 2 : bh / 2;
+      return vertical
+        ? { cross: bw, flow: bh, a: ax, boxStart: b ? b.oy : 0, boxEnd: b ? b.oy + s.h : bh }
+        : { cross: bh, flow: bw, a: ay, boxStart: b ? b.ox : 0, boxEnd: b ? b.ox + s.w : bw };
+    };
+    const kids = new Map(nodes.map((n) => [n, []]));
+    const parent = new Map();
+    const treeEdges = new Set();
+    const seen = new Set([root]);
+    const queue = [root];
+    while (queue.length) {
+      const x = queue.shift();
+      for (const [a, b] of links) {
+        const [v, w] = reversed(a, b) ? [b, a] : [a, b];
+        if (v === x && !seen.has(w) && kids.has(w)) { seen.add(w); parent.set(w, x); kids.get(x).push(w); queue.push(w); treeEdges.add(`${v}>${w}`); }
+      }
+    }
+    // Anything not reachable from the root starts its own small tree.
+    const roots = [root, ...nodes.filter((n) => n !== root && !parent.has(n) && !seen.has(n))];
+    for (const r of roots.slice(1)) {
+      const q = [r]; seen.add(r);
+      while (q.length) {
+        const x = q.shift();
+        for (const [a, b] of links) {
+          const [v, w] = reversed(a, b) ? [b, a] : [a, b];
+          if (v === x && !seen.has(w) && kids.has(w)) { seen.add(w); parent.set(w, x); kids.get(x).push(w); q.push(w); treeEdges.add(`${v}>${w}`); }
+        }
+      }
+    }
+    const depth = new Map();
+    const setDepth = (n, d) => { depth.set(n, d); for (const k of kids.get(n)) setDepth(k, d + 1); };
+    for (const r of roots) setDepth(r, 0);
+
+    // Rows: one per level, as deep as its deepest block, with room between
+    // rows for the connectors and their labels.
+    const labelled = new Set();
+    for (const e of this.edges.values()) if (e.label) labelled.add(`${e.from}|${e.to}`), labelled.add(`${e.to}|${e.from}`);
+    const rowFlow = [];
+    for (const n of nodes) {
+      const d = depth.get(n) || 0;
+      rowFlow[d] = Math.max(rowFlow[d] || 0, dims(n).flow);
+    }
+    const gapAfter = (d) => {
+      const hasLabel = nodes.some((n) => depth.get(n) === d + 1 && parent.has(n) && labelled.has(`${parent.get(n)}|${n}`));
+      return hasLabel ? 110 : 80;
+    };
+    const rowStart = [0];
+    for (let d = 1; d < rowFlow.length; d++) rowStart[d] = rowStart[d - 1] + (rowFlow[d - 1] || 0) + gapAfter(d - 1);
+
+    // Subtree extents across the flow, measured from the box's centre line.
+    const sep = 50;
+    const ext = new Map(); // n -> {L, R, offs: Map child -> offset}
+    const measure = (n) => {
+      const dm = dims(n);
+      const ks = kids.get(n);
+      const offs = new Map();
+      let L = dm.a, R = dm.cross - dm.a;
+      if (ks.length) {
+        ks.forEach(measure);
+        let pos = 0;
+        const centres = [];
+        ks.forEach((k, i) => {
+          if (i > 0) pos += ext.get(ks[i - 1]).R + sep + ext.get(k).L;
+          centres.push(pos);
+        });
+        const mid = (centres[0] + centres[centres.length - 1]) / 2;
+        ks.forEach((k, i) => {
+          const o = centres[i] - mid;
+          offs.set(k, o);
+          L = Math.max(L, -o + ext.get(k).L);
+          R = Math.max(R, o + ext.get(k).R);
+        });
+      }
+      ext.set(n, { L, R, offs });
+    };
+    const centre = new Map(); // n -> cross coordinate of the box centre line
+    const assign = (n, c) => {
+      centre.set(n, c);
+      for (const [k, o] of ext.get(n).offs) assign(k, c + o);
+    };
+    let cursor = 0;
+    for (const r of roots) {
+      measure(r);
+      const e = ext.get(r);
+      assign(r, cursor + e.L);
+      cursor += e.L + e.R + sep * 2;
+    }
+
+    // Generic (cross, flow) -> board (x, y).
+    const sign = this.direction === "BT" || this.direction === "RL" ? -1 : 1;
+    const toXY = (cross, flow) => (vertical ? { x: cross, y: sign * flow } : { x: sign * flow, y: cross });
+    for (const n of nodes) {
+      const dm = dims(n);
+      const d = depth.get(n) || 0;
+      const crossStart = centre.get(n) - dm.a;
+      const flowStart = sign > 0 ? rowStart[d] : rowStart[d] + dm.flow;
+      const c = toXY(crossStart + dm.cross / 2, sign > 0 ? flowStart + dm.flow / 2 : flowStart - dm.flow / 2);
+      const node = g.node(n);
+      node.x = c.x; node.y = c.y;
+    }
+
+    // Elbow connectors along the tree; other links are drawn straight.
+    routed.clear();
+    for (const e of g.edges()) {
+      const v = e.v, w = e.w;
+      if (!treeEdges.has(`${v}>${w}`) || e.name?.startsWith("near-")) continue;
+      const dv = dims(v), dw = dims(w);
+      const pv = rowStart[depth.get(v)] + dv.boxEnd;
+      const cw = rowStart[depth.get(w)] + dw.boxStart;
+      const mid = rowStart[depth.get(w)] - gapAfter(depth.get(v)) / 2;
+      const a = centre.get(v), b = centre.get(w);
+      const label = this.edges.get(e.name)?.label;
+      const lp = toXY(b, label ? (mid + cw) / 2 + 6 : (mid + cw) / 2);
+      const pts = [toXY(a, pv), toXY(a, mid), toXY(b, mid), lp, toXY(b, cw)]
+        .filter((p, i, arr) => i === 0 || Math.hypot(p.x - arr[i - 1].x, p.y - arr[i - 1].y) > 1);
+      const ge = g.edge(e);
+      ge.points = pts;
+      ge.elbow = true;
+      if (label) { ge.x = lp.x; ge.y = lp.y; } else { delete ge.x; delete ge.y; }
+      routed.set(e.name, [v, w]);
+    }
+  }
+
   layout() {
     const comps = [...this.components.values()];
     const items = [...this.items.values()];
@@ -682,6 +830,66 @@ export class Board {
     for (const c of comps) sizes.set(c.id, this.componentSize(c));
     for (const it of items) sizes.set(it.id, this.itemSize(it));
 
+    // Which layout node stands for each drawable thing.
+    const nodeOf = (id) => {
+      if (this.components.has(id)) return movedComp(this.components.get(id)) ? null : id;
+      const it = this.items.get(id);
+      if (!it) return null;
+      if (freeItem(it)) return id;
+      const a = attachedTo(it);
+      if (a && !movedComp(this.components.get(a))) return a;
+      return null;
+    };
+
+    // Which way each link runs in the layout. As a tree, everything hangs
+    // down from the root whichever way its arrow points. As a flow
+    // (left-right), a hub's leaves are balanced on both of its sides.
+    const cores = new Set(this.coreIds());
+    const links = [];
+    for (const e of this.edges.values()) {
+      const a = nodeOf(e.from), b = nodeOf(e.to);
+      if (!a || !b || a === b) continue;
+      links.push([a, b]);
+    }
+    const pairKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+    const depth = new Map();
+    const root = this.root && nodeOf(this.root);
+    if (root) {
+      depth.set(root, 0);
+      const queue = [root];
+      while (queue.length) {
+        const x = queue.shift();
+        for (const [a, b] of links) {
+          const y = a === x ? b : b === x ? a : null;
+          if (y && !depth.has(y)) { depth.set(y, depth.get(x) + 1); queue.push(y); }
+        }
+      }
+    }
+    const flowMode = !root && (this.direction === "LR" || this.direction === "RL");
+    const flips = flowMode ? this.hubFlips(links, cores) : new Set();
+    const reversed = (a, b) =>
+      root && depth.has(a) && depth.has(b) ? depth.get(a) > depth.get(b) : flips.has(pairKey(a, b));
+    // Which flow sides of each box have arrows: an attachment never sits there.
+    const busy = new Map(); // node -> Set of "in" | "out"
+    for (const [a, b] of links) {
+      const [v, w] = reversed(a, b) ? [b, a] : [a, b];
+      if (!busy.has(v)) busy.set(v, new Set());
+      if (!busy.has(w)) busy.set(w, new Set());
+      busy.get(v).add("out");
+      busy.get(w).add("in");
+    }
+    const vertical = this.direction === "TB" || this.direction === "BT";
+    const flowSide = {
+      LR: { in: "left", out: "right" }, RL: { in: "right", out: "left" },
+      TB: { in: "above", out: "below" }, BT: { in: "below", out: "above" },
+    }[this.direction];
+    const crossSide = vertical ? "right" : "below";
+    const sideFor = (compId, side) => {
+      const b = busy.get(compId);
+      if (b && ((side === flowSide.in && b.has("in")) || (side === flowSide.out && b.has("out")))) return crossSide;
+      return side;
+    };
+
     // Blocks: a box plus whatever is stacked on its sides.
     const blocks = new Map(); // comp id -> {w,h,ox,oy, parts: Map id -> {rx,ry}}
     for (const c of comps) {
@@ -694,35 +902,28 @@ export class Board {
         const s = sizes.get(it.id);
         const gap = it.place.gap ?? 16;
         const al = it.place.align;
+        const side = sideFor(c.id, it.place.side);
         const alongX = al === "start" ? 0 : al === "end" ? w - s.w : (w - s.w) / 2;
         const alongY = al === "start" ? 0 : al === "end" ? h - s.h : (h - s.h) / 2;
         let rx, ry;
-        if (it.place.side === "below") { rx = alongX; ry = stack.below + gap; stack.below = ry + s.h; }
-        else if (it.place.side === "above") { rx = alongX; ry = stack.above - gap - s.h; stack.above = ry; }
-        else if (it.place.side === "right") { rx = stack.right + gap; ry = alongY; stack.right = rx + s.w; }
-        else { rx = stack.left - gap - s.w; ry = alongY; stack.left = rx; }
+        if (side === "below") { rx = alongX; ry = stack.below + gap; stack.below = ry + s.h; }
+        else if (side === "above") { rx = alongX; ry = stack.above - gap - s.h; stack.above = ry; }
+        else if (side === "right") { rx = stack.right + gap; ry = vertical ? 0 : alongY; stack.right = rx + s.w; }
+        else { rx = stack.left - gap - s.w; ry = vertical ? 0 : alongY; stack.left = rx; }
         parts.set(it.id, { rx: Math.round(rx), ry: Math.round(ry) });
         minX = Math.min(minX, rx); minY = Math.min(minY, ry);
         maxX = Math.max(maxX, rx + s.w); maxY = Math.max(maxY, ry + s.h);
       }
+      // Keep the box centred across the flow, so arrows meet the box itself
+      // and never cut through what hangs beside it.
+      if (!root && vertical) { const e = Math.max(-minX, maxX - w); minX = -e; maxX = w + e; }
+      else if (!root) { const e = Math.max(-minY, maxY - h); minY = -e; maxY = h + e; }
       blocks.set(c.id, { w: maxX - minX, h: maxY - minY, ox: -minX, oy: -minY, parts });
     }
-
-    // Which layout node stands for each drawable thing.
-    const nodeOf = (id) => {
-      if (this.components.has(id)) return movedComp(this.components.get(id)) ? null : id;
-      const it = this.items.get(id);
-      if (!it) return null;
-      if (freeItem(it)) return id;
-      const a = attachedTo(it);
-      if (a && !movedComp(this.components.get(a))) return a;
-      return null;
-    };
 
     const g = new dagre.graphlib.Graph({ compound: true, multigraph: true });
     g.setGraph({ rankdir: this.direction, nodesep: 60, edgesep: 24, ranksep: 70, marginx: 40, marginy: 40 });
     g.setDefaultEdgeLabel(() => ({}));
-    const cores = new Set(this.coreIds());
     for (const c of comps) if (!movedComp(c)) g.setNode(c.id, { width: blocks.get(c.id).w, height: blocks.get(c.id).h });
     for (const it of items) if (freeItem(it)) g.setNode(it.id, { width: sizes.get(it.id).w, height: sizes.get(it.id).h });
     for (const grp of this.groups.values()) {
@@ -735,19 +936,11 @@ export class Board {
       if (freeItem(it) && it.place?.side === "inside" && g.hasNode(`grp:${it.place.anchor}`)) g.setParent(it.id, `grp:${it.place.anchor}`);
     }
 
-    const links = [];
-    const routed = new Map(); // edge id -> [v, w, reversed]
+    const routed = new Map(); // edge id -> [v, w]
     for (const e of this.edges.values()) {
       const a = nodeOf(e.from), b = nodeOf(e.to);
       if (!a || !b || a === b) continue;
-      links.push([a, b]);
-    }
-    const flips = this.hubFlips(links, cores);
-    const pairKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
-    for (const e of this.edges.values()) {
-      const a = nodeOf(e.from), b = nodeOf(e.to);
-      if (!a || !b || a === b) continue;
-      const rev = flips.has(pairKey(a, b));
+      const rev = reversed(a, b);
       const { w, h } = edgeLabelSize(e.label);
       const weight = cores.has(a) || cores.has(b) ? 3 : 2;
       const [v, wv] = rev ? [b, a] : [a, b];
@@ -763,7 +956,8 @@ export class Board {
       if (n && n !== x.id && g.hasNode(n)) g.setEdge(n, x.id, { weight: 1, minlen: 1 }, `near-${x.id}`);
     }
 
-    dagre.layout(g);
+    if (root) this.treeLayout(g, { root, links, reversed, blocks, sizes, routed });
+    else dagre.layout(g);
 
     const rects = new Map(); // drawable id -> {x,y,w,h}
     const blockRects = new Map(); // comp id -> rect of the whole block
@@ -814,7 +1008,7 @@ export class Board {
       if (d1 < d0) pts.reverse();
       const label = e.label && ge.x != null ? { x: Math.round(ge.x), y: Math.round(ge.y) } : null;
       pts = centerOn(pts, label);
-      edgeRoutes.set(e.id, { pts, label });
+      edgeRoutes.set(e.id, { pts, label, elbow: !!ge.elbow });
     }
 
     // Everything placed relative to something that isn't a box side: moved
@@ -903,7 +1097,7 @@ export class Board {
         pts[pts.length - 1] = clipRect(b, pts[pts.length - 2]);
       }
       const label = route.label;
-      return { ...e, points: pts, labelBox: label ? (({ w, h }) => ({ x: label.x - w / 2, y: label.y - h / 2, w, h }))(edgeLabelSize(e.label)) : null };
+      return { ...e, points: pts, elbow: route.elbow, labelBox: label ? (({ w, h }) => ({ x: label.x - w / 2, y: label.y - h / 2, w, h }))(edgeLabelSize(e.label)) : null };
     });
 
     const liveGroups = [...this.groups.values()].filter((grp) => grp.members.some((m) => rects.has(m)));
@@ -955,8 +1149,8 @@ export class Board {
       return r ? { ...m, x: r.x, y: r.y, w: r.w, h: r.h } : null;
     }).filter(Boolean);
 
-    return {
-      rev: ++this.rev, direction: this.direction, components, edges, groups, notes, items: outItems, marks,
+    return this.lastLayout = {
+      rev: ++this.rev, direction: this.direction, root: this.root, components, edges, groups, notes, items: outItems, marks,
       order: Object.fromEntries(this.order), files: [...this.files.values()],
     };
   }
@@ -973,7 +1167,7 @@ export class Board {
       for (let i = 1; i < e.points.length; i++) segs.push([e.points[i - 1], e.points[i]]);
     }
     const gap = 22;
-    const preferBelow = this.direction === "LR";
+    const preferBelow = !(this.direction === "TB" || this.direction === "BT");
     const out = [];
 
     for (const n of this.notes.values()) {
@@ -1071,6 +1265,26 @@ export class Board {
     if (this.marks.size) {
       lines.push("Marks:");
       for (const m of this.marks.values()) lines.push(`- ${m.mark} on ${m.target}`);
+    }
+    // Where things actually are, so what Claude says about the picture
+    // ("BigQuery on the left") matches what the user sees.
+    const L = this.layout();
+    const placed = [
+      ...L.components.map((c) => ({ id: c.id, x: c.x, y: c.y, w: c.w, h: c.h })),
+      ...L.items.map((i) => ({ id: i.id, x: i.x, y: i.y, w: i.w, h: i.h })),
+      ...L.notes.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: n.h })),
+    ].filter((r) => [r.x, r.y, r.w, r.h].every(Number.isFinite));
+    if (placed.length) {
+      const x1 = Math.min(...placed.map((r) => r.x)), x2 = Math.max(...placed.map((r) => r.x + r.w));
+      const y1 = Math.min(...placed.map((r) => r.y)), y2 = Math.max(...placed.map((r) => r.y + r.h));
+      const third = (v, a, b, names) => (b - a < 1 ? names[1] : names[Math.min(2, Math.floor(((v - a) / (b - a)) * 3))]);
+      const mode = this.root ? `a tree hanging ${{ TB: "down", BT: "up", LR: "right", RL: "left" }[this.direction]} from ${this.root}` : `flowing ${{ LR: "left to right", RL: "right to left", TB: "top to bottom", BT: "bottom to top" }[this.direction]}`;
+      lines.push(`Where things are, as drawn (layout: ${mode}; x grows right, y grows down):`);
+      for (const r of placed) {
+        const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+        const row = third(cy, y1, y2, ["top", "middle", "bottom"]), col = third(cx, x1, x2, ["left", "centre", "right"]);
+        lines.push(`- ${r.id}: ${row === "middle" && col === "centre" ? "centre" : `${row} ${col}`} (x ${Math.round(r.x - x1)}, y ${Math.round(r.y - y1)}, ${Math.round(r.w)}x${Math.round(r.h)})`);
+      }
     }
     if (this.userSummary.length) {
       lines.push("Drawn by the user:");
