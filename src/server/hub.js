@@ -8,6 +8,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { WebSocketServer } from "ws";
+import * as voice from "./voice.js";
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -77,6 +78,14 @@ export class Hub {
 
   _serve(req, res) {
     let p = decodeURIComponent(new URL(req.url, "http://x").pathname);
+    if (p.startsWith("/api/")) {
+      this._api(req, res, p).catch((err) => {
+        this.log(`voice api ${p}: ${err.message}`);
+        if (!res.headersSent) json(res, err.status === 401 ? 401 : 502, { error: err.message });
+        else res.end();
+      });
+      return;
+    }
     if (p === "/") p = "/index.html";
     const file = path.normalize(path.join(this.webRoot, p));
     if (!file.startsWith(this.webRoot)) { res.writeHead(403).end(); return; }
@@ -88,6 +97,59 @@ export class Hub {
       });
       res.end(data);
     });
+  }
+
+  // Speech for the page. Only this page may call it: a request from any other
+  // site carries a different Origin, and can't add the x-wb header without a
+  // CORS preflight, which this server never approves.
+  async _api(req, res, p) {
+    const clip = p.match(/^\/api\/tts\/([0-9a-f]{24})$/);
+    if (req.method === "GET" && clip) { voice.streamClip(clip[1], res); return; }
+    const origin = req.headers.origin;
+    const okOrigin = !origin || origin === `http://localhost:${this.port}` || origin === `http://127.0.0.1:${this.port}`;
+    if (!okOrigin || req.headers["x-wb"] !== "1") { res.writeHead(403).end(); return; }
+
+    if (req.method === "GET" && p === "/api/voice") { json(res, 200, voice.voiceStatus()); return; }
+    if (req.method === "GET" && p === "/api/voices") {
+      let list = [];
+      try { list = await voice.listElevenVoices(); } catch (err) { this.log(`voices: ${err.message}`); }
+      json(res, 200, { voices: list });
+      return;
+    }
+    if (req.method !== "POST") { res.writeHead(405).end(); return; }
+    const body = await readBody(req, 25 * 1024 * 1024);
+
+    if (p === "/api/voice/key") {
+      const { provider, key } = JSON.parse(body.toString("utf8"));
+      if (key) await voice.testKey(provider, key);
+      voice.saveKey(provider, key || "");
+      json(res, 200, voice.voiceStatus());
+      return;
+    }
+    if (p === "/api/voice/eleven-voice") {
+      const { id } = JSON.parse(body.toString("utf8"));
+      voice.setElevenVoice(String(id || ""));
+      json(res, 200, voice.voiceStatus());
+      return;
+    }
+    if (p === "/api/tts") {
+      const { provider, text, voice: v, previous, rate } = JSON.parse(body.toString("utf8"));
+      const id = voice.prepareClip(provider, String(text || "").slice(0, 1000), { voice: v, previous, rate });
+      const ready = await voice.clipReady(id);
+      if (ready.error) { json(res, 502, { error: ready.error }); return; }
+      json(res, 200, { id, url: `/api/tts/${id}` });
+      return;
+    }
+    if (p === "/api/stt") {
+      const q = new URL(req.url, "http://x").searchParams;
+      const meta = JSON.parse(q.get("meta") || "{}");
+      const t0 = Date.now();
+      const text = await voice.transcribe(q.get("provider"), body, req.headers["content-type"] || "audio/webm", meta);
+      this.log(`stt ${q.get("provider")} ${body.length} bytes in ${Date.now() - t0} ms`);
+      json(res, 200, { text });
+      return;
+    }
+    res.writeHead(404).end();
   }
 
   _onConnection(ws) {
@@ -132,4 +194,23 @@ export class Hub {
       this.broadcast({ ...msg, seq });
     });
   }
+}
+
+function json(res, status, obj) {
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+  res.end(JSON.stringify(obj));
+}
+
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > limit) { reject(new Error("too large")); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
 }

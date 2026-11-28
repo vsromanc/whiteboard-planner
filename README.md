@@ -53,11 +53,13 @@ A browser tab opens at `http://localhost:3737` with the board and a chat box. Cl
 
 You can also give the topic up front, like `/whiteboard a URL shortener`, and Claude starts with a first question about it. (`/whiteboard:whiteboard` is the full name; you only need it if another plugin also has a `/whiteboard` command.) From there:
 
-- **Talk:** hold **Space** (or the 🎤 button) while you speak, and let go to send. You can also click 🎤 once to start and again to send. Your words show up live in the box, and Esc cancels. The first time, the browser asks for microphone access. Speech-to-text uses the browser's built-in recognition, so use Chrome, Edge or Safari.
+- **Talk:** hold **Space** (or the 🎤 button) while you speak, and let go to send. You can also click 🎤 once to start and again to send. Your words show up live in the box, and Esc cancels. The first time, the browser asks for microphone access. Or turn on **hands-free** in Voice settings: just talk, and a short pause sends it.
+- **Hear Claude:** Claude talks back in a natural voice and narrates as the pen draws, one short sentence at a time. Start talking (or typing) to cut it off, like in a real conversation.
+- **Voice settings** (🔊 at the top): paste an ElevenLabs key (or OpenAI or Deepgram) once, and both your speech-to-text and Claude's voice use it. Keys are saved only on your machine, in `~/.config/whiteboard/voice.json`, never in the project; `ELEVENLABS_API_KEY`, `OPENAI_API_KEY` and `DEEPGRAM_API_KEY` work too. Without a key it falls back to the browser's free speech recognition and its most natural built-in voice. You can also pick the voice, or turn speech off and keep captions only.
 - **Or type** in the chat box and press Enter. The status at the top says when it's your turn. Talking or typing while Claude is talking cuts in.
 - **Watch it draw.** Claude adds one or two things per turn. Each box is traced with a pen, labels are written out, arrows are pulled from box to box, and the layout slides around as the diagram grows.
 - **Draw too.** Anything you add (boxes, arrows, text) is described to Claude on your next message. If you drag one of Claude's boxes, it stays where you put it.
-- **Speed and Voice** at the top: slow the drawing down or speed it up, and have replies read aloud with your browser's built-in voice.
+- **Speed** at the top slows the drawing down or speeds it up.
 - **Finish:** press **✓ Finish & send plan** at the top right, or just say "let's wrap up". Claude writes a structured plan (goal, components, decisions with the options it weighed, open questions, next steps) and hands it back to your Claude Code conversation. The plan also pops up on the board with a Copy button, and it's saved in `whiteboard/` in your project next to the board (`.excalidraw`, `.png`) and the transcript. Go back to the terminal and say "build it": the plan is already part of that conversation.
 
 If the tab doesn't open, Claude prints the URL in the terminal. If port 3737 is busy, it uses the next free one. Set `WHITEBOARD_PORT` to choose another.
@@ -71,8 +73,8 @@ This is step 1 of the [build plan](docs/design.md#8-build-plan) plus the typed h
 - Automatic layout with dagre. Claude never deals with coordinates: it marks the boxes the design hangs on as core (drawn bigger and kept in the middle) and minor helpers as detail, and the layout routes arrows apart (two-way pairs included), puts notes right beside their box, and keeps the drawing centred in view.
 - Draws anything the editor can: text, bullet lists, sticky notes, shapes, icons, lines, freehand strokes, images and frames, placed below, above, beside, inside or over anything on the board. It can circle, strike, cross out or tick things, restyle them (colours, fill, stroke, sloppiness, fonts, arrowheads, opacity, layer), move them, and fall back to raw Excalidraw elements.
 - Finish & send plan wraps up: the board shows a short done screen (or closes) and brings you back to Claude with the plan.
-- Push-to-talk with the browser's speech-to-text, and optional browser voice for Claude's replies.
-- Not yet: higher-quality speech services (Deepgram, ElevenLabs), background research subagents.
+- Voice: push-to-talk or hands-free, speech-to-text with ElevenLabs Scribe, OpenAI or Deepgram (the board's labels go along as key terms), Claude's voice from ElevenLabs or OpenAI, narrated in step with the drawing and interruptible. The browser's own speech is the free fallback.
+- Not yet: background research subagents.
 
 ## Development
 
