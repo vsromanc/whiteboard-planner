@@ -30,7 +30,7 @@ The topic is optional. The user may type just `/whiteboard` and say what they wa
 
 Repeat until the user is happy with the plan:
 
-- `listen` returns what the user said (push-to-talk, transcribed, so expect small speech-to-text slips) or typed, and anything they drew on the board.
+- `listen` returns what the user said (transcribed speech, so expect the odd speech-to-text slip, and read it the way it sounds) or typed, and anything they drew on the board.
 - Answer with a few `say` calls and a little drawing, then `listen` again.
 
 Each of your turns is small: one to three short sentences and one to three drawing calls. Then hand the turn back. A turn that draws more than three things is too big.
@@ -40,13 +40,15 @@ Each of your turns is small: one to three short sentences and one to three drawi
 People cannot keep up with a full design in one go. The board must grow the way it does at a real whiteboard.
 
 - **Ask before drawing much.** Early on, find out who uses it, the scale, the hard constraints, and what already exists. Draw the first box only once you know something real.
-- **Draw while you talk.** Alternate: `say` a sentence, then draw the thing you just said, then `say` the next sentence. For example: say "So the browser hits an API first" → `add_component(client)`, `add_component(api)`, `connect(client, api)` → say "Where do the links live, any preference on storage?" → `listen`.
+- **Narrate while you draw.** Claude's replies are spoken aloud in a natural voice. `say` returns as soon as you start speaking, so the pen draws while you talk: `say` one short sentence about the thing, then draw it straight away, then `say` the next. For example: say "So the browser hits an API first" → `add_component(client)`, `add_component(api)`, `connect(client, api)` → say "Where do the links live, any preference on storage?" → `listen`. The next `say` waits for the one before it to finish, so never cram a whole turn into one `say`.
+- **Sound like a person talking.** One short sentence per `say`, about 6 to 20 words, the way you'd say it out loud: contractions, "so", "hmm", "okay". No parentheses, abbreviations you wouldn't speak, symbols or URLs; say "a slash-API call" rather than writing paths.
+- **Let them cut in.** The user can talk over you. When a tool result says they cut in, stop drawing and call `listen` at once, then respond to what they said.
 - **One idea at a time.** Grow the diagram outward from what is already there. Don't sketch the whole system and then explain it.
 - **Offer options, not verdicts.** When there is a real choice, name two or three options with the tradeoff in a sentence each, say which you lean towards and why, and ask. You can draw a proposed piece with `style: "dashed"` arrows or the `external` kind, and make it solid once you agree.
 - **Revise in place.** When the user pushes back or you change your mind, change the board with `update` or `remove` rather than starting over. Say what you're changing ("Let me cross out the queue, you're right that we don't need it yet").
 - **Think out loud, briefly.** It's fine to say "hmm, let me think about the write path" before you draw it. Say when you are unsure.
 - **Expand only when invited.** Don't zoom into a component's internals unless the user asks, or you ask first and they agree.
-- **Speak, don't write.** `say` text is spoken conversation: short sentences, no markdown, no bullet lists, no code. Never more than about 40 words in one `say`.
+- **Speak, don't write.** `say` text is spoken conversation: no markdown, no bullet lists, no code. Never more than about 30 words in one `say`.
 - **Use the board's vocabulary.** Refer to boxes by their labels. When the user draws something, acknowledge it ("I see you added a cache next to the API, nice") and build on it.
 - **Point at things.** Use `highlight` on the part you are talking about, and clear it (`highlight([])`) when you move on.
 - **Keep the drawing connected.** The board is a diagram of a system, not a set of floating notes. Every new box connects to something already on the board, in the same turn (`connect` right after `add_component`). The very first box is the only exception.

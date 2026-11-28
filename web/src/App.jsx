@@ -4,8 +4,11 @@ import "@excalidraw/excalidraw/index.css";
 import { Animator } from "./animator.js";
 import { buildSkeleton, toElements, isClaude } from "./scene.js";
 import { describeUserBoard } from "./describe.js";
+import { Speaker, Mic, voiceApi, browserVoices } from "./voice.js";
 
-const CHAR_MS = 28; // caption typing speed, roughly speaking pace
+const CLOUD = new Set(["elevenlabs", "openai", "deepgram"]);
+const NAMES = { elevenlabs: "ElevenLabs", openai: "OpenAI", deepgram: "Deepgram", browser: "Browser", off: "Off" };
+const ls = (k, d) => localStorage.getItem(k) ?? d;
 
 export default function App() {
   const [api, setApi] = useState(null);
@@ -16,7 +19,19 @@ export default function App() {
   const [speaking, setSpeaking] = useState(false);
   const [connected, setConnected] = useState(false);
   const [pen, setPen] = useState(null);
-  const [voice, setVoice] = useState(() => localStorage.getItem("wb-voice") === "1");
+  // Voice settings. "auto" means the best one this Mac has a key for.
+  const [ttsPick, setTtsPick] = useState(() => ls("wb-tts", "auto"));
+  const [sttPick, setSttPick] = useState(() => ls("wb-stt", "auto"));
+  const [voiceName, setVoiceName] = useState(() => ls("wb-voice-name", ""));
+  const [handsFree, setHandsFree] = useState(() => ls("wb-handsfree", "0") === "1");
+  const [vstatus, setVstatus] = useState(null); // what the server has keys for
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [elevenVoices, setElevenVoices] = useState([]);
+  const [keyDraft, setKeyDraft] = useState({});
+  const [keyMsg, setKeyMsg] = useState({});
+  const [transcribing, setTranscribing] = useState(false);
+  const [needsTap, setNeedsTap] = useState(false);
+  const [level, setLevel] = useState(0);
   const [speed, setSpeed] = useState(() => Number(localStorage.getItem("wb-speed") || 1));
   const [draft, setDraft] = useState("");
   const [recording, setRecording] = useState(false);
@@ -30,17 +45,65 @@ export default function App() {
   const queueRef = useRef(Promise.resolve());
   const pinsRef = useRef(new Map());
   const layoutRef = useRef(null);
-  const sayRef = useRef(null); // {finish: () => void} for the caption being typed
-  const voiceRef = useRef(voice);
+  const speakerRef = useRef(null);
+  if (!speakerRef.current) speakerRef.current = new Speaker();
+  const micRef = useRef(null);
+  if (!micRef.current) micRef.current = new Mic();
+  const speechEndRef = useRef(Promise.resolve()); // when the sentence playing now ends
+  const speakingRef = useRef(false);
+  const pendingSaysRef = useRef(0);
+  const genRef = useRef(0); // bumped when the user cuts in; older sentences are dropped
+  const cutActiveRef = useRef(false);
+  const lastSayRef = useRef(null);
   const chatEndRef = useRef(null);
   const reportTimer = useRef(null);
   const msgKey = useRef(0);
   const recRef = useRef(null); // {rec, finalText, interim, stopMode}
   const pressRef = useRef(0);
 
-  voiceRef.current = voice;
+  const keys = vstatus?.keys || {};
+  const tts = ttsPick === "auto" ? (vstatus?.tts || "browser") : (CLOUD.has(ttsPick) && !keys[ttsPick] ? "browser" : ttsPick);
+  const stt = sttPick === "auto" ? (vstatus?.stt || "browser") : (CLOUD.has(sttPick) && !keys[sttPick] ? "browser" : sttPick);
+  const cloudStt = CLOUD.has(stt);
+  const sttRef = useRef(stt);
+  sttRef.current = stt;
+  speakerRef.current.settings = { tts, voice: tts === "openai" ? voiceName.replace(/^openai:/, "") : tts === "browser" ? voiceName.replace(/^browser:/, "") : "", rate: 1 };
+  if (tts === "elevenlabs") speakerRef.current.settings.voice = vstatus?.elevenVoice || "";
 
-  useEffect(() => { localStorage.setItem("wb-voice", voice ? "1" : "0"); }, [voice]);
+  useEffect(() => { localStorage.setItem("wb-tts", ttsPick); }, [ttsPick]);
+  useEffect(() => { localStorage.setItem("wb-stt", sttPick); }, [sttPick]);
+  useEffect(() => { localStorage.setItem("wb-voice-name", voiceName); }, [voiceName]);
+  useEffect(() => { localStorage.setItem("wb-handsfree", handsFree ? "1" : "0"); }, [handsFree]);
+
+  const loadVoiceStatus = useCallback(() => voiceApi("/api/voice").then(setVstatus).catch(() => {}), []);
+  useEffect(() => { loadVoiceStatus(); }, [loadVoiceStatus]);
+  useEffect(() => {
+    if (!keys.elevenlabs || !settingsOpen) return;
+    voiceApi("/api/voices").then((d) => setElevenVoices(d.voices || [])).catch(() => {});
+  }, [keys.elevenlabs, settingsOpen]);
+  useEffect(() => {
+    speakerRef.current.onError = (err) => {
+      if (err?.name === "NotAllowedError") setNeedsTap(true);
+      else setMicError(`Voice: ${String(err.message || err).slice(0, 140)}. Using the browser voice for now.`);
+    };
+  }, []);
+  // Browsers only play sound after the first click or key press on the page.
+  useEffect(() => {
+    const unlock = () => {
+      setNeedsTap(false);
+      micRef.current.ctx?.resume?.();
+      // With cloud speech-to-text and mic access already granted, open the mic
+      // now so the first push-to-talk doesn't lose its opening words.
+      if (CLOUD.has(sttRef.current) && !micRef.current.open) {
+        navigator.permissions?.query({ name: "microphone" })
+          .then((p) => { if (p.state === "granted") return micRef.current.ensureOpen(); })
+          .catch(() => {});
+      }
+    };
+    window.addEventListener("pointerdown", unlock, true);
+    window.addEventListener("keydown", unlock, true);
+    return () => { window.removeEventListener("pointerdown", unlock, true); window.removeEventListener("keydown", unlock, true); };
+  }, []);
   useEffect(() => {
     localStorage.setItem("wb-speed", String(speed));
     if (animRef.current) animRef.current.speed = speed;
@@ -62,43 +125,36 @@ export default function App() {
     return toElements(buildSkeleton(layout, pinsRef.current), prev);
   };
 
-  // Type a caption into the chat at speaking pace (and speak it if voice is on).
-  const showCaption = (entry) =>
-    new Promise((resolve) => {
-      const key = ++msgKey.current;
-      const full = entry.text;
-      setMessages((m) => [...m, { key, who: "claude", text: full, shown: 0 }]);
-      setSpeaking(true);
-      let shown = 0;
-      let done = false;
-      let timer = null;
-      let utterDone = !voiceRef.current;
-      let typedDone = false;
-      const finish = (interrupted) => {
-        if (done) return;
-        done = true;
-        clearInterval(timer);
-        if (interrupted) window.speechSynthesis?.cancel();
-        setMessages((m) => m.map((x) => (x.key === key ? { ...x, shown: full.length } : x)));
-        setSpeaking(false);
-        sayRef.current = null;
-        resolve({ interrupted: !!interrupted });
-      };
-      const maybeFinish = () => { if (typedDone && utterDone) setTimeout(() => finish(false), 250); };
-      sayRef.current = { finish };
-      if (document.hidden) { finish(false); return; }
-      if (voiceRef.current && window.speechSynthesis) {
-        const u = new SpeechSynthesisUtterance(full);
-        u.rate = 1.05;
-        u.onend = u.onerror = () => { utterDone = true; maybeFinish(); };
-        window.speechSynthesis.speak(u);
-      }
-      timer = setInterval(() => {
-        shown = Math.min(full.length, shown + 1);
-        setMessages((m) => m.map((x) => (x.key === key ? { ...x, shown } : x)));
-        if (shown >= full.length) { clearInterval(timer); typedDone = true; maybeFinish(); }
-      }, CHAR_MS);
+  // Speak one sentence and show it as a caption that types along with the
+  // voice. Resolves once the voice has started, so the pen can draw while
+  // Claude is still talking; speechEndRef resolves when it has finished.
+  const startSpeech = (text, h) => {
+    const key = ++msgKey.current;
+    setMessages((m) => [...m, { key, who: "claude", text, shown: 0 }]);
+    speakingRef.current = true;
+    setSpeaking(true);
+    const { started, ended } = speakerRef.current.play(h, (frac) => {
+      const shown = Math.round(frac * text.length);
+      setMessages((m) => m.map((x) => (x.key === key && x.shown !== shown ? { ...x, shown } : x)));
     });
+    speechEndRef.current = ended.then((r) => {
+      setMessages((m) => m.map((x) => (x.key === key ? { ...x, shown: text.length } : x)));
+      speakingRef.current = false;
+      setSpeaking(false);
+      return r;
+    });
+    return started;
+  };
+
+  // The user started talking or typing over Claude: stop the voice, drop the
+  // sentences that were queued, and let the server tell Claude to listen.
+  const cutIn = () => {
+    if (!speakingRef.current && pendingSaysRef.current === 0) return;
+    genRef.current++;
+    cutActiveRef.current = true;
+    speakerRef.current.stop();
+    send({ type: "interrupt" });
+  };
 
   const enqueue = (job) => {
     queueRef.current = queueRef.current.then(job).catch((err) => console.error(err));
@@ -133,27 +189,46 @@ export default function App() {
       }
       case "step":
         enqueue(async () => {
-          if (anim) await anim.step(finalElements(msg.layout));
+          if (anim) {
+            const els = finalElements(msg.layout);
+            // After a cut-in, catch the board up at once instead of animating.
+            if (cutActiveRef.current) { anim.instant(els); await anim.ensureVisible(els); }
+            else await anim.step(els);
+          }
           send({ type: "ack", seq: msg.seq });
         });
         break;
-      case "say":
+      case "say": {
+        const gen = genRef.current;
+        const text = msg.entry.text;
+        pendingSaysRef.current++;
+        // Fetch the audio now, while earlier speech and drawing still play.
+        const h = gen === genRef.current ? speakerRef.current.prepare(text) : null;
+        lastSayRef.current = text;
         enqueue(async () => {
-          const res = await showCaption(msg.entry);
-          send({ type: "ack", seq: msg.seq, ...res });
+          await speechEndRef.current; // one sentence at a time
+          pendingSaysRef.current--;
+          if (gen !== genRef.current) {
+            setMessages((m) => [...m, { key: ++msgKey.current, who: "claude", text, shown: text.length }]);
+            send({ type: "ack", seq: msg.seq, interrupted: true });
+            return;
+          }
+          await startSpeech(text, h);
+          send({ type: "ack", seq: msg.seq, started: true });
         });
         break;
+      }
       case "transcript":
         setMessages((m) => [...m, { key: ++msgKey.current, who: msg.entry.who, text: msg.entry.text, shown: msg.entry.text.length }]);
         break;
       case "listening":
         setListening(msg.on);
+        if (msg.on) cutActiveRef.current = false;
         break;
       case "plan":
         setFinishing(false);
         setPlan({ plan: msg.plan, files: msg.files });
         setPlanSent(true);
-        window.speechSynthesis?.cancel();
         // The session is over: close the tab if the browser lets a page do
         // that, otherwise the "done" screen below stays up.
         setTimeout(() => { try { window.close(); } catch { /* ignore */ } }, 1200);
@@ -226,62 +301,164 @@ export default function App() {
     }, 700);
   }, []);
 
-  // ---- push-to-talk (browser speech-to-text) ----------------------------
+  // ---- talking: push-to-talk or hands-free ------------------------------
+  // Cloud speech-to-text records the mic as WAV and sends it to the local
+  // server when you stop. The browser's own recognizer runs alongside it only
+  // to show your words live; it is also the free fallback.
   const SpeechRec = typeof window !== "undefined" && (window.SpeechRecognition || window.webkitSpeechRecognition);
 
-  const startTalk = () => {
-    if (recRef.current) return;
-    if (!SpeechRec) { setMicError("Voice input needs Chrome, Edge or Safari. You can still type."); return; }
-    setMicError("");
-    // Talking over Claude interrupts it, like in a real conversation.
-    if (sayRef.current) sayRef.current.finish(true);
-    window.speechSynthesis?.cancel();
+  const boardHints = () => {
+    const l = layoutRef.current;
+    if (!l) return [];
+    return [...(l.components || []), ...(l.edges || []), ...(l.groups || [])]
+      .map((x) => x.label)
+      .filter(Boolean)
+      .flatMap((t) => String(t).split(/\n/));
+  };
+
+  // The browser recognizer. With send=false it only previews the words.
+  const startBrowserRec = (state, sendWhenDone) => {
+    if (!SpeechRec) return null;
     const rec = new SpeechRec();
     rec.continuous = true;
     rec.interimResults = true;
     rec.lang = navigator.language || "en-US";
-    const state = { rec, finalText: "", interim: "", stopMode: null };
-    recRef.current = state;
+    const b = { rec, finalText: "", interim: "", stopMode: null };
     rec.onresult = (ev) => {
       let interim = "";
       for (let i = ev.resultIndex; i < ev.results.length; i++) {
         const r = ev.results[i];
-        if (r.isFinal) state.finalText += r[0].transcript;
+        if (r.isFinal) b.finalText += r[0].transcript;
         else interim += r[0].transcript;
       }
-      state.interim = interim;
-      setDraft((state.finalText + interim).trim());
+      b.interim = interim;
+      if (recRef.current === state) setDraft((b.finalText + interim).trim());
     };
     rec.onerror = (ev) => {
+      if (!sendWhenDone) return;
       if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
         setMicError("Microphone access is blocked. Allow it in the address bar, or type instead.");
-        state.stopMode = "cancel";
+        b.stopMode = "cancel";
       } else if (ev.error === "network") {
         setMicError("Speech recognition needs an internet connection. You can still type.");
-        state.stopMode = "cancel";
+        b.stopMode = "cancel";
       }
     };
     rec.onend = () => {
       // Chrome ends a session after a long silence; keep listening until the user stops.
-      if (!state.stopMode) { try { rec.start(); return; } catch { /* fall through */ } }
+      if (!b.stopMode) { try { rec.start(); return; } catch { /* fall through */ } }
+      if (!sendWhenDone) return;
+      if (recRef.current === state) recRef.current = null;
+      setRecording(false);
+      const text = (b.finalText + " " + b.interim).trim();
+      if (b.stopMode === "send" && text) userSaid(text, "voice");
+      else if (b.stopMode === "cancel") setDraft("");
+    };
+    try { rec.start(); } catch { return null; }
+    return b;
+  };
+
+  const userSaid = (text, source) => {
+    cutActiveRef.current = false;
+    send({ type: "user_message", text, ...(source ? { source } : {}) });
+    setDraft("");
+  };
+
+  const startTalk = async ({ auto = false } = {}) => {
+    if (recRef.current) return;
+    setMicError("");
+    // Talking over Claude interrupts it, like in a real conversation.
+    cutIn();
+    const mode = sttRef.current;
+    if (!CLOUD.has(mode)) {
+      if (!SpeechRec) { setMicError("Voice input needs Chrome, Edge or Safari, or a speech key in Voice settings. You can still type."); return; }
+      const state = { cloud: false };
+      recRef.current = state;
+      const b = startBrowserRec(state, true);
+      if (!b) { recRef.current = null; setMicError("Couldn't start the microphone."); return; }
+      state.b = b;
+      setRecording(true);
+      return;
+    }
+    const state = { cloud: true, auto, provider: mode, opening: true, stopMode: null };
+    recRef.current = state;
+    setRecording(true);
+    try {
+      await micRef.current.ensureOpen();
+    } catch (err) {
       recRef.current = null;
       setRecording(false);
-      const text = (state.finalText + " " + state.interim).trim();
-      if (state.stopMode === "send" && text) {
-        send({ type: "user_message", text, source: "voice" });
-        setDraft("");
-      } else if (state.stopMode === "cancel") setDraft("");
-    };
-    try { rec.start(); setRecording(true); } catch (err) { recRef.current = null; setMicError(String(err.message || err)); }
+      setMicError(err?.name === "NotAllowedError" ? "Microphone access is blocked. Allow it in the address bar, or type instead." : `Couldn't open the microphone: ${err.message || err}`);
+      return;
+    }
+    state.opening = false;
+    if (state.stopMode === "cancel" || recRef.current !== state) { if (recRef.current === state) { recRef.current = null; setRecording(false); } return; }
+    micRef.current.start();
+    state.preview = startBrowserRec(state, false);
+    if (state.stopMode) stopTalk(state.stopMode);
   };
 
   const stopTalk = (mode = "send") => {
     const st = recRef.current;
     if (!st) return;
-    st.stopMode = mode;
-    // Give the recognizer a moment to finalize the last words.
-    setTimeout(() => { try { st.rec.stop(); } catch { /* already stopped */ } }, 350);
+    if (!st.cloud) {
+      st.b.stopMode = mode;
+      // Give the recognizer a moment to finalize the last words.
+      setTimeout(() => { try { st.b.rec.stop(); } catch { /* already stopped */ } }, 350);
+      return;
+    }
+    if (st.opening) { st.stopMode = mode; return; }
+    if (st.stopping) return;
+    st.stopping = true;
+    // Keep recording a moment so the last word isn't cut off.
+    setTimeout(async () => {
+      const rec = micRef.current.stop();
+      if (st.preview) { st.preview.stopMode = "cancel"; try { st.preview.rec.stop(); } catch { /* ignore */ } }
+      const preview = st.preview ? (st.preview.finalText + " " + st.preview.interim).trim() : "";
+      if (recRef.current === st) recRef.current = null;
+      setRecording(false);
+      if (mode !== "send" || !rec || rec.seconds < 0.5) { setDraft(""); return; }
+      setTranscribing(true);
+      try {
+        const meta = JSON.stringify({ hints: boardHints(), title, lang: navigator.language });
+        const { text } = await voiceApi(`/api/stt?provider=${st.provider}&meta=${encodeURIComponent(meta)}`, {
+          method: "POST",
+          headers: { "content-type": "audio/wav" },
+          body: rec.wav,
+        });
+        if (text) userSaid(text, "voice");
+        else if (!st.auto && preview) userSaid(preview, "voice");
+        else setDraft("");
+      } catch (err) {
+        if (preview) {
+          userSaid(preview, "voice");
+          setMicError(`${NAMES[st.provider]} didn't answer (${String(err.message).slice(0, 80)}), so I used the browser's transcription.`);
+        } else {
+          setDraft("");
+          setMicError(`${NAMES[st.provider]} couldn't transcribe that: ${String(err.message).slice(0, 120)}`);
+        }
+      } finally {
+        setTranscribing(false);
+      }
+    }, 300);
   };
+
+  // Hands-free: the mic stays open and a pause ends your turn.
+  useEffect(() => {
+    const mic = micRef.current;
+    mic.speakingOut = () => speakingRef.current;
+    if (!handsFree || !cloudStt) { mic.onVoice = null; return; }
+    mic.ensureOpen().catch((err) => { setMicError(`Couldn't open the microphone: ${err.message || err}`); setHandsFree(false); });
+    mic.onVoice = (ev) => {
+      if (ev === "start" && !recRef.current) startTalk({ auto: true });
+      if (ev === "end" && recRef.current?.auto) stopTalk("send");
+    };
+    const t = setInterval(() => setLevel(mic.level), 120);
+    return () => { clearInterval(t); mic.onVoice = null; };
+  });
+  useEffect(() => {
+    if (!handsFree && micRef.current.open && !recRef.current) micRef.current.close();
+  }, [handsFree]);
 
   // Mic button: hold it to talk, or click once to start and again to send.
   const onMicDown = (e) => {
@@ -297,7 +474,7 @@ export default function App() {
 
   // Hold Space anywhere (except while typing) to talk.
   useEffect(() => {
-    const typing = (el) => el && (el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.isContentEditable);
+    const typing = (el) => el && (el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.tagName === "SELECT" || el.isContentEditable);
     const down = (e) => {
       if (e.code === "Escape" && recRef.current) { stopTalk("cancel"); return; }
       if (e.code !== "Space" || typing(e.target)) return;
@@ -320,22 +497,47 @@ export default function App() {
     e.preventDefault();
     const t = draft.trim();
     if (!t) return;
-    send({ type: "user_message", text: t });
-    setDraft("");
+    userSaid(t);
   };
 
   const onDraftChange = (e) => {
     setDraft(e.target.value);
     // Starting to type while Claude is talking counts as cutting in.
-    if (sayRef.current) sayRef.current.finish(true);
+    cutIn();
   };
 
   const finish = () => {
     if (finishing) return;
-    if (sayRef.current) sayRef.current.finish(true);
-    window.speechSynthesis?.cancel();
+    cutIn();
     setFinishing(true);
     send({ type: "finish" });
+  };
+
+  const saveKey = async (provider, remove = false) => {
+    const key = remove ? "" : (keyDraft[provider] || "").trim();
+    if (!remove && !key) return;
+    setKeyMsg((m) => ({ ...m, [provider]: remove ? "Removing…" : "Checking…" }));
+    try {
+      const st = await voiceApi("/api/voice/key", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider, key }) });
+      setVstatus(st);
+      setKeyDraft((d) => ({ ...d, [provider]: "" }));
+      setKeyMsg((m) => ({ ...m, [provider]: remove ? "Removed" : "Saved ✓" }));
+    } catch (err) {
+      setKeyMsg((m) => ({ ...m, [provider]: `Didn't work: ${String(err.message).slice(0, 120)}` }));
+    }
+  };
+
+  const pickElevenVoice = async (id) => {
+    try {
+      const st = await voiceApi("/api/voice/eleven-voice", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) });
+      setVstatus(st);
+    } catch { /* ignore */ }
+  };
+
+  const preview = () => {
+    speakerRef.current.stop();
+    const h = speakerRef.current.prepare("Hi, this is how I sound. Shall we sketch something?");
+    speakerRef.current.play(h, () => {});
   };
 
   const status = !connected
@@ -346,13 +548,21 @@ export default function App() {
       ? { text: "Plan sent to Claude", cls: "you" }
     : recording
       ? { text: "Listening to you…", cls: "rec" }
+    : transcribing
+      ? { text: "Got it…", cls: "busy" }
+    : drawing
+      ? { text: speaking ? "Claude is drawing and talking…" : "Claude is drawing…", cls: "busy" }
+    : speaking
+      ? { text: "Claude is talking…", cls: "busy" }
     : listening
-      ? { text: "Your turn", cls: "you" }
-      : drawing
-        ? { text: "Claude is drawing…", cls: "busy" }
-        : speaking
-          ? { text: "Claude is talking…", cls: "busy" }
-          : { text: "Claude is thinking…", cls: "think" };
+      ? { text: handsFree && cloudStt ? "Your turn, just talk" : "Your turn", cls: "you" }
+      : { text: "Claude is thinking…", cls: "think" };
+
+  const voiceLabel = tts === "off" ? "🔇 Voice off" : `🔊 ${NAMES[tts]}`;
+  const bVoices = settingsOpen ? browserVoices() : [];
+  const talkHint = handsFree && cloudStt
+    ? "Hands-free: just talk, a pause sends it · Space still works · Enter sends typed text"
+    : "Hold Space or the 🎤 to talk · Enter sends typed text";
 
   return (
     <div className="app">
@@ -367,9 +577,7 @@ export default function App() {
             <option value={2}>fast</option>
           </select>
         </label>
-        <label className="ctl" title="Read Claude's replies aloud with the browser's voice">
-          <input type="checkbox" checked={voice} onChange={(e) => setVoice(e.target.checked)} /> Voice
-        </label>
+        <button className="voicebtn" onClick={() => setSettingsOpen((o) => !o)} title="Voice settings">{voiceLabel} ▾</button>
         <button
           className="finish"
           onClick={finish}
@@ -379,6 +587,94 @@ export default function App() {
           {finishing ? "Writing plan…" : planSent ? "✓ Plan sent" : "✓ Finish & send plan"}
         </button>
       </header>
+      {settingsOpen && (
+        <div className="voicepanel" role="dialog" aria-label="Voice settings">
+          <div className="vrow">
+            <label>Claude's voice</label>
+            <select value={ttsPick} onChange={(e) => setTtsPick(e.target.value)}>
+              <option value="auto">Best available ({NAMES[vstatus?.tts || "browser"]})</option>
+              <option value="elevenlabs" disabled={!keys.elevenlabs}>ElevenLabs{keys.elevenlabs ? "" : " (add a key below)"}</option>
+              <option value="openai" disabled={!keys.openai}>OpenAI{keys.openai ? "" : " (add a key below)"}</option>
+              <option value="browser">Browser voice (free)</option>
+              <option value="off">Off, captions only</option>
+            </select>
+            <button className="small" onClick={preview} disabled={tts === "off"}>Play</button>
+          </div>
+          {tts === "elevenlabs" && elevenVoices.length > 0 && (
+            <div className="vrow">
+              <label>Voice</label>
+              <select value={vstatus?.elevenVoice || ""} onChange={(e) => pickElevenVoice(e.target.value)}>
+                {!elevenVoices.some((v) => v.id === vstatus?.elevenVoice) && <option value={vstatus?.elevenVoice}>Default</option>}
+                {elevenVoices.map((v) => <option key={v.id} value={v.id}>{v.name}{v.desc ? ` · ${v.desc}` : ""}</option>)}
+              </select>
+            </div>
+          )}
+          {tts === "openai" && (
+            <div className="vrow">
+              <label>Voice</label>
+              <select value={voiceName.replace(/^openai:/, "") || "ash"} onChange={(e) => setVoiceName(`openai:${e.target.value}`)}>
+                {(vstatus?.voices?.openai || []).map((v) => <option key={v} value={v}>{v}</option>)}
+              </select>
+            </div>
+          )}
+          {tts === "browser" && bVoices.length > 0 && (
+            <div className="vrow">
+              <label>Voice</label>
+              <select value={voiceName.replace(/^browser:/, "")} onChange={(e) => setVoiceName(`browser:${e.target.value}`)}>
+                <option value="">Most natural one</option>
+                {bVoices.map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}
+              </select>
+            </div>
+          )}
+          <div className="vrow">
+            <label>Hearing you</label>
+            <select value={sttPick} onChange={(e) => setSttPick(e.target.value)}>
+              <option value="auto">Best available ({NAMES[vstatus?.stt || "browser"]})</option>
+              <option value="elevenlabs" disabled={!keys.elevenlabs}>ElevenLabs Scribe{keys.elevenlabs ? "" : " (add a key below)"}</option>
+              <option value="openai" disabled={!keys.openai}>OpenAI{keys.openai ? "" : " (add a key below)"}</option>
+              <option value="deepgram" disabled={!keys.deepgram}>Deepgram{keys.deepgram ? "" : " (add a key below)"}</option>
+              <option value="browser">Browser (free, less accurate)</option>
+            </select>
+          </div>
+          <label className="vcheck" title={cloudStt ? "" : "Needs a speech key"}>
+            <input type="checkbox" checked={handsFree && cloudStt} disabled={!cloudStt} onChange={(e) => setHandsFree(e.target.checked)} />
+            Hands-free: no Space needed, a pause ends your turn, and talking cuts Claude off. Best with headphones.
+          </label>
+          <div className="vkeys">
+            <div className="vhead">API keys</div>
+            {["elevenlabs", "openai", "deepgram"].map((p) => (
+              <div className="vrow" key={p}>
+                <label>{NAMES[p]}</label>
+                {keys[p] ? (
+                  <>
+                    <span className="vok">✓ saved{vstatus?.fromEnv?.[p] ? " (from environment)" : ""}</span>
+                    {!vstatus?.fromEnv?.[p] && <button className="small link" onClick={() => saveKey(p, true)}>Remove</button>}
+                  </>
+                ) : (
+                  <>
+                    <input
+                      type="password"
+                      placeholder="Paste API key"
+                      value={keyDraft[p] || ""}
+                      onChange={(e) => setKeyDraft((d) => ({ ...d, [p]: e.target.value }))}
+                      onKeyDown={(e) => { if (e.key === "Enter") saveKey(p); }}
+                    />
+                    <button className="small" onClick={() => saveKey(p)} disabled={!keyDraft[p]}>Save</button>
+                  </>
+                )}
+                {keyMsg[p] && <div className="vmsg">{keyMsg[p]}</div>}
+              </div>
+            ))}
+            <div className="vnote">Keys stay on this Mac in {vstatus?.configFile || "~/.config/whiteboard/voice.json"}, never in your project. Only the local board server uses them.</div>
+          </div>
+          <button className="small vclose" onClick={() => setSettingsOpen(false)}>Done</button>
+        </div>
+      )}
+      {needsTap && tts !== "off" && (
+        <button className="tapbanner" onClick={() => { setNeedsTap(false); if (lastSayRef.current) { const h = speakerRef.current.prepare(lastSayRef.current); speakerRef.current.play(h, () => {}); } }}>
+          🔊 Click to hear Claude (your browser blocks sound until you click the page)
+        </button>
+      )}
       {plan && (
         <div className="donewrap">
           <div className="done">
@@ -408,7 +704,7 @@ export default function App() {
                 <div className="text">{m.text.slice(0, m.shown)}{m.shown < m.text.length && <span className="caret">▍</span>}</div>
               </div>
             ))}
-            {connected && !listening && !speaking && !drawing && !planSent && messages.length > 0 && (
+            {connected && !listening && !speaking && !drawing && !planSent && !transcribing && messages.length > 0 && (
               <div className="msg claude thinking"><div className="text"><span>●</span><span>●</span><span>●</span></div></div>
             )}
             <div ref={chatEndRef} />
@@ -417,32 +713,34 @@ export default function App() {
             <div className="inputrow">
               <button
                 type="button"
-                className={`mic ${recording ? "on" : ""} ${listening && !recording ? "invite" : ""}`}
+                className={`mic ${recording ? "on" : ""} ${listening && !recording && !speaking ? "invite" : ""}`}
                 onPointerDown={onMicDown}
                 onPointerUp={onMicUp}
                 onPointerLeave={onMicUp}
                 title="Hold to talk, or click to start and click again to send"
                 aria-label={recording ? "Stop and send" : "Talk"}
+                style={handsFree && cloudStt && !recording ? { boxShadow: `0 0 0 ${Math.min(8, Math.round(level * 160))}px #d0ebff` } : undefined}
               >
                 {recording ? "■" : "🎤"}
               </button>
               <textarea
-                value={draft}
+                value={transcribing ? (draft || "Transcribing…") : draft}
                 onChange={onDraftChange}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     if (recRef.current) { e.preventDefault(); stopTalk("send"); } else submit(e);
                   }
                 }}
-                placeholder={recording ? "Listening… release to send" : listening ? "Your turn: hold Space to talk, or type and press Enter" : "Hold Space to talk, or type to cut in…"}
+                placeholder={recording ? (recRef.current?.auto ? "Listening… pause to send" : "Listening… release to send") : listening ? "Your turn: hold Space to talk, or type and press Enter" : "Hold Space to talk, or type to cut in…"}
                 rows={3}
-                readOnly={recording}
+                readOnly={recording || transcribing}
+                className={recording || transcribing ? "live" : ""}
               />
             </div>
             <div className="hint">
               {micError || (recording
-                ? "Release Space (or click ■) to send · Esc to cancel"
-                : "Hold Space or the 🎤 to talk · Enter sends typed text")}
+                ? (recRef.current?.auto ? "Pause to send · Esc to cancel" : "Release Space (or click ■) to send · Esc to cancel")
+                : talkHint)}
             </div>
           </form>
         </aside>

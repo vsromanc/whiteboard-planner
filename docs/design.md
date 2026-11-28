@@ -87,13 +87,15 @@ When you draw or edit on the board, the browser sends a diff, such as "user adde
 
 The speech pieces run in the browser tab. Claude Code only sees text.
 
-- **Speech-to-text:** the page streams your mic to Deepgram or AssemblyAI while you hold the button. The browser's built-in Web Speech API is a zero-setup fallback. Releasing the button ends your turn, and `listen()` returns.
-- **Text-to-speech:** `say(text)` sends the sentence to the page, which streams it from Cartesia or ElevenLabs. The browser's built-in voices are a fallback.
-- **Interrupting:** pressing the button while Claude is speaking stops the voice and drops any queued drawing steps. The current `say()` returns "interrupted", so Claude knows you cut in.
+- **Speech-to-text:** with a speech key, the page records your mic as 16 kHz WAV (with a short pre-roll so the first word isn't clipped) and sends it to the local board server when you stop, which sends it to ElevenLabs Scribe, OpenAI gpt-4o-transcribe or Deepgram nova-3. The board's labels and common system-design terms go along as key terms, so "URL" and "Kafka" come back right. The browser's Web Speech API runs alongside only to show your words live, and is the zero-setup fallback.
+- **Push-to-talk or hands-free:** hold Space or the mic button, or turn on hands-free in Voice settings: the mic stays open, a 1.1 s pause ends your turn, and starting to talk cuts Claude off.
+- **Text-to-speech:** `say(text)` sends the sentence to the page, which asks the local server for it straight away (ElevenLabs Flash v2.5 or OpenAI gpt-4o-mini-tts), so the audio is ready by the time earlier speech and drawing have played. The audio streams to an `<audio>` element and the caption types along with it. The browser's best built-in voice (a "Natural", "Premium" or Siri voice where there is one) is the fallback.
+- **Talking while drawing:** `say()` returns as soon as the voice starts, so the next drawing call animates while Claude is still talking. The next `say()` waits for the one before to finish.
+- **Interrupting:** talking (or typing) while Claude is speaking stops the voice, drops queued sentences and catches the drawing up at once. The server tells Claude on its next tool call that the user cut in, so it calls `listen()`.
 - **Typing:** a chat box sits next to the board. Pressing Enter ends your turn the same way releasing push-to-talk does, and `listen()` returns your text. `listen()` says whether a message was spoken or typed. Starting to type also counts as interrupting.
 - **Transcript and captions:** the chat box shows the whole conversation: your spoken words once transcribed, your typed messages, and Claude's `say()` text as captions. Fixing a misheard word is just a typed follow-up.
-- **Mute Claude's voice:** a toggle turns off text-to-speech, so Claude's replies appear only as captions. That's useful in a quiet office. Drawing still follows the captions at reading pace.
-- **API keys:** the speech services' keys live in the plugin's local config and are used only by the local server.
+- **Mute Claude's voice:** Voice settings can turn off text-to-speech, so Claude's replies appear only as captions. That's useful in a quiet office. Drawing still follows the captions at reading pace.
+- **API keys:** you paste them into Voice settings on the board (or set `ELEVENLABS_API_KEY`, `OPENAI_API_KEY`, `DEEPGRAM_API_KEY`). They are saved in `~/.config/whiteboard/voice.json` (mode 600), outside any project, and used only by the local server. The speech endpoints refuse requests from other sites (Origin check plus a custom header).
 
 How fast it feels depends on Claude Code's model. A fast model (Sonnet 5.5) for the whiteboard session keeps replies to a couple of seconds. The skill keeps each spoken turn short so speech can start quickly.
 

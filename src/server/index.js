@@ -26,6 +26,7 @@ let inboxWaiter = null;
 const transcript = []; // {who, text, at}
 let lastSeenUser = new Map(); // user element id -> desc, as of the last listen()
 let listening = false;
+let cutIn = false; // the user started talking or typing over Claude since the last listen()
 let title = "Whiteboard";
 
 function pushInbox(item) {
@@ -49,6 +50,8 @@ const hub = new Hub({
       transcript.push({ who: "user", text, at: Date.now() });
       hub.broadcast({ type: "transcript", entry: transcript.at(-1) });
       pushInbox({ text, source: msg.source === "voice" ? "spoke" : "typed" });
+    } else if (msg.type === "interrupt") {
+      cutIn = true;
     } else if (msg.type === "finish") {
       transcript.push({ who: "user", text: "(pressed Finish & send plan)", at: Date.now() });
       hub.broadcast({ type: "transcript", entry: transcript.at(-1) });
@@ -101,11 +104,13 @@ function noPageHint(res) {
   return res.noPage ? ` (No board tab is open, so nothing was shown. Ask the user to open ${hub.url} or call open_board.)` : "";
 }
 
+const CUT_IN = " The user has started talking over you, so stop here and call listen() now to hear them.";
+
 // Push the current layout to the page and wait until it has been drawn.
 async function drawStep(note) {
   await hub.start();
   const res = await hub.request({ type: "step", layout: board.layout() }, 120000);
-  return text(`${note}${noPageHint(res)}`);
+  return text(`${note}${noPageHint(res)}${cutIn ? CUT_IN : ""}`);
 }
 
 function guard(fn) {
@@ -242,17 +247,19 @@ server.registerTool(
   "say",
   {
     description:
-      "Say one or two short spoken sentences to the user. They appear in the board's chat (and are read aloud if the user turned voice on). " +
-      "Returns after the user has had time to read or hear it. Plain conversational text only: no markdown, no lists.",
+      "Say one short spoken sentence to the user, out loud in a natural voice (and as a caption in the board's chat). " +
+      "It returns as soon as you start speaking, so call the drawing tool for what you are saying right away: the pen draws while you talk, like at a real whiteboard. " +
+      "The next say() waits for this one to finish. Plain conversational text only: no markdown, no lists.",
     inputSchema: { text: z.string().describe("What to say, as you would say it out loud") },
   },
   guard(async ({ text: t }) => {
     await hub.start();
+    if (cutIn) return text("Not said: the user is talking over you. Call listen() now to hear them.");
     transcript.push({ who: "claude", text: t, at: Date.now() });
     const res = await hub.request({ type: "say", entry: transcript.at(-1) }, 60000);
-    if (res.interrupted) return text("The user started typing, so they may want to cut in. Consider calling listen() now.");
+    if (res.interrupted || cutIn) return text("The user cut in while you were talking. Call listen() now to hear them.");
     if (inbox.length) return text(`Said.${noPageHint(res)} The user has sent a message meanwhile; call listen() to read it.`);
-    return text(`Said.${noPageHint(res)}`);
+    return text(`Saying it.${noPageHint(res)}`);
   }),
 );
 
@@ -280,6 +287,7 @@ server.registerTool(
     }
     // Give a quick follow-up message a moment to arrive, like a person finishing a thought.
     await new Promise((r) => setTimeout(r, 400));
+    cutIn = false;
 
     const parts = [];
     const msgs = inbox.splice(0);
