@@ -1,42 +1,57 @@
 # Whiteboard Planner: Design
 
-Status: draft, agreed direction as of 2026-11-28. Library and vendor choices still need a short spike to confirm current versions, pricing, and licensing.
+Status: draft, revised 2026-11-28 to run inside Claude Code as a plugin. Library and vendor choices still need a short spike to confirm current versions, pricing, and licensing.
 
 ## 1. What we are building
 
-A web app where you talk to Claude at a shared whiteboard. Claude behaves like a colleague who is sketching a system design with you. It asks questions, proposes one idea at a time, draws while it talks, and keeps pace with you. While the conversation continues, it can send helpers off to do research or build prototypes and bring their results back to the board.
+A planning mode for Claude. When you start a new conversation in Claude Code, you type `/whiteboard`, and a browser tab opens with a shared board and a push-to-talk button. Claude then plans the work with you there like a colleague. It asks questions, proposes one idea at a time, draws while it talks, and keeps pace with you. When it needs research or a quick prototype, it hands that off to subagents and keeps talking. When you're both happy, the plan (text plus the board) goes back into the conversation so Claude can start building.
 
-Decisions made so far:
+Planning at the start of a new conversation is the first use case. More will come later.
 
-- The app is built on the **Claude Agent SDK**. It is not just a plugin for the Claude Desktop app, because we need background subagents.
-- Voice is part of the same app. Version 1 uses **push-to-talk**.
+Decisions so far:
+
+- It ships as a **Claude Code plugin**, so the planning happens inside your own conversation. Background research and prototypes use Claude Code's own **subagents**.
+- Voice runs in the board's browser tab. Version 1 uses **push-to-talk**.
 - The drawing surface is **Excalidraw**.
-- The board tools live in a separate **MCP server**, so the same board can also be used from Claude Code.
+- A standalone Agent SDK app is still possible later, for example to get faster voice. It can reuse the same board server.
 
 ## 2. Architecture
 
 ```
-┌──────────────────────────── Browser ────────────────────────────┐
-│  Excalidraw canvas      Push-to-talk mic      Worker panel       │
-│        ▲  │ board diffs        │ audio            ▲              │
-└────────┼──┼────────────────────┼──────────────────┼──────────────┘
-         │  ▼                    ▼                  │   (WebSocket)
-┌────────┴───────────────── App server (Node/TS) ───┴──────────────┐
-│  Voice pipeline:  STT ──► Facilitator agent ──► TTS              │
-│                               │      │                           │
-│              board tools (MCP)│      │ delegate()                │
-│                               ▼      ▼                           │
-│                    Board MCP server   Worker pool (subagents)    │
-│                    (scene + layout)   research / prototype       │
-└───────────────────────────────────────────────────────────────────┘
+┌──────────────── Browser tab (opened by /whiteboard) ───────────────┐
+│  Excalidraw canvas     Push-to-talk + STT      TTS playback         │
+└─────────▲──────────────────────┬──────────────────▲────────────────┘
+          │ draw ops             │ your turn         │ speech
+          │                      ▼ (text + board diffs)
+┌─────────┴───────────── Board MCP server (local) ─┴────────────────┐
+│  board state + layout   turn queue        speech queue             │
+└─────────▲──────────────────────┬──────────────────▲────────────────┘
+          │ draw tools           │ listen()          │ say()
+┌─────────┴──────────────────────▼──────────────────┴────────────────┐
+│  Claude Code session  (the whiteboard skill sets persona + loop)   │
+│        └── subagents (Task tool): research, repo review, prototype │
+└────────────────────────────────────────────────────────────────────┘
 ```
 
-Components:
+The plugin contains:
 
-1. **Board client.** A React page with the embedded `@excalidraw/excalidraw` component, the push-to-talk button, and a small panel that lists running workers.
-2. **App server.** A Node/TypeScript server. It hosts the facilitator agent through the Agent SDK, runs the voice pipeline, and keeps a WebSocket open to the browser.
-3. **Board MCP server.** Holds the board state and exposes semantic drawing tools. It turns those tool calls into Excalidraw elements and runs automatic layout.
-4. **Worker pool.** Background subagents started by the facilitator. They have their own tools and report back when they finish.
+1. **`whiteboard` skill and `/whiteboard` command.** The facilitator persona, the pacing rules, and the conversation loop below.
+2. **Board MCP server.** A small local Node server. It serves the web page, holds the board state, runs layout, and exposes the tools: drawing tools, plus `say`, `listen`, and `finish_plan`.
+3. **Board web page.** Excalidraw, push-to-talk, speech-to-text, and text-to-speech. It connects to the board server over a WebSocket.
+
+### The conversation loop
+
+Claude Code is the brain, so the conversation runs as a loop of tool calls:
+
+```
+listen()          → waits until you release push-to-talk; returns what you said + your board changes
+say(text) + draw  → speaks a sentence, then draws the matching step (repeat 1–3 times)
+listen()          → your turn again
+...
+finish_plan()     → exports the board and a written plan, returns them into the conversation
+```
+
+`listen()` blocks until you speak, so Claude only acts when it's its turn. That keeps the pace human. When you say "let's build it" or end the session, Claude calls `finish_plan()` and the plan lands in the normal conversation.
 
 ## 3. Drawing surface
 
@@ -70,26 +85,21 @@ When you draw or edit on the board, the browser sends a diff, such as "user adde
 
 ## 4. Voice
 
-The app uses a three-step pipeline so the thinking stays with Claude:
+The speech pieces run in the browser tab. Claude Code only sees text.
 
-```
-mic (push-to-talk) ─► streaming STT ─► facilitator (streaming) ─► streaming TTS ─► speaker
-```
+- **Speech-to-text:** the page streams your mic to Deepgram or AssemblyAI while you hold the button. The browser's built-in Web Speech API is a zero-setup fallback. Releasing the button ends your turn, and `listen()` returns.
+- **Text-to-speech:** `say(text)` sends the sentence to the page, which streams it from Cartesia or ElevenLabs. The browser's built-in voices are a fallback.
+- **Interrupting:** pressing the button while Claude is speaking stops the voice and drops any queued drawing steps. The current `say()` returns "interrupted", so Claude knows you cut in.
+- **API keys:** the speech services' keys live in the plugin's local config and are used only by the local server.
 
-- **Speech-to-text:** Deepgram or AssemblyAI, both with streaming. Push-to-talk means we don't need turn detection in version 1. Releasing the button ends your turn.
-- **Text-to-speech:** Cartesia Sonic or ElevenLabs. Pick by voice quality and time to first sound during the spike.
-- **Orchestration:** this is a small pipeline, so start with our own code. Move to Pipecat or LiveKit Agents if we need always-on listening, interruption, or phone and WebRTC transport later.
-- **Interrupting:** pressing the talk button while Claude is speaking stops the voice right away and cancels any drawing steps that haven't happened yet.
-- **Text fallback:** a text box sends the same message as speech would. It is useful for debugging and in noisy places.
-
-Target speed: under about 1.5 s from releasing the button to hearing the first word.
+How fast it feels depends on Claude Code's model. A fast model (Sonnet 5.5) for the whiteboard session keeps replies to a couple of seconds. The skill keeps each spoken turn short so speech can start quickly.
 
 ## 5. Conversation loop and pacing
 
 ### Facilitator agent
 
-- **Model:** `claude-sonnet-5-5`, for low latency. It runs with streaming and tool use.
-- **Persona (system prompt, also packaged as a skill):** a senior engineer at the whiteboard. It:
+- **Model:** whatever the Claude Code session uses. Sonnet 5.5 is recommended for snappy voice.
+- **Persona (the `whiteboard` skill):** a senior engineer at the whiteboard. It:
   - asks about requirements and constraints before drawing much
   - draws one or two things per turn, then stops and checks in
   - offers two or three options with their tradeoffs instead of a finished answer
@@ -99,57 +109,55 @@ Target speed: under about 1.5 s from releasing the button to hearing the first w
 
 ### Drawing in step with speech
 
-This is what makes it feel human. The facilitator's output is a mix of speech and drawing actions:
+This is what makes it feel human. Claude alternates short `say()` calls with drawing calls:
 
 ```
-"Let's put a load balancer in front"  → add_component(lb, "Load balancer")
-"and two API servers behind it"       → add_component(api1) add_component(api2) connect(lb, api1) connect(lb, api2)
-"Does that match what you had in mind?"
+say("Let's put a load balancer in front")  → add_component(lb, "Load balancer")
+say("and two API servers behind it")        → add_component(api1) add_component(api2) connect(lb, api1) connect(lb, api2)
+say("Does that match what you had in mind?") → listen()
 ```
 
-The server queues the drawing actions and plays each one when the voice reaches the matching sentence. That way a box appears while Claude is saying it, not before. Each new element fades in over about 300 ms. If timing turns out to be hard, the fallback is simpler: play each drawing action after the sentence that comes before it finishes speaking.
+The board server holds each drawing step until the sentence before it has been spoken. That way a box appears as Claude finishes saying it. Each new element fades in over about 300 ms.
 
 ### Context the facilitator sees each turn
 
 - the conversation transcript (older parts summarized as it grows)
-- the `read_board()` summary
-- the user's drawing changes since the last turn
-- status and results of workers
+- the `read_board()` summary, on request
+- your drawing changes, returned by each `listen()`
+- results from subagents, when they come back
 
-## 6. Background workers (subagents)
+## 6. Background research and prototypes (subagents)
 
-The facilitator has one extra tool:
+Claude Code's own subagents do this, run in the background:
 
-```
-delegate(task, kind: "research" | "prototype" | "repo_review", context?)
-  → returns a worker id right away; the work runs in the background
-```
+- **Kinds:** research (web search), repo review (read a repository), and prototype (write and run code in a scratch folder). The plugin ships these as subagent definitions with their own instructions.
+- **Doesn't block:** Claude says something like "I'll have someone dig into that, let's keep going" and goes back to `listen()`.
+- **Results come back at a pause:** when a subagent finishes, Claude brings up the result on its next turn, never mid-sentence. It pins a summary card on the board next to the related component with `annotate(...)`.
+- **Status:** a corner panel on the page lists running subagents. You can cancel one by saying so.
+- **Open point:** we still need to check how a skill learns that a background subagent finished while it is waiting in `listen()`. A likely approach: `listen()` also returns early when a subagent result is waiting.
 
-- **Model:** `claude-opus-5-5` for workers.
-- **Worker tools:**
-  - research: web search and fetch
-  - repo_review: clone and read a repository
-  - prototype: write and run code in a sandbox directory
-- **Doesn't block:** the facilitator answers right away, for example "I'll have someone dig into that, let's keep going", and the conversation continues.
-- **Reporting back:** when a worker finishes, its summary is queued. The facilitator brings it up at the next natural pause, never in the middle of speaking. It pins a summary card on the board next to the related component, with a link to the full report or prototype.
-- **Control:** the worker panel shows each running task. You can cancel one by voice ("stop the Kafka research") or in the panel.
-- **Limits:** at most N workers at the same time (start with 3). Each has a time and token budget.
+## 7. Handing the plan back
 
-## 7. Using it from Claude Code
+`finish_plan()` returns three things into the conversation:
 
-The board MCP server and the facilitator persona skill can be packaged as a Claude Code plugin. That gives a text-only version that runs inside Claude Code, which also has subagents. It is useful for development and for sessions where you'd rather type.
+- a written plan in Markdown: goals, components, decisions with the options considered, open questions, and next steps
+- the board saved as `.excalidraw` and PNG files in the project
+- a short summary of the conversation
+
+From there the same conversation can keep going and start building from the plan.
 
 ## 8. Build plan
 
-1. **Spike the board:** Excalidraw page, board MCP server with `add_component`, `connect`, `read_board` and automatic layout, driven by Claude through a text chat.
-2. **Facilitator persona:** system prompt, the drawing queue in step with text output, and user drawing diffs.
-3. **Voice:** push-to-talk, STT and TTS, drawing in step with the voice, stopping when interrupted.
-4. **Workers:** `delegate`, the worker panel, summary cards on the board.
-5. **Polish:** saving and loading boards, exporting to PNG or Excalidraw files, the Claude Code plugin package.
+1. **Board spike:** plugin skeleton, board MCP server, Excalidraw page, `add_component`, `connect`, `read_board` and automatic layout. Drive it from Claude Code by typing.
+2. **Loop and persona:** the `whiteboard` skill, `listen`/`say` with typed input and on-screen captions, drawing timed to speech, your drawing changes, `finish_plan`.
+3. **Voice:** push-to-talk, speech-to-text, text-to-speech, interrupting.
+4. **Subagents:** research, repo review and prototype definitions, summary cards on the board, the status panel.
+5. **Polish:** saving and loading boards, more use cases beyond planning a new conversation.
 
 ## 9. Open questions
 
-- Hosting: does it stay local-only (your machine, your API keys) for now?
+- Does Claude Code's `/plan` mode fit, or does the skill run its own planning step?
+- Should it also work in the Claude Desktop app, where background subagents aren't available?
 - Can the Excalidraw API show strokes being drawn, or only a fade-in?
 - How do we keep layout stable when you move shapes by hand? Pin the shapes you moved?
 - Which STT and TTS vendor: decide after the latency and voice quality spike.

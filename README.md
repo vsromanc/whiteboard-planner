@@ -14,4 +14,4 @@ Instead of producing a finished system design in seconds, Claude sits at the whi
 
 ## Status
 
-Early stage. See [docs/design.md](docs/design.md) for the architecture and build plan.
+Early stage. It is planned as a Claude Code plugin: type `/whiteboard` to plan with Claude by voice on a shared board. See [docs/design.md](docs/design.md) for the architecture and build plan.
