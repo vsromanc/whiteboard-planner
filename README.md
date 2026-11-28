@@ -46,12 +46,12 @@ To try it without installing, start Claude Code with the plugin folder: `claude 
 Start a new conversation in the project you want to plan and type:
 
 ```
-/whiteboard:whiteboard a URL shortener
+/whiteboard
 ```
 
-(Typing `/whiteboard` and picking it from the list works too. The topic is optional.)
+A browser tab opens at `http://localhost:3737` with the board and a chat box. Claude says hello and asks what we're designing, so you can just say it out loud (or type it).
 
-A browser tab opens at `http://localhost:3737` with the board and a chat box. Claude says hello in the chat and asks a first question. From there:
+You can also give the topic up front, like `/whiteboard a URL shortener`, and Claude starts with a first question about it. (`/whiteboard:whiteboard` is the full name; you only need it if another plugin also has a `/whiteboard` command.) From there:
 
 - **Talk:** hold **Space** (or the 🎤 button) while you speak, and let go to send. You can also click 🎤 once to start and again to send. Your words show up live in the box, and Esc cancels. The first time, the browser asks for microphone access. Speech-to-text uses the browser's built-in recognition, so use Chrome, Edge or Safari.
 - **Or type** in the chat box and press Enter. The status at the top says when it's your turn. Talking or typing while Claude is talking cuts in.
@@ -79,7 +79,7 @@ npm install
 npm run build        # bundles the server and the page into plugins/whiteboard/dist
 node scripts/smoke.mjs /tmp/out   # drives the tools and a headless browser, saves screenshots
 # Full session with real Claude: run scripts/e2e-user.mjs (plays the user in a browser)
-# next to: WHITEBOARD_NO_OPEN=1 claude -p "/whiteboard:whiteboard a URL shortener" --plugin-dir plugins/whiteboard
+# next to: WHITEBOARD_NO_OPEN=1 claude -p "/whiteboard a URL shortener" --plugin-dir plugins/whiteboard
 ```
 
 The source is in `src/server` (MCP server, board model and layout, local web server) and `web/src` (the Excalidraw page and the drawing animator). The built files in `plugins/whiteboard/dist` are committed so the plugin installs without a build step: run `npm run build` and commit them after changing the source.
