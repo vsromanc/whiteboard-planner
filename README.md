@@ -14,4 +14,4 @@ Instead of producing a finished system design in seconds, Claude sits at the whi
 
 ## Status
 
-Early stage. Nothing is built yet; this repository holds the idea and will hold the code.
+Early stage. See [docs/design.md](docs/design.md) for the architecture and build plan.
