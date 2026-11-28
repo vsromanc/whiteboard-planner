@@ -42795,7 +42795,7 @@ function guard(fn2) {
   };
 }
 var server = new McpServer(
-  { name: "whiteboard", version: "0.1.0" },
+  { name: "whiteboard", version: "0.2.0" },
   {
     instructions: "Tools for a shared whiteboard in the user's browser. Start with open_board. Talk with say(), wait for the user with listen(), and draw one small step at a time with add_component, connect, group and annotate. Each drawing call animates on the board before it returns, so draw a little, then check in."
   }
