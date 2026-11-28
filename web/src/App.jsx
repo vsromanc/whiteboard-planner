@@ -1,0 +1,284 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Excalidraw, exportToBlob, serializeAsJSON } from "@excalidraw/excalidraw";
+import "@excalidraw/excalidraw/index.css";
+import { Animator } from "./animator.js";
+import { buildSkeleton, toElements, isClaude } from "./scene.js";
+import { describeUserBoard } from "./describe.js";
+
+const CHAR_MS = 28; // caption typing speed, roughly speaking pace
+
+export default function App() {
+  const [api, setApi] = useState(null);
+  const [title, setTitle] = useState("Whiteboard");
+  const [messages, setMessages] = useState([]); // {key, who, text, shown}
+  const [listening, setListening] = useState(false);
+  const [drawing, setDrawing] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [connected, setConnected] = useState(false);
+  const [pen, setPen] = useState(null);
+  const [voice, setVoice] = useState(() => localStorage.getItem("wb-voice") === "1");
+  const [speed, setSpeed] = useState(() => Number(localStorage.getItem("wb-speed") || 1));
+  const [draft, setDraft] = useState("");
+
+  const wsRef = useRef(null);
+  const animRef = useRef(null);
+  const queueRef = useRef(Promise.resolve());
+  const pinsRef = useRef(new Map());
+  const layoutRef = useRef(null);
+  const sayRef = useRef(null); // {finish: () => void} for the caption being typed
+  const voiceRef = useRef(voice);
+  const chatEndRef = useRef(null);
+  const reportTimer = useRef(null);
+  const msgKey = useRef(0);
+
+  voiceRef.current = voice;
+
+  useEffect(() => { localStorage.setItem("wb-voice", voice ? "1" : "0"); }, [voice]);
+  useEffect(() => {
+    localStorage.setItem("wb-speed", String(speed));
+    if (animRef.current) animRef.current.speed = speed;
+  }, [speed]);
+  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
+
+  const send = (msg) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg));
+  };
+
+  const finalElements = (layout) => {
+    layoutRef.current = layout;
+    const prev = animRef.current?.rendered;
+    return toElements(buildSkeleton(layout, pinsRef.current), prev);
+  };
+
+  // Type a caption into the chat at speaking pace (and speak it if voice is on).
+  const showCaption = (entry) =>
+    new Promise((resolve) => {
+      const key = ++msgKey.current;
+      const full = entry.text;
+      setMessages((m) => [...m, { key, who: "claude", text: full, shown: 0 }]);
+      setSpeaking(true);
+      let shown = 0;
+      let done = false;
+      let timer = null;
+      let utterDone = !voiceRef.current;
+      let typedDone = false;
+      const finish = (interrupted) => {
+        if (done) return;
+        done = true;
+        clearInterval(timer);
+        if (interrupted) window.speechSynthesis?.cancel();
+        setMessages((m) => m.map((x) => (x.key === key ? { ...x, shown: full.length } : x)));
+        setSpeaking(false);
+        sayRef.current = null;
+        resolve({ interrupted: !!interrupted });
+      };
+      const maybeFinish = () => { if (typedDone && utterDone) setTimeout(() => finish(false), 250); };
+      sayRef.current = { finish };
+      if (document.hidden) { finish(false); return; }
+      if (voiceRef.current && window.speechSynthesis) {
+        const u = new SpeechSynthesisUtterance(full);
+        u.rate = 1.05;
+        u.onend = u.onerror = () => { utterDone = true; maybeFinish(); };
+        window.speechSynthesis.speak(u);
+      }
+      timer = setInterval(() => {
+        shown = Math.min(full.length, shown + 1);
+        setMessages((m) => m.map((x) => (x.key === key ? { ...x, shown } : x)));
+        if (shown >= full.length) { clearInterval(timer); typedDone = true; maybeFinish(); }
+      }, CHAR_MS);
+    });
+
+  const enqueue = (job) => {
+    queueRef.current = queueRef.current.then(job).catch((err) => console.error(err));
+    return queueRef.current;
+  };
+
+  const onServerMessage = useCallback((msg) => {
+    const anim = animRef.current;
+    switch (msg.type) {
+      case "snapshot": {
+        setListening(!!msg.listening);
+        if (msg.title) { setTitle(msg.title); document.title = `${msg.title} · Whiteboard`; }
+        setMessages(msg.transcript.map((t) => ({ key: ++msgKey.current, who: t.who, text: t.text, shown: t.text.length })));
+        enqueue(async () => {
+          if (anim && api) {
+            const hasUser = api.getSceneElements().some((e) => !isClaude(e));
+            if (!hasUser && msg.userElements?.length) {
+              api.updateScene({ elements: [...api.getSceneElementsIncludingDeleted(), ...msg.userElements] });
+            }
+            if (!msg.userElements?.length && msg.layout.components.length === 0) {
+              // Fresh board: drop anything the user drew in an earlier session.
+              api.updateScene({ elements: api.getSceneElements().filter(isClaude) });
+            }
+            pinsRef.current = new Map();
+            anim.instant(finalElements(msg.layout));
+          }
+        });
+        break;
+      }
+      case "step":
+        enqueue(async () => {
+          if (anim) await anim.step(finalElements(msg.layout));
+          send({ type: "ack", seq: msg.seq });
+        });
+        break;
+      case "say":
+        enqueue(async () => {
+          const res = await showCaption(msg.entry);
+          send({ type: "ack", seq: msg.seq, ...res });
+        });
+        break;
+      case "transcript":
+        setMessages((m) => [...m, { key: ++msgKey.current, who: msg.entry.who, text: msg.entry.text, shown: msg.entry.text.length }]);
+        break;
+      case "listening":
+        setListening(msg.on);
+        break;
+      case "title":
+        setTitle(msg.title);
+        document.title = `${msg.title} · Whiteboard`;
+        break;
+      case "export":
+        enqueue(async () => {
+          const elements = api.getSceneElements();
+          const appState = api.getAppState();
+          const files = api.getFiles();
+          const scene = JSON.parse(serializeAsJSON(elements, appState, files, "local"));
+          let png = null;
+          try {
+            const blob = await exportToBlob({ elements, appState: { ...appState, exportBackground: true, viewBackgroundColor: "#ffffff" }, files, mimeType: "image/png", exportPadding: 24 });
+            const buf = new Uint8Array(await blob.arrayBuffer());
+            let bin = "";
+            for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+            png = btoa(bin);
+          } catch (err) { console.error(err); }
+          send({ type: "ack", seq: msg.seq, scene, png });
+        });
+        break;
+    }
+  }, [api]);
+
+  // WebSocket with reconnect.
+  useEffect(() => {
+    if (!api) return;
+    animRef.current = new Animator(api, { onPen: setPen, onBusy: setDrawing });
+    animRef.current.speed = speed;
+    let closed = false;
+    let retry = 500;
+    const connect = () => {
+      const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+      wsRef.current = ws;
+      ws.onopen = () => { setConnected(true); retry = 500; };
+      ws.onmessage = (ev) => onServerMessage(JSON.parse(ev.data));
+      ws.onclose = () => {
+        setConnected(false);
+        if (!closed) setTimeout(connect, (retry = Math.min(5000, retry * 1.5)));
+      };
+    };
+    connect();
+    return () => { closed = true; wsRef.current?.close(); };
+  }, [api, onServerMessage]);
+
+  // Tell the server what the user drew, and which of Claude's boxes they moved.
+  const onBoardChange = useCallback((elements) => {
+    clearTimeout(reportTimer.current);
+    reportTimer.current = setTimeout(() => {
+      const anim = animRef.current;
+      if (!anim || anim.busy) return;
+      const moved = [];
+      for (const el of elements) {
+        if (!isClaude(el) || el.isDeleted || el.customData?.wb !== "component") continue;
+        const r = anim.rendered.get(el.id);
+        if (r && (Math.abs(r.x - el.x) > 2 || Math.abs(r.y - el.y) > 2)) {
+          moved.push({ id: el.customData.key, x: el.x, y: el.y });
+          pinsRef.current.set(el.customData.key, { x: el.x, y: el.y });
+          anim.rendered.set(el.id, el);
+          anim.live.set(el.id, el);
+        }
+      }
+      const user = elements.filter((e) => !isClaude(e) && !e.isDeleted);
+      send({ type: "user_board", elements: user, summary: describeUserBoard(elements), moved });
+    }, 700);
+  }, []);
+
+  const submit = (e) => {
+    e.preventDefault();
+    const t = draft.trim();
+    if (!t) return;
+    send({ type: "user_message", text: t });
+    setDraft("");
+  };
+
+  const onDraftChange = (e) => {
+    setDraft(e.target.value);
+    // Starting to type while Claude is talking counts as cutting in.
+    if (sayRef.current) sayRef.current.finish(true);
+  };
+
+  const status = !connected
+    ? { text: "Reconnecting to Claude…", cls: "off" }
+    : listening
+      ? { text: "Your turn", cls: "you" }
+      : drawing
+        ? { text: "Claude is drawing…", cls: "busy" }
+        : speaking
+          ? { text: "Claude is talking…", cls: "busy" }
+          : { text: "Claude is thinking…", cls: "think" };
+
+  return (
+    <div className="app">
+      <header>
+        <div className="title">{title}</div>
+        <div className={`status ${status.cls}`}><span className="dot" />{status.text}</div>
+        <label className="ctl" title="Animation speed">
+          Speed
+          <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
+            <option value={0.5}>slow</option>
+            <option value={1}>normal</option>
+            <option value={2}>fast</option>
+          </select>
+        </label>
+        <label className="ctl" title="Read Claude's replies aloud with the browser's voice">
+          <input type="checkbox" checked={voice} onChange={(e) => setVoice(e.target.checked)} /> Voice
+        </label>
+      </header>
+      <main>
+        <div className="board">
+          <Excalidraw
+            excalidrawAPI={setApi}
+            onChange={onBoardChange}
+            initialData={{ appState: { viewBackgroundColor: "#ffffff", currentItemFontFamily: 5 } }}
+            UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false } }}
+          />
+          {pen && <div className="pen" style={{ left: pen.x, top: pen.y }}>✏️</div>}
+        </div>
+        <aside className="chat">
+          <div className="messages">
+            {messages.length === 0 && <div className="empty">Claude will say hello here. You can type at any time.</div>}
+            {messages.map((m) => (
+              <div key={m.key} className={`msg ${m.who}`}>
+                <div className="who">{m.who === "user" ? "You" : "Claude"}</div>
+                <div className="text">{m.text.slice(0, m.shown)}{m.shown < m.text.length && <span className="caret">▍</span>}</div>
+              </div>
+            ))}
+            {connected && !listening && !speaking && !drawing && messages.length > 0 && (
+              <div className="msg claude thinking"><div className="text"><span>●</span><span>●</span><span>●</span></div></div>
+            )}
+            <div ref={chatEndRef} />
+          </div>
+          <form onSubmit={submit}>
+            <textarea
+              value={draft}
+              onChange={onDraftChange}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) submit(e); }}
+              placeholder={listening ? "Your turn. Type and press Enter…" : "Type to cut in…"}
+              rows={3}
+              autoFocus
+            />
+          </form>
+        </aside>
+      </main>
+    </div>
+  );
+}

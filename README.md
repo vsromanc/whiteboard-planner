@@ -12,6 +12,74 @@ Instead of producing a finished system design in seconds, Claude sits at the whi
 - **Explore options.** Compare alternatives side by side, note trade-offs, and keep or discard branches.
 - **Expand on demand.** Zoom into any part of the design and work it out in more detail.
 
-## Status
+![Claude drawing a URL shortener on the board](docs/demo.gif)
 
-Early stage. It is planned as a Claude Code plugin: type `/whiteboard` to plan with Claude by voice on a shared board. See [docs/design.md](docs/design.md) for the architecture and build plan.
+## Install (Claude Code)
+
+You need Claude Code and Node.js 18 or newer. Nothing else: the plugin ships prebuilt.
+
+In Claude Code, run:
+
+```
+/plugin marketplace add vsromanc/whiteboard-planner
+/plugin install whiteboard@whiteboard-planner
+```
+
+Then restart Claude Code (or run `/reload-plugins`) so the board's tools load.
+
+The repository is private, so Claude Code clones it with your own git credentials. If the first command fails with an authentication error, clone it yourself and add the local folder instead:
+
+```
+git clone https://github.com/vsromanc/whiteboard-planner.git
+```
+```
+/plugin marketplace add ./whiteboard-planner
+/plugin install whiteboard@whiteboard-planner
+```
+
+To update later: `/plugin marketplace update whiteboard-planner`.
+
+To try it without installing, start Claude Code with the plugin folder: `claude --plugin-dir ./whiteboard-planner/plugins/whiteboard`.
+
+## Use it
+
+Start a new conversation in the project you want to plan and type:
+
+```
+/whiteboard:whiteboard a URL shortener
+```
+
+(Typing `/whiteboard` and picking it from the list works too. The topic is optional.)
+
+A browser tab opens at `http://localhost:3737` with the board and a chat box. Claude says hello in the chat and asks a first question. From there:
+
+- **Type in the chat box** and press Enter to reply. The status at the top says when it's your turn. Typing while Claude is talking cuts in.
+- **Watch it draw.** Claude adds one or two things per turn. Each box is traced with a pen, labels are written out, arrows are pulled from box to box, and the layout slides around as the diagram grows.
+- **Draw too.** Anything you add (boxes, arrows, text) is described to Claude on your next message. If you drag one of Claude's boxes, it stays where you put it.
+- **Speed and Voice** at the top: slow the drawing down or speed it up, and have replies read aloud with your browser's built-in voice.
+- **Wrap up** by saying so ("let's wrap up"). Claude saves the board to `whiteboard/` in your project (`.excalidraw`, `.png` and the chat transcript) and writes the plan into the conversation, ready to build from.
+
+If the tab doesn't open, Claude prints the URL in the terminal. If port 3737 is busy, it uses the next free one. Set `WHITEBOARD_PORT` to choose another.
+
+## What's in this version
+
+This is step 1 of the [build plan](docs/design.md#8-build-plan) plus the typed half of step 2: Claude draws on the board from a typed chat.
+
+- Drawing tools: `add_component`, `connect`, `group`, `annotate`, `update`, `remove`, `highlight`, `set_direction`, `read_board`, `clear_board`, `save_board`.
+- Conversation tools: `open_board`, `say`, `listen`.
+- Automatic layout with dagre. Claude never deals with coordinates.
+- Not yet: push-to-talk voice input, better voices, background research subagents, `compare` for side-by-side options.
+
+## Development
+
+```
+npm install
+npm run build        # bundles the server and the page into plugins/whiteboard/dist
+node scripts/smoke.mjs /tmp/out   # drives the tools and a headless browser, saves screenshots
+# Full session with real Claude: run scripts/e2e-user.mjs (plays the user in a browser)
+# next to: WHITEBOARD_NO_OPEN=1 claude -p "/whiteboard:whiteboard a URL shortener" --plugin-dir plugins/whiteboard
+```
+
+The source is in `src/server` (MCP server, board model and layout, local web server) and `web/src` (the Excalidraw page and the drawing animator). The built files in `plugins/whiteboard/dist` are committed so the plugin installs without a build step: run `npm run build` and commit them after changing the source.
+
+See [docs/design.md](docs/design.md) for the architecture and the rest of the plan.
