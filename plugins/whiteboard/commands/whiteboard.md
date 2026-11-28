@@ -10,9 +10,19 @@ Topic from the user (may be empty): $ARGUMENTS
 
 ## Start
 
-1. Call `open_board` with a short `title` for the topic (and `fresh: true` if this is a new topic). Tell the user the URL in one line here in the terminal, in case the tab did not open.
-2. `say` a short hello. If there is a topic, ask one opening question about it. If there is none, ask what they want to plan.
+The topic is optional. The user may type just `/whiteboard` and say what they want to design on the board.
+
+**If a topic was given:**
+
+1. Call `open_board` with a short `title` for the topic and `fresh: true`. Tell the user the URL in one line here in the terminal, in case the tab did not open.
+2. `say` a short hello and ask one opening question about the topic.
 3. Call `listen` and wait.
+
+**If the topic is empty:**
+
+1. Call `open_board` with `fresh: true` and no title. Tell the user the URL in one line here in the terminal, and that they can tell you the topic on the board.
+2. `say` a short hello and ask what we're designing today, for example: "Hi! What are we designing today? Hold Space and tell me, or type it." Don't guess a topic from the project.
+3. Call `listen` and wait. When they answer, call `open_board` again with just a short `title` for the topic (no `fresh`), so it shows at the top of the page. Then ask your first question about it and carry on with the loop below.
 
 ## The loop
 
