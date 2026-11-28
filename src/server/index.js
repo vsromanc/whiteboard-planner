@@ -12,7 +12,8 @@ import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { Board, KINDS } from "./board.js";
+import crypto from "node:crypto";
+import { Board, KINDS, COLORS, ICONS, ITEM_TYPES, SIDES } from "./board.js";
 import { Hub } from "./hub.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -56,7 +57,7 @@ const hub = new Hub({
       board.userElements = Array.isArray(msg.elements) ? msg.elements : [];
       board.userSummary = Array.isArray(msg.summary) ? msg.summary : [];
       for (const m of msg.moved || []) {
-        if (board.components.has(m.id)) board.pinned.set(m.id, { x: Math.round(m.x), y: Math.round(m.y) });
+        if (board.components.has(m.id) || board.items.has(m.id)) board.pinned.set(m.id, { x: Math.round(m.x), y: Math.round(m.y) });
       }
     }
   },
@@ -115,16 +116,98 @@ function guard(fn) {
 }
 
 const server = new McpServer(
-  { name: "whiteboard", version: "0.4.0" },
+  { name: "whiteboard", version: "0.5.0" },
   {
     instructions:
       "Tools for a shared whiteboard in the user's browser. When the user types /whiteboard or asks for the whiteboard, call open_board at once, without asking anything in chat first, and ask your questions on the board with say(). " +
-      "Talk with say(), wait for the user with listen(), and draw one small step at a time with add_component, connect, group and annotate. " +
+      "Talk with say(), wait for the user with listen(), and draw one small step at a time with add_component, draw, connect, group and annotate. " +
+      "You can draw anything a person could draw in the editor (text, lists, shapes, icons, lines, freehand, images, frames, any style), placed relative to anything, so never tell the user you can't draw something. " +
       "Each drawing call animates on the board before it returns, so draw a little, then check in.",
   },
 );
 
 const kindList = Object.keys(KINDS).join(", ");
+const colorNames = Object.keys(COLORS).join(", ");
+const color = z.string().describe(`A colour name (${colorNames}) or a hex like #1971c2`);
+
+// Every style option the editor's properties panel has.
+const look = z
+  .object({
+    color: color.optional().describe("Shorthand: sets the stroke and a matching light fill"),
+    stroke_color: color.optional(),
+    background_color: z.string().optional().describe("Fill colour: a colour name, hex, or 'none'"),
+    fill: z.enum(["hachure", "cross-hatch", "solid", "zigzag"]).optional(),
+    stroke_width: z.union([z.enum(["thin", "bold", "extra"]), z.number()]).optional(),
+    stroke_style: z.enum(["solid", "dashed", "dotted"]).optional(),
+    sloppiness: z.enum(["architect", "artist", "cartoonist"]).optional().describe("architect = neat lines, cartoonist = very rough"),
+    edges: z.enum(["sharp", "round"]).optional(),
+    opacity: z.number().min(0).max(100).optional(),
+    font: z.enum(["hand", "normal", "heading", "code"]).optional(),
+    font_size: z.union([z.enum(["small", "medium", "large", "xl"]), z.number()]).optional(),
+    text_align: z.enum(["left", "center", "right"]).optional(),
+    text_color: color.optional(),
+    start_arrowhead: z.enum(["none", "arrow", "bar", "dot", "circle", "circle_outline", "triangle", "triangle_outline", "diamond", "diamond_outline", "crowfoot_one", "crowfoot_many", "crowfoot_one_or_many"]).optional(),
+    end_arrowhead: z.enum(["none", "arrow", "bar", "dot", "circle", "circle_outline", "triangle", "triangle_outline", "diamond", "diamond_outline", "crowfoot_one", "crowfoot_many", "crowfoot_one_or_many"]).optional(),
+    link: z.string().optional().describe("A URL to attach to the element"),
+    locked: z.boolean().optional(),
+  })
+  .optional()
+  .describe("Style, like the editor's properties panel. Only set what you want to change.");
+
+const place = z
+  .object({
+    relative_to: z.string().describe("Id of anything on the board: a box, item, group, note or arrow"),
+    side: z.enum(SIDES).optional().describe("below (default), above, left, right, inside (a group or box), or over (on top of it)"),
+    align: z.enum(["start", "center", "end"]).optional().describe("Line up with the anchor's left/top edge (start), centre, or right/bottom edge (end)"),
+    gap: z.number().optional().describe("Space between them in pixels (default about 16-20)"),
+  })
+  .optional()
+  .describe("Where to put it, relative to something already on the board. Things placed on a box's side move with that box.");
+
+async function loadImage(src) {
+  let buf, mime;
+  if (/^data:/.test(src)) {
+    const m = /^data:([^;,]+)((?:;[^;,]*)*),(.*)$/s.exec(src);
+    if (!m) throw new Error("Bad data: URL.");
+    mime = m[1];
+    buf = /;base64/i.test(m[2]) ? Buffer.from(m[3], "base64") : Buffer.from(decodeURIComponent(m[3]));
+  } else if (/^https?:\/\//.test(src)) {
+    const res = await fetch(src);
+    if (!res.ok) throw new Error(`Could not download the image (${res.status}).`);
+    mime = (res.headers.get("content-type") || "").split(";")[0];
+    buf = Buffer.from(await res.arrayBuffer());
+  } else {
+    const p = path.resolve(process.cwd(), src.replace(/^~(?=\/)/, process.env.HOME || "~"));
+    buf = fs.readFileSync(p);
+    const ext = path.extname(p).toLowerCase();
+    mime = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".svg": "image/svg+xml", ".webp": "image/webp" }[ext];
+  }
+  if (buf.length > 4 * 1024 * 1024) throw new Error("That image is over 4 MB; use a smaller one.");
+  if (!mime || !mime.startsWith("image/")) {
+    if (buf[0] === 0x89 && buf[1] === 0x50) mime = "image/png";
+    else if (buf[0] === 0xff && buf[1] === 0xd8) mime = "image/jpeg";
+    else if (buf.slice(0, 3).toString() === "GIF") mime = "image/gif";
+    else if (/<svg/i.test(buf.slice(0, 500).toString())) mime = "image/svg+xml";
+    else throw new Error("That file doesn't look like an image.");
+  }
+  let w = 0, h = 0;
+  if (mime === "image/png") { w = buf.readUInt32BE(16); h = buf.readUInt32BE(20); }
+  else if (mime === "image/gif") { w = buf.readUInt16LE(6); h = buf.readUInt16LE(8); }
+  else if (mime === "image/jpeg") {
+    for (let i = 2; i < buf.length - 9;) {
+      if (buf[i] !== 0xff) break;
+      const marker = buf[i + 1], len = buf.readUInt16BE(i + 2);
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) { h = buf.readUInt16BE(i + 5); w = buf.readUInt16BE(i + 7); break; }
+      i += 2 + len;
+    }
+  } else if (mime === "image/svg+xml") {
+    const t = buf.toString();
+    const vb = /viewBox="[\d.\s-]*?([\d.]+)\s+([\d.]+)"/.exec(t);
+    if (vb) { w = +vb[1]; h = +vb[2]; }
+  }
+  const id = crypto.createHash("sha1").update(buf).digest("hex");
+  return { id, mimeType: mime, dataURL: `data:${mime};base64,${buf.toString("base64")}`, aspect: w && h ? w / h : 1 };
+}
 
 server.registerTool(
   "open_board",
@@ -234,6 +317,9 @@ server.registerTool(
       importance: z.enum(["core", "normal", "detail"]).optional().describe(
         "core: the one or two boxes the whole design hangs on; drawn bigger and kept in the middle. detail: a minor helper, drawn smaller. Default normal (an existing box keeps its importance).",
       ),
+      icon: z.string().optional().describe(`A small picture above the label: a name (${Object.keys(ICONS).slice(0, 24).join(", ")}, ...) or any emoji`),
+      place: place.describe("Pin this box at a spot relative to another thing instead of letting the layout choose"),
+      look,
     },
   },
   guard(async (args) => {
@@ -243,14 +329,67 @@ server.registerTool(
 );
 
 server.registerTool(
+  "draw",
+  {
+    description:
+      "Draw anything else you would draw on a whiteboard, placed where you say: " +
+      "text (a heading, a label, a sentence), list (bullet points, e.g. the events a box handles, under that box), sticky (a sticky note), " +
+      "rectangle / ellipse / diamond (a plain shape, optionally with text inside), icon (a little picture: user, cloud, database, lock, ...), " +
+      "line / arrow (a free line or arrow from points), freedraw (a pencil stroke from points), or image (a picture from a file path or URL). " +
+      "Use place to put it below/above/left/right of, inside, or over anything already on the board. Re-using an id redraws that item. " +
+      "Everything you draw can be connected, grouped, marked, moved, styled and erased by id.",
+    inputSchema: {
+      type: z.enum(ITEM_TYPES).describe("What to draw"),
+      id: z.string().optional().describe("Short stable id; made up from the text if left out"),
+      text: z.string().optional().describe("The text: for text and sticky, the words; for shapes, the label inside; for icon, a caption under it"),
+      title: z.string().optional().describe("For a list: a heading line above the bullets"),
+      items: z.array(z.string()).optional().describe("For a list: one entry per bullet"),
+      icon: z.string().optional().describe("For icon (or a picture inside a shape): a name like user, cloud, database, server, lock, phone, or any emoji"),
+      points: z.array(z.tuple([z.number(), z.number()])).optional().describe("For line, arrow, freedraw: [x, y] points in pixels, relative to each other (e.g. [[0,0],[120,0],[120,60]])"),
+      width: z.number().optional().describe("Size in pixels, for shapes, images or a straight line (optional)"),
+      height: z.number().optional(),
+      src: z.string().optional().describe("For image: a local file path, an http(s) URL or a data: URL"),
+      place,
+      look,
+    },
+  },
+  guard(async (args) => {
+    const file = args.type === "image" && args.src ? await loadImage(args.src) : null;
+    const { id, existed } = board.drawItem(args, () => file);
+    return drawStep(`${existed ? "Redrew" : "Drew"} ${args.type} ${id}.`);
+  }),
+);
+
+server.registerTool(
+  "draw_raw",
+  {
+    description:
+      "Fallback for anything the other tools can't express: add raw Excalidraw elements (rectangle, ellipse, diamond, text, arrow, line, freedraw, frame) " +
+      "with exact coordinates, relative to the top-left corner of relative_to (or absolute if left out). " +
+      "Each element is an Excalidraw element skeleton, e.g. {type:'rectangle', x:0, y:0, width:120, height:60, strokeColor:'#1971c2', backgroundColor:'#a5d8ff', label:{text:'Hi'}} " +
+      "or {type:'arrow', x:0, y:0, points:[[0,0],[100,40]]} or {type:'frame', children:[0,1], name:'Lane'} (children are indexes into this list). The whole set gets one id.",
+    inputSchema: {
+      id: z.string().optional(),
+      elements: z.array(z.record(z.string(), z.any())).min(1),
+      relative_to: z.string().optional(),
+    },
+  },
+  guard(async (args) => {
+    const { id } = board.drawRaw(args);
+    return drawStep(`Drew ${args.elements.length} raw element(s) as ${id}.`);
+  }),
+);
+
+server.registerTool(
   "connect",
   {
-    description: "Draw an arrow from one component to another.",
+    description: "Draw an arrow from one thing to another (boxes, drawn items or notes).",
     inputSchema: {
       from: z.string(),
       to: z.string(),
       label: z.string().optional().describe("A word or two on the arrow, such as 'HTTPS' or 'writes'"),
       style: z.enum(["solid", "dashed"]).optional().describe("dashed for async, optional or proposed flows"),
+      look: look.describe("Style: colour, arrowheads (e.g. start_arrowhead 'arrow' for two-way, crowfoot for data models), stroke"),
     },
   },
   guard(async (args) => {
@@ -262,11 +401,12 @@ server.registerTool(
 server.registerTool(
   "group",
   {
-    description: "Draw a labelled frame around related components, such as 'Region A' or 'Write path'.",
+    description: "Draw a labelled frame around related things, such as 'Region A', 'Browser', a swimlane or 'Write path'. Calling it again with the same id changes its members.",
     inputSchema: {
       id: z.string().optional(),
       label: z.string(),
-      members: z.array(z.string()).min(1).describe("Component ids inside the frame"),
+      members: z.array(z.string()).min(1).describe("Ids of boxes or drawn items inside the frame"),
+      look,
     },
   },
   guard(async (args) => {
@@ -278,10 +418,11 @@ server.registerTool(
 server.registerTool(
   "annotate",
   {
-    description: "Stick a short note next to a component or group: a tradeoff, an open question, or a number. One line, or a few bullet lines each starting with \"- \". Prefer connected boxes over notes for anything structural.",
+    description: "Stick a short note next to anything on the board: a tradeoff, an open question, or a number. One line, or a few bullet lines each starting with \"- \". Without side it goes in the best free spot nearby; with side it goes exactly there.",
     inputSchema: {
-      target: z.string().describe("Component or group id"),
+      target: z.string().describe("Id of the thing it is about"),
       text: z.string().describe("One short sentence"),
+      side: z.enum(["below", "above", "left", "right"]).optional(),
     },
   },
   guard(async (args) => {
@@ -293,12 +434,16 @@ server.registerTool(
 server.registerTool(
   "update",
   {
-    description: "Change the label, kind or importance of something on the board (component, group, note or arrow id).",
+    description: "Change the words, kind, importance or icon of something on the board (component, item, group, note or arrow id).",
     inputSchema: {
       id: z.string(),
       label: z.string().optional(),
+      text: z.string().optional(),
+      title: z.string().optional(),
+      items: z.array(z.string()).optional().describe("For a list: the new bullets"),
       kind: z.enum(Object.keys(KINDS)).optional(),
       importance: z.enum(["core", "normal", "detail"]).optional().describe("For a component: core boxes are bigger and central, detail boxes smaller"),
+      icon: z.string().optional(),
     },
   },
   guard(async (args) => {
@@ -308,9 +453,64 @@ server.registerTool(
 );
 
 server.registerTool(
+  "style",
+  {
+    description:
+      "Restyle things already on the board, like the editor's properties panel: colours, fill, stroke width and style, sloppiness, sharp or round edges, " +
+      "opacity, font, font size, text alignment, arrowheads, link, lock. Also bring to front or send to back. Set a field to null to reset it.",
+    inputSchema: {
+      ids: z.array(z.string()).min(1),
+      look,
+      layer: z.enum(["front", "back"]).optional().describe("Bring to front or send to back"),
+    },
+  },
+  guard(async ({ ids, look: lk, layer }) => {
+    for (const id of ids) board.restyle(id, { ...(lk || {}), ...(layer ? { layer } : {}) });
+    return drawStep(`Restyled ${ids.join(", ")}.`);
+  }),
+);
+
+server.registerTool(
+  "move",
+  {
+    description:
+      "Move something to a spot relative to something else: below, above, left or right of it, inside it, or over it, lined up at its start, centre or end. " +
+      "Use it to align things or rearrange the drawing the way the user asks. Things placed on a box's side move with that box.",
+    inputSchema: {
+      id: z.string().describe("What to move"),
+      relative_to: z.string().describe("What to put it next to"),
+      side: z.enum(SIDES).optional(),
+      align: z.enum(["start", "center", "end"]).optional(),
+      gap: z.number().optional(),
+    },
+  },
+  guard(async (args) => {
+    board.move(args);
+    return drawStep(`Moved ${args.id}.`);
+  }),
+);
+
+server.registerTool(
+  "mark",
+  {
+    description:
+      "Mark something already drawn, the way you'd mark a whiteboard: circle it, strike it through, cross it out, underline it, or put a check, star or question mark on it. 'clear' removes its marks.",
+    inputSchema: {
+      target: z.string(),
+      mark: z.enum(["circle", "strike", "cross", "underline", "check", "star", "question", "clear"]),
+      color: z.string().optional(),
+    },
+  },
+  guard(async (args) => {
+    board.mark(args);
+    return drawStep(args.mark === "clear" ? `Cleared marks on ${args.target}.` : `Marked ${args.target} (${args.mark}).`);
+  }),
+);
+
+server.registerTool(
   "remove",
   {
-    description: "Erase something from the board. Removing a component also removes its arrows and notes.",
+    description: "Erase anything from the board (the eraser): a box, item, arrow, group, note or mark. Erasing a box also erases its arrows, notes and marks.",
     inputSchema: { id: z.string() },
   },
   guard(async ({ id }) => {
@@ -326,7 +526,7 @@ server.registerTool(
     inputSchema: { ids: z.array(z.string()) },
   },
   guard(async ({ ids }) => {
-    board.highlights = new Set(ids.map((s) => s.toLowerCase()));
+    board.highlights = new Set(ids.map((s) => board.resolve(s) || s.toLowerCase()));
     return drawStep(ids.length ? `Highlighted ${ids.join(", ")}.` : "Cleared highlights.");
   }),
 );

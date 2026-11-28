@@ -231,7 +231,7 @@ export class Animator {
         await this.traceShape(e);
         const label = added.find((t) => t.containerId === e.id);
         if (label) await this.writeText(label);
-      } else if (e.type === "arrow" || e.type === "line") {
+      } else if (e.type === "arrow" || e.type === "line" || e.type === "freedraw") {
         await this.drawArrow(e);
         const label = added.find((t) => t.containerId === e.id);
         if (label) await this.writeText(label);
@@ -335,11 +335,13 @@ export class Animator {
     if (!all.length) return;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const e of all) {
+      if (![e.x, e.y, e.width, e.height].every(Number.isFinite)) continue;
       const x1 = Math.min(e.x, e.x + e.width), x2 = Math.max(e.x, e.x + e.width);
       const y1 = Math.min(e.y, e.y + e.height), y2 = Math.max(e.y, e.y + e.height);
       minX = Math.min(minX, x1); minY = Math.min(minY, y1);
       maxX = Math.max(maxX, x2); maxY = Math.max(maxY, y2);
     }
+    if (!Number.isFinite(minX)) return;
     const pad = 70;
     minX -= pad; minY -= pad; maxX += pad; maxY += pad;
     const s = this.api.getAppState();
