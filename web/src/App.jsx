@@ -223,6 +223,11 @@ export default function App() {
         });
         break;
       }
+      case "reload":
+        // The page was rebuilt: load the new version. The board and chat come
+        // back from the server.
+        window.location.reload();
+        break;
       case "transcript":
         setMessages((m) => [...m, { key: ++msgKey.current, who: msg.entry.who, text: msg.entry.text, shown: msg.entry.text.length }]);
         break;

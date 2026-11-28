@@ -1,14 +1,16 @@
 {
   "name": "whiteboard-planner",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.7.0",
   "type": "module",
   "description": "Claude Code plugin: plan with Claude on a shared Excalidraw whiteboard",
   "scripts": {
     "build": "npm run build:server && npm run build:web",
-    "build:server": "esbuild src/server/index.js --bundle --platform=node --format=esm --target=node18 --outfile=plugins/whiteboard/dist/server.mjs --banner:js=\"import { createRequire } from 'module'; const require = createRequire(import.meta.url);\"",
+    "build:server": "esbuild src/server/shim.js --bundle --platform=node --format=esm --target=node18 --outfile=plugins/whiteboard/dist/server.mjs --banner:js=\"import { createRequire } from 'module'; const require = createRequire(import.meta.url);\" && esbuild src/server/index.js --bundle --platform=node --format=esm --target=node18 --outfile=plugins/whiteboard/dist/core.mjs --banner:js=\"import { createRequire } from 'module'; const require = createRequire(import.meta.url);\"",
     "build:web": "vite build",
-    "dev:web": "vite"
+    "dev:web": "vite",
+    "dev": "node scripts/dev.mjs",
+    "link-plugin": "node scripts/link-plugin.mjs"
   },
   "devDependencies": {
     "@dagrejs/dagre": "^3.1.4",
