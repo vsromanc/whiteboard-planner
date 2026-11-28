@@ -37,7 +37,7 @@ git clone https://github.com/vsromanc/whiteboard-planner.git
 /plugin install whiteboard@whiteboard-planner
 ```
 
-To update later: `/plugin marketplace update whiteboard-planner`.
+To update later, run `claude plugin marketplace update whiteboard-planner` and then `claude plugin update whiteboard@whiteboard-planner`, and restart Claude Code.
 
 To try it without installing, start Claude Code with the plugin folder: `claude --plugin-dir ./whiteboard-planner/plugins/whiteboard`.
 
@@ -53,7 +53,8 @@ Start a new conversation in the project you want to plan and type:
 
 A browser tab opens at `http://localhost:3737` with the board and a chat box. Claude says hello in the chat and asks a first question. From there:
 
-- **Type in the chat box** and press Enter to reply. The status at the top says when it's your turn. Typing while Claude is talking cuts in.
+- **Talk:** hold **Space** (or the 🎤 button) while you speak, and let go to send. You can also click 🎤 once to start and again to send. Your words show up live in the box, and Esc cancels. The first time, the browser asks for microphone access. Speech-to-text uses the browser's built-in recognition, so use Chrome, Edge or Safari.
+- **Or type** in the chat box and press Enter. The status at the top says when it's your turn. Talking or typing while Claude is talking cuts in.
 - **Watch it draw.** Claude adds one or two things per turn. Each box is traced with a pen, labels are written out, arrows are pulled from box to box, and the layout slides around as the diagram grows.
 - **Draw too.** Anything you add (boxes, arrows, text) is described to Claude on your next message. If you drag one of Claude's boxes, it stays where you put it.
 - **Speed and Voice** at the top: slow the drawing down or speed it up, and have replies read aloud with your browser's built-in voice.
@@ -68,7 +69,8 @@ This is step 1 of the [build plan](docs/design.md#8-build-plan) plus the typed h
 - Drawing tools: `add_component`, `connect`, `group`, `annotate`, `update`, `remove`, `highlight`, `set_direction`, `read_board`, `clear_board`, `save_board`.
 - Conversation tools: `open_board`, `say`, `listen`.
 - Automatic layout with dagre. Claude never deals with coordinates.
-- Not yet: push-to-talk voice input, better voices, background research subagents, `compare` for side-by-side options.
+- Push-to-talk with the browser's speech-to-text, and optional browser voice for Claude's replies.
+- Not yet: higher-quality speech services (Deepgram, ElevenLabs), background research subagents.
 
 ## Development
 

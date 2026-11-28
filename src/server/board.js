@@ -30,27 +30,55 @@ function slug(s) {
     .slice(0, 40) || "item";
 }
 
+// Models often send a literal backslash-n instead of a newline. Normalize, and
+// turn "- " / "* " list markers into bullets.
+export function cleanText(t) {
+  return String(t ?? "")
+    .replace(/\\n/g, "\n")
+    .split("\n")
+    .map((l) => l.trim().replace(/^[-*]\s+/, "• "))
+    .filter((l, i, a) => l || (i > 0 && i < a.length - 1))
+    .join("\n");
+}
+
+// Wrap on word boundaries so the board never breaks a word in half.
+export function wrap(text, max) {
+  const out = [];
+  for (const para of String(text).split("\n")) {
+    const bullet = para.startsWith("• ");
+    const words = para.split(/\s+/).filter(Boolean);
+    let line = "";
+    for (const w of words) {
+      if (line && (line + " " + w).length > max) {
+        out.push(line);
+        line = (bullet ? "  " : "") + w;
+      } else line = line ? `${line} ${w}` : w;
+    }
+    out.push(line);
+  }
+  return out.join("\n");
+}
+
+const CHAR_W = 11.5; // 20px Excalifont, roughly
+const LINE_H = 25;
+
 function sizeFor(label, kind) {
   const lines = String(label).split("\n");
   const longest = Math.max(...lines.map((l) => l.length));
-  let w = Math.max(140, Math.min(260, longest * 11 + 48));
-  let h = 60 + (lines.length - 1) * 24;
+  const tw = longest * CHAR_W;
+  const th = lines.length * LINE_H;
   const shape = (KINDS[kind] || KINDS.generic).shape;
-  if (shape === "ellipse") { w += 30; h += 20; }
-  if (shape === "diamond") { w += 60; h += 40; }
-  return { w, h };
+  // Text must fit the inside of the shape: half the width/height for a
+  // diamond, about 70% for an ellipse.
+  if (shape === "diamond") return { w: Math.round(Math.max(180, tw * 2 + 30)), h: Math.round(Math.max(100, th * 2 + 30)) };
+  if (shape === "ellipse") return { w: Math.round(Math.max(160, tw * 1.45 + 30)), h: Math.round(Math.max(80, th * 1.45 + 24)) };
+  return { w: Math.round(Math.max(140, tw + 44)), h: Math.round(Math.max(60, th + 30)) };
 }
 
 function noteSize(text) {
-  // Rough wrap estimate for a 16px hand-drawn font in a 180px wide note.
-  const charsPerLine = 18;
-  const words = String(text).split(/\s+/);
-  let lines = 1, cur = 0;
-  for (const w of words) {
-    if (cur + w.length + 1 > charsPerLine && cur > 0) { lines++; cur = w.length; }
-    else cur += w.length + 1;
-  }
-  return { w: NOTE_WIDTH, h: Math.max(56, lines * 22 + 24) };
+  const lines = String(text).split("\n");
+  const longest = Math.max(...lines.map((l) => l.length));
+  return { w: Math.round(Math.max(150, longest * 9.2 + 30)), h: Math.round(lines.length * 21 + 26) };
 }
 
 export class Board {
@@ -77,6 +105,7 @@ export class Board {
   addComponent({ id, label, kind = "service", near }) {
     id = id ? slug(id) : slug(label);
     if (!KINDS[kind]) kind = "generic";
+    label = wrap(cleanText(label), KINDS[kind].shape === "rectangle" ? 18 : 14);
     const existed = this.components.has(id);
     // Without a hint, a new box goes next to the one drawn just before it,
     // the way you keep drawing where your pen already is.
@@ -116,6 +145,7 @@ export class Board {
     if (!this.components.has(target) && !this.groups.has(target)) {
       throw new Error(`Unknown component or group "${target}".`);
     }
+    text = wrap(cleanText(text), 26);
     let n = 1;
     while (this.notes.has(`n-${target}-${n}`)) n++;
     const id = `n-${target}-${n}`;
@@ -127,12 +157,13 @@ export class Board {
     id = slug(id);
     if (this.components.has(id)) {
       const c = this.components.get(id);
-      if (label) c.label = label;
+      if (kind && KINDS[kind]) c.kind = kind;
+      if (label) c.label = wrap(cleanText(label), KINDS[c.kind].shape === "rectangle" ? 18 : 14);
       if (kind && KINDS[kind]) c.kind = kind;
       return;
     }
-    if (this.groups.has(id)) { if (label) this.groups.get(id).label = label; return; }
-    if (this.notes.has(id)) { if (text || label) this.notes.get(id).text = text || label; return; }
+    if (this.groups.has(id)) { if (label) this.groups.get(id).label = cleanText(label); return; }
+    if (this.notes.has(id)) { if (text || label) this.notes.get(id).text = wrap(cleanText(text || label), 26); return; }
     if (this.edges.has(id)) { if (label !== undefined) this.edges.get(id).label = label; return; }
     throw new Error(`Nothing on the board has id "${id}".`);
   }

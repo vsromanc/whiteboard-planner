@@ -8,6 +8,7 @@ const replies = [
   "mostly people clicking short links, maybe 100x more reads than writes. around 10k redirects per second at peak",
   "no, keep it simple. one region is fine for now",
   "I'd rather use postgres, we already run it",
+  "hi, lets start with some bullets, 1 is hashing mechanism",
   "looks good, let's wrap up",
 ];
 const browser = await chromium.launch();

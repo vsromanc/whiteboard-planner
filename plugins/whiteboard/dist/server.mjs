@@ -15424,7 +15424,7 @@ function putProp(target, key, value) {
   else
     target[key] = value;
 }
-function mirrorShape(target, source, keys, wrap) {
+function mirrorShape(target, source, keys, wrap2) {
   const raw = sourceShape(source);
   for (const key of keys) {
     const desc = Object.getOwnPropertyDescriptor(raw, key);
@@ -15433,10 +15433,10 @@ function mirrorShape(target, source, keys, wrap) {
     if (desc.get) {
       deferProp(target, key, () => {
         const value = source._zod.def.shape[key];
-        return wrap ? wrap(value, key) : value;
+        return wrap2 ? wrap2(value, key) : value;
       });
     } else
-      putProp(target, key, wrap ? wrap(desc.value, key) : desc.value);
+      putProp(target, key, wrap2 ? wrap2(desc.value, key) : desc.value);
   }
 }
 function mirrorProps(target, source) {
@@ -42335,37 +42335,44 @@ var KINDS = {
   generic: { shape: "rectangle", bg: "transparent", stroke: "#1e1e1e" },
   decision: { shape: "diamond", bg: "#fff3bf", stroke: "#f08c00" }
 };
-var NOTE_WIDTH = 180;
 function slug(s) {
   return String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "item";
 }
+function cleanText(t) {
+  return String(t ?? "").replace(/\\n/g, "\n").split("\n").map((l) => l.trim().replace(/^[-*]\s+/, "\u2022 ")).filter((l, i, a) => l || i > 0 && i < a.length - 1).join("\n");
+}
+function wrap(text2, max) {
+  const out = [];
+  for (const para of String(text2).split("\n")) {
+    const bullet = para.startsWith("\u2022 ");
+    const words = para.split(/\s+/).filter(Boolean);
+    let line = "";
+    for (const w of words) {
+      if (line && (line + " " + w).length > max) {
+        out.push(line);
+        line = (bullet ? "  " : "") + w;
+      } else line = line ? `${line} ${w}` : w;
+    }
+    out.push(line);
+  }
+  return out.join("\n");
+}
+var CHAR_W = 11.5;
+var LINE_H = 25;
 function sizeFor(label, kind) {
   const lines = String(label).split("\n");
   const longest = Math.max(...lines.map((l) => l.length));
-  let w = Math.max(140, Math.min(260, longest * 11 + 48));
-  let h = 60 + (lines.length - 1) * 24;
+  const tw = longest * CHAR_W;
+  const th = lines.length * LINE_H;
   const shape = (KINDS[kind] || KINDS.generic).shape;
-  if (shape === "ellipse") {
-    w += 30;
-    h += 20;
-  }
-  if (shape === "diamond") {
-    w += 60;
-    h += 40;
-  }
-  return { w, h };
+  if (shape === "diamond") return { w: Math.round(Math.max(180, tw * 2 + 30)), h: Math.round(Math.max(100, th * 2 + 30)) };
+  if (shape === "ellipse") return { w: Math.round(Math.max(160, tw * 1.45 + 30)), h: Math.round(Math.max(80, th * 1.45 + 24)) };
+  return { w: Math.round(Math.max(140, tw + 44)), h: Math.round(Math.max(60, th + 30)) };
 }
 function noteSize(text2) {
-  const charsPerLine = 18;
-  const words = String(text2).split(/\s+/);
-  let lines = 1, cur = 0;
-  for (const w of words) {
-    if (cur + w.length + 1 > charsPerLine && cur > 0) {
-      lines++;
-      cur = w.length;
-    } else cur += w.length + 1;
-  }
-  return { w: NOTE_WIDTH, h: Math.max(56, lines * 22 + 24) };
+  const lines = String(text2).split("\n");
+  const longest = Math.max(...lines.map((l) => l.length));
+  return { w: Math.round(Math.max(150, longest * 9.2 + 30)), h: Math.round(lines.length * 21 + 26) };
 }
 var Board = class {
   constructor() {
@@ -42388,6 +42395,7 @@ var Board = class {
   addComponent({ id, label, kind = "service", near }) {
     id = id ? slug(id) : slug(label);
     if (!KINDS[kind]) kind = "generic";
+    label = wrap(cleanText(label), KINDS[kind].shape === "rectangle" ? 18 : 14);
     const existed = this.components.has(id);
     const prev = this.lastAdded && this.lastAdded !== id ? this.lastAdded : void 0;
     const keepNear = existed ? this.components.get(id).near : void 0;
@@ -42422,6 +42430,7 @@ var Board = class {
     if (!this.components.has(target) && !this.groups.has(target)) {
       throw new Error(`Unknown component or group "${target}".`);
     }
+    text2 = wrap(cleanText(text2), 26);
     let n = 1;
     while (this.notes.has(`n-${target}-${n}`)) n++;
     const id = `n-${target}-${n}`;
@@ -42432,16 +42441,17 @@ var Board = class {
     id = slug(id);
     if (this.components.has(id)) {
       const c = this.components.get(id);
-      if (label) c.label = label;
+      if (kind && KINDS[kind]) c.kind = kind;
+      if (label) c.label = wrap(cleanText(label), KINDS[c.kind].shape === "rectangle" ? 18 : 14);
       if (kind && KINDS[kind]) c.kind = kind;
       return;
     }
     if (this.groups.has(id)) {
-      if (label) this.groups.get(id).label = label;
+      if (label) this.groups.get(id).label = cleanText(label);
       return;
     }
     if (this.notes.has(id)) {
-      if (text2 || label) this.notes.get(id).text = text2 || label;
+      if (text2 || label) this.notes.get(id).text = wrap(cleanText(text2 || label), 26);
       return;
     }
     if (this.edges.has(id)) {
@@ -42742,7 +42752,7 @@ var hub = new Hub({
       const text2 = msg.text.trim();
       transcript.push({ who: "user", text: text2, at: Date.now() });
       hub.broadcast({ type: "transcript", entry: transcript.at(-1) });
-      pushInbox({ text: text2 });
+      pushInbox({ text: text2, source: msg.source === "voice" ? "spoke" : "typed" });
     } else if (msg.type === "user_board") {
       board.userElements = Array.isArray(msg.elements) ? msg.elements : [];
       board.userSummary = Array.isArray(msg.summary) ? msg.summary : [];
@@ -42839,7 +42849,7 @@ server.registerTool(
 server.registerTool(
   "listen",
   {
-    description: "Wait for the user's next message from the board's chat box, and get any changes they drew on the board since the last listen(). Blocks until they send something. Call it whenever it is the user's turn.",
+    description: "Wait for the user's next message (spoken with push-to-talk or typed in the board's chat box), and get any changes they drew on the board since the last listen(). Spoken messages come from speech-to-text, so read past small transcription errors. Blocks until they send something. Call it whenever it is the user's turn.",
     inputSchema: {
       timeout_seconds: external_exports.number().int().min(5).max(1800).optional().describe("Give up waiting after this long (default 600)")
     }
@@ -42865,7 +42875,7 @@ server.registerTool(
     await new Promise((r) => setTimeout(r, 400));
     const parts = [];
     const msgs = inbox.splice(0);
-    if (msgs.length) parts.push(`User (typed): ${msgs.map((m) => m.text).join("\n")}`);
+    for (const m of msgs) parts.push(`User (${m.source || "typed"}): ${m.text}`);
     const now = new Map(board.userSummary.map((u) => [u.id, u.desc]));
     const added = [...now].filter(([id]) => !lastSeenUser.has(id)).map(([, d]) => `added ${d}`);
     const changed = [...now].filter(([id, d]) => lastSeenUser.has(id) && lastSeenUser.get(id) !== d).map(([, d]) => `changed to ${d}`);
@@ -42928,7 +42938,7 @@ server.registerTool(
 server.registerTool(
   "annotate",
   {
-    description: "Stick a short note next to a component or group: a tradeoff, an open question, or a number.",
+    description: 'Stick a short note next to a component or group: a tradeoff, an open question, or a number. One line, or a few bullet lines each starting with "- ". Prefer connected boxes over notes for anything structural.',
     inputSchema: {
       target: external_exports.string().describe("Component or group id"),
       text: external_exports.string().describe("One short sentence")
