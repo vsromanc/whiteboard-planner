@@ -211,7 +211,15 @@ export class Animator {
       await this.writeText(e);
     }
 
-    if (!added.length) { this.rendered = finalById; return; }
+    const reshaped = removed.length || moving.some((e) => {
+      const p = prev.get(e.id);
+      return p.x !== e.x || p.y !== e.y || p.width !== e.width || p.height !== e.height;
+    });
+    if (!added.length) {
+      this.rendered = finalById;
+      if (reshaped) await this.ensureVisible(finalEls);
+      return;
+    }
 
     await this.ensureVisible(finalEls);
 
@@ -319,28 +327,33 @@ export class Animator {
     this.commit();
   }
 
-  // Pan (and zoom out if needed) so the whole drawing fits, the way you step
-  // back from a whiteboard.
+  // Step back from the board: keep the whole drawing (Claude's and the
+  // user's) centred in view, zooming out when it outgrows the screen and back
+  // in (up to 100%) when there is room again.
   async ensureVisible(els) {
-    if (!els.length) return;
+    const all = [...els, ...this.api.getSceneElements().filter((e) => !isClaude(e))];
+    if (!all.length) return;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const e of els) {
-      minX = Math.min(minX, e.x); minY = Math.min(minY, e.y);
-      maxX = Math.max(maxX, e.x + e.width); maxY = Math.max(maxY, e.y + e.height);
+    for (const e of all) {
+      const x1 = Math.min(e.x, e.x + e.width), x2 = Math.max(e.x, e.x + e.width);
+      const y1 = Math.min(e.y, e.y + e.height), y2 = Math.max(e.y, e.y + e.height);
+      minX = Math.min(minX, x1); minY = Math.min(minY, y1);
+      maxX = Math.max(maxX, x2); maxY = Math.max(maxY, y2);
     }
-    const pad = 80;
+    const pad = 70;
     minX -= pad; minY -= pad; maxX += pad; maxY += pad;
     const s = this.api.getAppState();
     const z0 = s.zoom.value;
-    const viewX = -s.scrollX, viewY = -s.scrollY, viewW = s.width / z0, viewH = s.height / z0;
-    const inside = minX >= viewX && minY >= viewY && maxX <= viewX + viewW && maxY <= viewY + viewH;
-    if (inside) return;
     const fit = Math.min(s.width / (maxX - minX), s.height / (maxY - minY));
-    const z1 = Math.max(0.25, Math.min(1, z0, fit < z0 ? fit : z0));
+    const z1 = Math.max(0.2, Math.min(1, fit));
     const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
     const sx1 = s.width / (2 * z1) - cx, sy1 = s.height / (2 * z1) - cy;
     const sx0 = s.scrollX, sy0 = s.scrollY;
-    await this.animate(500, (raw) => {
+    // Where the drawing's centre is now, in screen pixels, versus the view's centre.
+    const offX = (cx + sx0) * z0 - s.width / 2, offY = (cy + sy0) * z0 - s.height / 2;
+    const off = Math.hypot(offX, offY);
+    if (off < 40 && Math.abs(z1 - z0) < 0.04) return;
+    await this.animate(550, (raw) => {
       const t = ease(raw);
       this.api.updateScene({
         appState: { scrollX: lerp(sx0, sx1, t), scrollY: lerp(sy0, sy1, t), zoom: { value: lerp(z0, z1, t) } },

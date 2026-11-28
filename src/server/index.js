@@ -62,6 +62,21 @@ const hub = new Hub({
   },
 });
 
+// Bring the app Claude Code runs in (terminal, editor or the Claude app)
+// back to the front, so the user lands next to the plan.
+function focusClaude() {
+  if (process.env.WHITEBOARD_NO_OPEN || process.platform !== "darwin") return;
+  const bundle = process.env.__CFBundleIdentifier;
+  const app = { Apple_Terminal: "Terminal", "iTerm.app": "iTerm", vscode: "Visual Studio Code", WezTerm: "WezTerm", ghostty: "Ghostty" }[process.env.TERM_PROGRAM];
+  const args = bundle ? ["-b", bundle] : app ? ["-a", app] : null;
+  if (!args) return;
+  try {
+    const child = spawn("open", args, { stdio: "ignore", detached: true });
+    child.on("error", () => {});
+    child.unref();
+  } catch { /* ignore */ }
+}
+
 function openBrowser(url) {
   if (process.env.WHITEBOARD_NO_OPEN) return false;
   const [cmd, args] =
@@ -100,7 +115,7 @@ function guard(fn) {
 }
 
 const server = new McpServer(
-  { name: "whiteboard", version: "0.3.2" },
+  { name: "whiteboard", version: "0.4.0" },
   {
     instructions:
       "Tools for a shared whiteboard in the user's browser. When the user types /whiteboard or asks for the whiteboard, call open_board at once, without asking anything in chat first, and ask your questions on the board with say(). " +
@@ -209,13 +224,16 @@ server.registerTool(
   "add_component",
   {
     description:
-      `Draw one box on the board, such as a service, database or client. Layout is automatic. Kinds: ${kindList}. ` +
-      "Re-using an id updates that box.",
+      `Draw one box on the board, such as a service, database or client. Layout is automatic: it puts core boxes in the middle, ` +
+      `routes arrows around each other and places notes beside their box. Kinds: ${kindList}. Re-using an id updates that box.`,
     inputSchema: {
       id: z.string().describe("Short stable id, such as 'api' or 'orders-db'"),
       label: z.string().describe("Text in the box. Keep it to a few words; use \\n for a second line"),
       kind: z.enum(Object.keys(KINDS)).optional().describe("Shape and color (default service)"),
       near: z.string().optional().describe("Id of a component this one belongs next to, if it is not connected to anything yet"),
+      importance: z.enum(["core", "normal", "detail"]).optional().describe(
+        "core: the one or two boxes the whole design hangs on; drawn bigger and kept in the middle. detail: a minor helper, drawn smaller. Default normal (an existing box keeps its importance).",
+      ),
     },
   },
   guard(async (args) => {
@@ -275,11 +293,12 @@ server.registerTool(
 server.registerTool(
   "update",
   {
-    description: "Change the label or kind of something on the board (component, group, note or arrow id).",
+    description: "Change the label, kind or importance of something on the board (component, group, note or arrow id).",
     inputSchema: {
       id: z.string(),
       label: z.string().optional(),
       kind: z.enum(Object.keys(KINDS)).optional(),
+      importance: z.enum(["core", "normal", "detail"]).optional().describe("For a component: core boxes are bigger and central, detail boxes smaller"),
     },
   },
   guard(async (args) => {
@@ -396,7 +415,7 @@ server.registerTool(
   {
     description:
       "End the whiteboard session and hand the plan back to this conversation. Saves the board (.excalidraw, .png), the transcript, and your plan as Markdown, " +
-      "and shows the plan on the board page. Call it when the user says they are done or presses Finish & send plan.",
+      "closes the board (or shows a done screen) and brings the user back to this conversation. Call it when the user says they are done or presses Finish & send plan.",
     inputSchema: {
       plan: z
         .string()
@@ -408,10 +427,11 @@ server.registerTool(
   guard(async ({ plan }) => {
     const files = await saveBoard(undefined, plan);
     hub.broadcast({ type: "plan", plan, files });
+    setTimeout(focusClaude, 1500);
     return text(
       `Plan handed back. Files:\n${Object.values(files).join("\n")}\n\n` +
-        "Now, in this conversation (not with say), show the user the plan in full, link the plan file, and ask whether to start building it. " +
-        "From here on, work normally in the terminal; the board tab stays open for reference.\n\n" +
+        "The board page now shows a short done screen and the user has been brought back here. In this conversation (not with say), show the user the plan in full, link the plan file, and ask whether to start building it. " +
+        "From here on, work normally in this conversation.\n\n" +
         `Board summary:\n${board.summary()}`,
     );
   }),

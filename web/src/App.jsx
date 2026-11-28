@@ -23,7 +23,6 @@ export default function App() {
   const [micError, setMicError] = useState("");
   const [finishing, setFinishing] = useState(false);
   const [plan, setPlan] = useState(null); // {plan, files}
-  const [copied, setCopied] = useState(false);
   const [planSent, setPlanSent] = useState(false);
 
   const wsRef = useRef(null);
@@ -121,7 +120,9 @@ export default function App() {
               api.updateScene({ elements: api.getSceneElements().filter(isClaude) });
             }
             pinsRef.current = new Map();
-            anim.instant(finalElements(msg.layout));
+            const els = finalElements(msg.layout);
+            anim.instant(els);
+            await anim.ensureVisible(els);
           }
         });
         break;
@@ -148,6 +149,10 @@ export default function App() {
         setFinishing(false);
         setPlan({ plan: msg.plan, files: msg.files });
         setPlanSent(true);
+        window.speechSynthesis?.cancel();
+        // The session is over: close the tab if the browser lets a page do
+        // that, otherwise the "done" screen below stays up.
+        setTimeout(() => { try { window.close(); } catch { /* ignore */ } }, 1200);
         break;
       case "title":
         setTitle(msg.title);
@@ -328,16 +333,12 @@ export default function App() {
     send({ type: "finish" });
   };
 
-  const copyPlan = async () => {
-    try { await navigator.clipboard.writeText(plan.plan); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* ignore */ }
-  };
-
   const status = !connected
     ? { text: "Reconnecting to Claude…", cls: "off" }
     : finishing
       ? { text: "Claude is writing up the plan…", cls: "busy" }
     : planSent && !listening
-      ? { text: "Plan sent. Continue in your terminal", cls: "you" }
+      ? { text: "Plan sent to Claude", cls: "you" }
     : recording
       ? { text: "Listening to you…", cls: "rec" }
     : listening
@@ -374,18 +375,12 @@ export default function App() {
         </button>
       </header>
       {plan && (
-        <div className="planwrap" onClick={() => setPlan(null)}>
-          <div className="plan" onClick={(e) => e.stopPropagation()}>
-            <div className="planhead">
-              <div>
-                <div className="plantitle">Plan sent to Claude Code</div>
-                <div className="plansub">It's in your terminal conversation now. Go back there and say “build it”, or ask for changes.</div>
-              </div>
-              <button onClick={copyPlan}>{copied ? "Copied" : "Copy plan"}</button>
-              <button onClick={() => setPlan(null)} aria-label="Close">✕</button>
-            </div>
-            <pre>{plan.plan}</pre>
-            <div className="planfiles">Saved: {Object.values(plan.files || {}).join(" · ")}</div>
+        <div className="donewrap">
+          <div className="done">
+            <div className="donecheck">✓</div>
+            <div className="donetitle">Plan sent to Claude</div>
+            <div className="donesub">It's waiting in your Claude Code conversation. You can close this tab.</div>
+            <button className="doneback" onClick={() => setPlan(null)}>Back to the board</button>
           </div>
         </div>
       )}
