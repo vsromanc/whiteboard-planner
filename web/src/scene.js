@@ -249,7 +249,7 @@ export function buildSkeleton(layout, pins) {
       geom = {
         x: x0, y: y0,
         points: e.points.map(([x, y]) => [x - x0, y - y0]),
-        roundness: e.points.length > 2 ? { type: 2 } : null,
+        roundness: e.points.length > 2 && !e.elbow ? { type: 2 } : null,
       };
     } else {
       const p = clipToBox(a, center(b)), q = clipToBox(b, center(a));
