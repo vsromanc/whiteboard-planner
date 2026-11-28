@@ -11,7 +11,7 @@ Planning at the start of a new conversation is the first use case. More will com
 Decisions so far:
 
 - It ships as a **Claude Code plugin**, so the planning happens inside your own conversation. Background research and prototypes use Claude Code's own **subagents**.
-- Voice runs in the board's browser tab. Version 1 uses **push-to-talk**.
+- You can **talk or type**, and switch freely. Voice runs in the board's browser tab and uses **push-to-talk** in version 1. A chat box next to the board takes typed messages.
 - The drawing surface is **Excalidraw**.
 - A standalone Agent SDK app is still possible later, for example to get faster voice. It can reuse the same board server.
 
@@ -90,6 +90,9 @@ The speech pieces run in the browser tab. Claude Code only sees text.
 - **Speech-to-text:** the page streams your mic to Deepgram or AssemblyAI while you hold the button. The browser's built-in Web Speech API is a zero-setup fallback. Releasing the button ends your turn, and `listen()` returns.
 - **Text-to-speech:** `say(text)` sends the sentence to the page, which streams it from Cartesia or ElevenLabs. The browser's built-in voices are a fallback.
 - **Interrupting:** pressing the button while Claude is speaking stops the voice and drops any queued drawing steps. The current `say()` returns "interrupted", so Claude knows you cut in.
+- **Typing:** a chat box sits next to the board. Pressing Enter ends your turn the same way releasing push-to-talk does, and `listen()` returns your text. `listen()` says whether a message was spoken or typed. Starting to type also counts as interrupting.
+- **Transcript and captions:** the chat box shows the whole conversation: your spoken words once transcribed, your typed messages, and Claude's `say()` text as captions. Fixing a misheard word is just a typed follow-up.
+- **Mute Claude's voice:** a toggle turns off text-to-speech, so Claude's replies appear only as captions. That's useful in a quiet office. Drawing still follows the captions at reading pace.
 - **API keys:** the speech services' keys live in the plugin's local config and are used only by the local server.
 
 How fast it feels depends on Claude Code's model. A fast model (Sonnet 5.5) for the whiteboard session keeps replies to a couple of seconds. The skill keeps each spoken turn short so speech can start quickly.
@@ -149,7 +152,7 @@ From there the same conversation can keep going and start building from the plan
 ## 8. Build plan
 
 1. **Board spike:** plugin skeleton, board MCP server, Excalidraw page, `add_component`, `connect`, `read_board` and automatic layout. Drive it from Claude Code by typing.
-2. **Loop and persona:** the `whiteboard` skill, `listen`/`say` with typed input and on-screen captions, drawing timed to speech, your drawing changes, `finish_plan`.
+2. **Loop and persona:** the `whiteboard` skill, `listen`/`say` with the chat box (typed input and captions, which stay as a permanent feature), drawing timed to speech, your drawing changes, `finish_plan`.
 3. **Voice:** push-to-talk, speech-to-text, text-to-speech, interrupting.
 4. **Subagents:** research, repo review and prototype definitions, summary cards on the board, the status panel.
 5. **Polish:** saving and loading boards, more use cases beyond planning a new conversation.
