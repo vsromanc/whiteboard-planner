@@ -1,0 +1,372 @@
+// Whiteboard MCP server.
+//
+// Claude Code starts this over stdio. The first tool call starts a small local
+// web server with the board page. Claude drives the session with the tools
+// below; the page animates every change at a human pace and only then lets the
+// tool call return.
+
+import fs from "node:fs";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z } from "zod";
+import { Board, KINDS } from "./board.js";
+import { Hub } from "./hub.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const webRoot = path.resolve(process.env.WHITEBOARD_WEB_ROOT || path.join(here, "web"));
+const log = (...a) => console.error("[whiteboard]", ...a);
+
+const board = new Board();
+const inbox = []; // user messages not yet returned by listen()
+let inboxWaiter = null;
+const transcript = []; // {who, text, at}
+let lastSeenUser = new Map(); // user element id -> desc, as of the last listen()
+let listening = false;
+let title = "Whiteboard";
+
+function pushInbox(item) {
+  inbox.push(item);
+  if (inboxWaiter) { const w = inboxWaiter; inboxWaiter = null; w(); }
+}
+
+const hub = new Hub({
+  webRoot,
+  log,
+  getSnapshot: () => ({
+    layout: board.layout(),
+    userElements: board.userElements,
+    transcript,
+    listening,
+    title,
+  }),
+  onMessage(msg) {
+    if (msg.type === "user_message" && typeof msg.text === "string" && msg.text.trim()) {
+      const text = msg.text.trim();
+      transcript.push({ who: "user", text, at: Date.now() });
+      hub.broadcast({ type: "transcript", entry: transcript.at(-1) });
+      pushInbox({ text });
+    } else if (msg.type === "user_board") {
+      board.userElements = Array.isArray(msg.elements) ? msg.elements : [];
+      board.userSummary = Array.isArray(msg.summary) ? msg.summary : [];
+      for (const m of msg.moved || []) {
+        if (board.components.has(m.id)) board.pinned.set(m.id, { x: Math.round(m.x), y: Math.round(m.y) });
+      }
+    }
+  },
+});
+
+function openBrowser(url) {
+  if (process.env.WHITEBOARD_NO_OPEN) return false;
+  const [cmd, args] =
+    process.platform === "darwin" ? ["open", [url]]
+    : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]]
+    : ["xdg-open", [url]];
+  try {
+    const child = spawn(cmd, args, { stdio: "ignore", detached: true });
+    child.on("error", () => {});
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const text = (t) => ({ content: [{ type: "text", text: t }] });
+const fail = (t) => ({ content: [{ type: "text", text: t }], isError: true });
+
+function noPageHint(res) {
+  return res.noPage ? ` (No board tab is open, so nothing was shown. Ask the user to open ${hub.url} or call open_board.)` : "";
+}
+
+// Push the current layout to the page and wait until it has been drawn.
+async function drawStep(note) {
+  await hub.start();
+  const res = await hub.request({ type: "step", layout: board.layout() }, 120000);
+  return text(`${note}${noPageHint(res)}`);
+}
+
+function guard(fn) {
+  return async (args) => {
+    try { return await fn(args); }
+    catch (err) { return fail(err.message || String(err)); }
+  };
+}
+
+const server = new McpServer(
+  { name: "whiteboard", version: "0.1.0" },
+  {
+    instructions:
+      "Tools for a shared whiteboard in the user's browser. Start with open_board. " +
+      "Talk with say(), wait for the user with listen(), and draw one small step at a time with add_component, connect, group and annotate. " +
+      "Each drawing call animates on the board before it returns, so draw a little, then check in.",
+  },
+);
+
+const kindList = Object.keys(KINDS).join(", ");
+
+server.registerTool(
+  "open_board",
+  {
+    description: "Start the whiteboard and open it in the user's browser. Call this once at the start of a whiteboard session.",
+    inputSchema: {
+      title: z.string().optional().describe("Short title for the session, shown at the top of the page"),
+      fresh: z.boolean().optional().describe("Clear the board and the chat first (default false)"),
+    },
+  },
+  guard(async ({ title: newTitle, fresh }) => {
+    const url = await hub.start();
+    if (fresh) {
+      board.reset();
+      transcript.length = 0;
+      inbox.length = 0;
+      lastSeenUser = new Map();
+      hub.broadcast({ type: "snapshot", layout: board.layout(), userElements: [], transcript, listening });
+    }
+    if (newTitle) { title = newTitle; hub.broadcast({ type: "title", title }); }
+    const opened = hub.connected ? "already open" : openBrowser(url) ? "opening in the browser" : "could not open a browser";
+    // Give a freshly opened tab a moment to connect.
+    for (let i = 0; i < 40 && !hub.connected; i++) await new Promise((r) => setTimeout(r, 250));
+    return text(
+      `Whiteboard at ${url} (${opened}; ${hub.connected ? "page connected" : "page not connected yet"}).\n` +
+        "Tell the user the URL in case the tab did not open. Then greet them with say() and call listen().",
+    );
+  }),
+);
+
+server.registerTool(
+  "say",
+  {
+    description:
+      "Say one or two short spoken sentences to the user. They appear in the board's chat (and are read aloud if the user turned voice on). " +
+      "Returns after the user has had time to read or hear it. Plain conversational text only: no markdown, no lists.",
+    inputSchema: { text: z.string().describe("What to say, as you would say it out loud") },
+  },
+  guard(async ({ text: t }) => {
+    await hub.start();
+    transcript.push({ who: "claude", text: t, at: Date.now() });
+    const res = await hub.request({ type: "say", entry: transcript.at(-1) }, 60000);
+    if (res.interrupted) return text("The user started typing, so they may want to cut in. Consider calling listen() now.");
+    if (inbox.length) return text(`Said.${noPageHint(res)} The user has sent a message meanwhile; call listen() to read it.`);
+    return text(`Said.${noPageHint(res)}`);
+  }),
+);
+
+server.registerTool(
+  "listen",
+  {
+    description:
+      "Wait for the user's next message from the board's chat box, and get any changes they drew on the board since the last listen(). " +
+      "Blocks until they send something. Call it whenever it is the user's turn.",
+    inputSchema: {
+      timeout_seconds: z.number().int().min(5).max(1800).optional().describe("Give up waiting after this long (default 600)"),
+    },
+  },
+  guard(async ({ timeout_seconds = 600 }) => {
+    await hub.start();
+    if (!inbox.length) {
+      listening = true;
+      hub.broadcast({ type: "listening", on: true });
+      await new Promise((resolve) => {
+        const timer = setTimeout(() => { inboxWaiter = null; resolve(); }, timeout_seconds * 1000);
+        inboxWaiter = () => { clearTimeout(timer); resolve(); };
+      });
+      listening = false;
+      hub.broadcast({ type: "listening", on: false });
+    }
+    // Give a quick follow-up message a moment to arrive, like a person finishing a thought.
+    await new Promise((r) => setTimeout(r, 400));
+
+    const parts = [];
+    const msgs = inbox.splice(0);
+    if (msgs.length) parts.push(`User (typed): ${msgs.map((m) => m.text).join("\n")}`);
+
+    const now = new Map(board.userSummary.map((u) => [u.id, u.desc]));
+    const added = [...now].filter(([id]) => !lastSeenUser.has(id)).map(([, d]) => `added ${d}`);
+    const changed = [...now].filter(([id, d]) => lastSeenUser.has(id) && lastSeenUser.get(id) !== d).map(([, d]) => `changed to ${d}`);
+    const removed = [...lastSeenUser].filter(([id]) => !now.has(id)).map(([, d]) => `removed ${d}`);
+    lastSeenUser = now;
+    const boardChanges = [...added, ...changed, ...removed];
+    if (boardChanges.length) parts.push(`User's board changes:\n- ${boardChanges.join("\n- ")}`);
+
+    if (!parts.length) return text("No reply yet. The user may be thinking or away; call listen() again to keep waiting.");
+    return text(parts.join("\n\n"));
+  }),
+);
+
+server.registerTool(
+  "add_component",
+  {
+    description:
+      `Draw one box on the board, such as a service, database or client. Layout is automatic. Kinds: ${kindList}. ` +
+      "Re-using an id updates that box.",
+    inputSchema: {
+      id: z.string().describe("Short stable id, such as 'api' or 'orders-db'"),
+      label: z.string().describe("Text in the box. Keep it to a few words; use \\n for a second line"),
+      kind: z.enum(Object.keys(KINDS)).optional().describe("Shape and color (default service)"),
+      near: z.string().optional().describe("Id of a component this one belongs next to, if it is not connected to anything yet"),
+    },
+  },
+  guard(async (args) => {
+    const { id, existed } = board.addComponent(args);
+    return drawStep(`${existed ? "Updated" : "Drew"} ${id}.`);
+  }),
+);
+
+server.registerTool(
+  "connect",
+  {
+    description: "Draw an arrow from one component to another.",
+    inputSchema: {
+      from: z.string(),
+      to: z.string(),
+      label: z.string().optional().describe("A word or two on the arrow, such as 'HTTPS' or 'writes'"),
+      style: z.enum(["solid", "dashed"]).optional().describe("dashed for async, optional or proposed flows"),
+    },
+  },
+  guard(async (args) => {
+    const { id } = board.connect(args);
+    return drawStep(`Connected (${id}).`);
+  }),
+);
+
+server.registerTool(
+  "group",
+  {
+    description: "Draw a labelled frame around related components, such as 'Region A' or 'Write path'.",
+    inputSchema: {
+      id: z.string().optional(),
+      label: z.string(),
+      members: z.array(z.string()).min(1).describe("Component ids inside the frame"),
+    },
+  },
+  guard(async (args) => {
+    const { id } = board.group(args);
+    return drawStep(`Grouped as ${id}.`);
+  }),
+);
+
+server.registerTool(
+  "annotate",
+  {
+    description: "Stick a short note next to a component or group: a tradeoff, an open question, or a number.",
+    inputSchema: {
+      target: z.string().describe("Component or group id"),
+      text: z.string().describe("One short sentence"),
+    },
+  },
+  guard(async (args) => {
+    const { id } = board.annotate(args);
+    return drawStep(`Added note ${id}.`);
+  }),
+);
+
+server.registerTool(
+  "update",
+  {
+    description: "Change the label or kind of something on the board (component, group, note or arrow id).",
+    inputSchema: {
+      id: z.string(),
+      label: z.string().optional(),
+      kind: z.enum(Object.keys(KINDS)).optional(),
+    },
+  },
+  guard(async (args) => {
+    board.update(args);
+    return drawStep(`Updated ${args.id}.`);
+  }),
+);
+
+server.registerTool(
+  "remove",
+  {
+    description: "Erase something from the board. Removing a component also removes its arrows and notes.",
+    inputSchema: { id: z.string() },
+  },
+  guard(async ({ id }) => {
+    board.remove(id);
+    return drawStep(`Erased ${id}.`);
+  }),
+);
+
+server.registerTool(
+  "highlight",
+  {
+    description: "Point at part of the board while you talk about it. Pass an empty list to clear.",
+    inputSchema: { ids: z.array(z.string()) },
+  },
+  guard(async ({ ids }) => {
+    board.highlights = new Set(ids.map((s) => s.toLowerCase()));
+    return drawStep(ids.length ? `Highlighted ${ids.join(", ")}.` : "Cleared highlights.");
+  }),
+);
+
+server.registerTool(
+  "set_direction",
+  {
+    description: "Change the flow direction of the diagram: LR (left to right, default) or TB (top to bottom).",
+    inputSchema: { direction: z.enum(["LR", "TB"]) },
+  },
+  guard(async ({ direction }) => {
+    board.direction = direction;
+    return drawStep(`Layout is now ${direction}.`);
+  }),
+);
+
+server.registerTool(
+  "read_board",
+  {
+    description: "Get a text summary of everything on the board, including what the user drew themselves.",
+    inputSchema: {},
+  },
+  guard(async () => text(board.summary())),
+);
+
+server.registerTool(
+  "clear_board",
+  {
+    description: "Wipe Claude's drawing from the board (the user's own drawing stays). Only do this if the user asks.",
+    inputSchema: {},
+  },
+  guard(async () => {
+    const keepUser = { elements: board.userElements, summary: board.userSummary };
+    board.reset();
+    board.userElements = keepUser.elements;
+    board.userSummary = keepUser.summary;
+    return drawStep("Board cleared.");
+  }),
+);
+
+server.registerTool(
+  "save_board",
+  {
+    description:
+      "Save the board as an .excalidraw file and a PNG, plus the chat transcript as Markdown. Use this at the end of a session, before writing up the plan.",
+    inputSchema: {
+      path: z.string().optional().describe("File path without extension (default: whiteboard/board-<timestamp> in the current project)"),
+    },
+  },
+  guard(async ({ path: p }) => {
+    await hub.start();
+    const res = await hub.request({ type: "export" }, 30000);
+    if (res.noPage || res.timeout || !res.scene) return fail("The board tab is not open, so there is nothing to export. Ask the user to open " + hub.url);
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const base = path.resolve(process.cwd(), p || path.join("whiteboard", `board-${stamp}`));
+    fs.mkdirSync(path.dirname(base), { recursive: true });
+    fs.writeFileSync(`${base}.excalidraw`, JSON.stringify(res.scene, null, 2));
+    const written = [`${base}.excalidraw`];
+    if (res.png) {
+      fs.writeFileSync(`${base}.png`, Buffer.from(res.png, "base64"));
+      written.push(`${base}.png`);
+    }
+    const md = transcript.map((t) => `**${t.who === "user" ? "You" : "Claude"}:** ${t.text}`).join("\n\n");
+    fs.writeFileSync(`${base}-transcript.md`, `# Whiteboard session\n\n${md}\n`);
+    written.push(`${base}-transcript.md`);
+    return text(`Saved:\n${written.join("\n")}\n\nBoard summary:\n${board.summary()}`);
+  }),
+);
+
+await server.connect(new StdioServerTransport());
+log("MCP server ready");
