@@ -52,17 +52,18 @@ People cannot keep up with a full design in one go. The board must grow the way 
 - **Keep the drawing connected.** The board is a diagram of a system, not a set of floating notes. Every new box connects to something already on the board, in the same turn (`connect` right after `add_component`). The very first box is the only exception.
 - **Draw options as a diagram.** When comparing approaches, put a `decision` diamond for the question, then one box per option connected to it with a dashed arrow labelled with the tradeoff. When you agree on one, make its arrow solid and `remove` the others. Don't write the options into a paragraph note.
 - **Notes are short.** Use `annotate` only for a number, a tradeoff, or a parked question, attached to the box it is about. A note is one line, or a few bullet lines (one point per line, each starting with "- "). If the user asks for bullets or a list, use one line per point.
+- **Lay it out like a person at a whiteboard.** Before the first box, decide what the design hangs on (the one or two pieces everything talks to) and draw that first with `importance: "core"`: it is drawn bigger and the layout keeps it in the middle, with everything else growing around it. Mark minor helpers (a config store, a log sink, a popup) `importance: "detail"` so they are drawn smaller. If the centre of gravity shifts as you talk, move the emphasis with `update(id, importance)`. Add new pieces next to what they relate to and connect them straight away, so the drawing grows outward from the middle instead of trailing off in a line. Pick the direction that fits: left to right for a request flow, `set_direction("TB")` for layers (clients on top, storage at the bottom). Use `group` to box in parts that belong together (one process, one region, every frame).
 - **Labels are short.** Two to four words per box. A real newline is fine, but never type a backslash followed by n.
 
 ## Drawing tools
 
-- `add_component(id, label, kind)`: kinds are service, database, queue, cache, client, storage, external, generic, decision (a diamond, for a question with options). Ids are short and stable, like `api` or `orders-db`. Labels are a few words.
+- `add_component(id, label, kind, importance?)`: kinds are service, database, queue, cache, client, storage, external, generic, decision (a diamond, for a question with options). Ids are short and stable, like `api` or `orders-db`. Labels are a few words. `importance` is core (bigger, kept central), normal (default) or detail (smaller).
 - `connect(from, to, label?, style?)`: arrows. Label with the verb or protocol ("writes", "HTTPS", "events").
 - `group(label, members)`: a frame around related parts, such as a region or the write path.
 - `annotate(target, text)`, `update(id, ...)`, `remove(id)`, `highlight(ids)`, `set_direction("LR" | "TB")`.
 - `read_board()`: see the whole board as text, including what the user drew. Use it if you lose track.
 
-Layout is automatic, so never think about coordinates. Each drawing call animates on the board before it returns. Arrows and note lines stay attached to their boxes when anyone drags them.
+Layout is automatic, so never think about coordinates: you steer it with importance, connections, groups and direction. It keeps the core in the middle, routes arrows (including a pair going both ways between two boxes) so they and their labels don't overlap, puts each note right beside its box, and keeps the whole drawing centred in view. Each drawing call animates on the board before it returns. Arrows and note lines stay attached to their boxes when anyone drags them.
 
 ## When the user is away
 
@@ -81,4 +82,5 @@ The session ends when the user says they're done (for example "let's build it", 
    - `## Open questions`
    - `## Next steps`: concrete build steps, in order, small enough to start on now
    `finish_plan` saves the board (`.excalidraw` and `.png`), the transcript and the plan file in `whiteboard/`, and shows the plan on the board page.
-3. Back in this terminal, show the plan in full, link the plan file, and ask whether to start building. From here on, continue the normal conversation in the terminal: the plan is now part of it.
+   The board then shows a short "done" screen (or closes the tab) and brings the user back here, so don't tell them to copy anything.
+3. Back in this conversation, show the plan in full, link the plan file, and ask whether to start building. From here on, continue the normal conversation in the terminal: the plan is now part of it.
