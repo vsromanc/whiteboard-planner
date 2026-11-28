@@ -42,3 +42,15 @@ textarea:focus { outline: 2px solid #a5d8ff; border-color: #74c0fc; }
 .mic.on { background: #e03131; color: #fff; font-size: 18px; animation: pulse 0.9s infinite; }
 form.recording textarea { border-color: #e03131; background: #fff5f5; }
 .hint { font-size: 12px; color: #868e96; margin-top: 6px; }
+button.finish { border: none; border-radius: 8px; padding: 7px 14px; background: #2f9e44; color: #fff; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+button.finish:hover:not(:disabled) { background: #2b8a3e; }
+button.finish:disabled { background: #adb5bd; cursor: default; }
+.planwrap { position: fixed; inset: 0; background: rgba(33, 37, 41, 0.35); z-index: 20; display: flex; align-items: center; justify-content: center; }
+.plan { background: #fff; border-radius: 12px; width: min(760px, 92vw); max-height: 86vh; display: flex; flex-direction: column; box-shadow: 0 12px 40px rgba(0,0,0,0.2); }
+.planhead { display: flex; gap: 10px; align-items: flex-start; padding: 16px 18px; border-bottom: 1px solid #e9ecef; }
+.planhead > div { flex: 1; }
+.plantitle { font-weight: 700; font-size: 17px; color: #2b8a3e; }
+.plansub { font-size: 13px; color: #495057; margin-top: 3px; }
+.planhead button { border: 1px solid #ced4da; background: #fff; border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+.plan pre { margin: 0; padding: 16px 18px; overflow: auto; white-space: pre-wrap; font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: #212529; }
+.planfiles { padding: 10px 18px; border-top: 1px solid #e9ecef; font-size: 12px; color: #868e96; word-break: break-all; }

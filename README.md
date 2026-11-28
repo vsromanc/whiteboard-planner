@@ -58,7 +58,7 @@ A browser tab opens at `http://localhost:3737` with the board and a chat box. Cl
 - **Watch it draw.** Claude adds one or two things per turn. Each box is traced with a pen, labels are written out, arrows are pulled from box to box, and the layout slides around as the diagram grows.
 - **Draw too.** Anything you add (boxes, arrows, text) is described to Claude on your next message. If you drag one of Claude's boxes, it stays where you put it.
 - **Speed and Voice** at the top: slow the drawing down or speed it up, and have replies read aloud with your browser's built-in voice.
-- **Wrap up** by saying so ("let's wrap up"). Claude saves the board to `whiteboard/` in your project (`.excalidraw`, `.png` and the chat transcript) and writes the plan into the conversation, ready to build from.
+- **Finish:** press **✓ Finish & send plan** at the top right, or just say "let's wrap up". Claude writes a structured plan (goal, components, decisions with the options it weighed, open questions, next steps) and hands it back to your Claude Code conversation. The plan also pops up on the board with a Copy button, and it's saved in `whiteboard/` in your project next to the board (`.excalidraw`, `.png`) and the transcript. Go back to the terminal and say "build it": the plan is already part of that conversation.
 
 If the tab doesn't open, Claude prints the URL in the terminal. If port 3737 is busy, it uses the next free one. Set `WHITEBOARD_PORT` to choose another.
 
@@ -67,7 +67,7 @@ If the tab doesn't open, Claude prints the URL in the terminal. If port 3737 is 
 This is step 1 of the [build plan](docs/design.md#8-build-plan) plus the typed half of step 2: Claude draws on the board from a typed chat.
 
 - Drawing tools: `add_component`, `connect`, `group`, `annotate`, `update`, `remove`, `highlight`, `set_direction`, `read_board`, `clear_board`, `save_board`.
-- Conversation tools: `open_board`, `say`, `listen`.
+- Conversation tools: `open_board`, `say`, `listen`, `finish_plan`.
 - Automatic layout with dagre. Claude never deals with coordinates.
 - Push-to-talk with the browser's speech-to-text, and optional browser voice for Claude's replies.
 - Not yet: higher-quality speech services (Deepgram, ElevenLabs), background research subagents.

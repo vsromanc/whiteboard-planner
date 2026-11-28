@@ -42753,6 +42753,10 @@ var hub = new Hub({
       transcript.push({ who: "user", text: text2, at: Date.now() });
       hub.broadcast({ type: "transcript", entry: transcript.at(-1) });
       pushInbox({ text: text2, source: msg.source === "voice" ? "spoke" : "typed" });
+    } else if (msg.type === "finish") {
+      transcript.push({ who: "user", text: "(pressed Finish & send plan)", at: Date.now() });
+      hub.broadcast({ type: "transcript", entry: transcript.at(-1) });
+      pushInbox({ text: "(pressed Finish & send plan)", source: "button", finish: true });
     } else if (msg.type === "user_board") {
       board.userElements = Array.isArray(msg.elements) ? msg.elements : [];
       board.userSummary = Array.isArray(msg.summary) ? msg.summary : [];
@@ -42795,7 +42799,7 @@ function guard(fn2) {
   };
 }
 var server = new McpServer(
-  { name: "whiteboard", version: "0.2.0" },
+  { name: "whiteboard", version: "0.3.0" },
   {
     instructions: "Tools for a shared whiteboard in the user's browser. Start with open_board. Talk with say(), wait for the user with listen(), and draw one small step at a time with add_component, connect, group and annotate. Each drawing call animates on the board before it returns, so draw a little, then check in."
   }
@@ -42875,7 +42879,12 @@ server.registerTool(
     await new Promise((r) => setTimeout(r, 400));
     const parts = [];
     const msgs = inbox.splice(0);
-    for (const m of msgs) parts.push(`User (${m.source || "typed"}): ${m.text}`);
+    for (const m of msgs) if (!m.finish) parts.push(`User (${m.source || "typed"}): ${m.text}`);
+    if (msgs.some((m) => m.finish)) {
+      parts.push(
+        "The user pressed the Finish & send plan button. Wrap up now: say() a one-sentence recap, then call finish_plan() with the full written plan. Don't ask more questions first."
+      );
+    }
     const now = new Map(board.userSummary.map((u) => [u.id, u.desc]));
     const added = [...now].filter(([id]) => !lastSeenUser.has(id)).map(([, d]) => `added ${d}`);
     const changed = [...now].filter(([id, d]) => lastSeenUser.has(id) && lastSeenUser.get(id) !== d).map(([, d]) => `changed to ${d}`);
@@ -43019,38 +43028,80 @@ server.registerTool(
     return drawStep("Board cleared.");
   })
 );
+async function saveBoard(p, plan) {
+  await hub.start();
+  const res = await hub.request({ type: "export" }, 3e4);
+  if (res.noPage || res.timeout || !res.scene) throw new Error("The board tab is not open, so there is nothing to export. Ask the user to open " + hub.url);
+  const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  const base = path2.resolve(process.cwd(), p || path2.join("whiteboard", `board-${stamp}`));
+  fs2.mkdirSync(path2.dirname(base), { recursive: true });
+  const files = { excalidraw: `${base}.excalidraw` };
+  fs2.writeFileSync(files.excalidraw, JSON.stringify(res.scene, null, 2));
+  if (res.png) {
+    files.png = `${base}.png`;
+    fs2.writeFileSync(files.png, Buffer.from(res.png, "base64"));
+  }
+  const md = transcript.map((t) => `**${t.who === "user" ? "You" : "Claude"}:** ${t.text}`).join("\n\n");
+  files.transcript = `${base}-transcript.md`;
+  fs2.writeFileSync(files.transcript, `# Whiteboard session
+
+${md}
+`);
+  if (plan) {
+    files.plan = `${base}-plan.md`;
+    const rel = (f) => path2.relative(path2.dirname(files.plan), f);
+    const links = [
+      files.png ? `![Board](${rel(files.png)})` : null,
+      `Board: [${path2.basename(files.excalidraw)}](${rel(files.excalidraw)}) (open at excalidraw.com) \xB7 Transcript: [${path2.basename(files.transcript)}](${rel(files.transcript)})`
+    ].filter(Boolean).join("\n\n");
+    fs2.writeFileSync(files.plan, `${plan.trim()}
+
+---
+
+${links}
+`);
+  }
+  return files;
+}
 server.registerTool(
   "save_board",
   {
-    description: "Save the board as an .excalidraw file and a PNG, plus the chat transcript as Markdown. Use this at the end of a session, before writing up the plan.",
+    description: "Save the board as an .excalidraw file and a PNG, plus the chat transcript as Markdown, without ending the session.",
     inputSchema: {
       path: external_exports.string().optional().describe("File path without extension (default: whiteboard/board-<timestamp> in the current project)")
     }
   },
   guard(async ({ path: p }) => {
-    await hub.start();
-    const res = await hub.request({ type: "export" }, 3e4);
-    if (res.noPage || res.timeout || !res.scene) return fail("The board tab is not open, so there is nothing to export. Ask the user to open " + hub.url);
-    const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    const base = path2.resolve(process.cwd(), p || path2.join("whiteboard", `board-${stamp}`));
-    fs2.mkdirSync(path2.dirname(base), { recursive: true });
-    fs2.writeFileSync(`${base}.excalidraw`, JSON.stringify(res.scene, null, 2));
-    const written = [`${base}.excalidraw`];
-    if (res.png) {
-      fs2.writeFileSync(`${base}.png`, Buffer.from(res.png, "base64"));
-      written.push(`${base}.png`);
-    }
-    const md = transcript.map((t) => `**${t.who === "user" ? "You" : "Claude"}:** ${t.text}`).join("\n\n");
-    fs2.writeFileSync(`${base}-transcript.md`, `# Whiteboard session
-
-${md}
-`);
-    written.push(`${base}-transcript.md`);
+    const files = await saveBoard(p);
     return text(`Saved:
-${written.join("\n")}
+${Object.values(files).join("\n")}
 
 Board summary:
 ${board.summary()}`);
+  })
+);
+server.registerTool(
+  "finish_plan",
+  {
+    description: "End the whiteboard session and hand the plan back to this conversation. Saves the board (.excalidraw, .png), the transcript, and your plan as Markdown, and shows the plan on the board page. Call it when the user says they are done or presses Finish & send plan.",
+    inputSchema: {
+      plan: external_exports.string().describe(
+        "The full plan in Markdown: # title, ## Goal, ## Components (and how they connect), ## Decisions (each with the options considered and why one won), ## Open questions, ## Next steps (concrete build steps in order)."
+      )
+    }
+  },
+  guard(async ({ plan }) => {
+    const files = await saveBoard(void 0, plan);
+    hub.broadcast({ type: "plan", plan, files });
+    return text(
+      `Plan handed back. Files:
+${Object.values(files).join("\n")}
+
+Now, in this conversation (not with say), show the user the plan in full, link the plan file, and ask whether to start building it. From here on, work normally in the terminal; the board tab stays open for reference.
+
+Board summary:
+${board.summary()}`
+    );
   })
 );
 await server.connect(new StdioServerTransport());

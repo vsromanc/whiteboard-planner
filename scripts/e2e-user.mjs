@@ -8,8 +8,8 @@ const replies = [
   "mostly people clicking short links, maybe 100x more reads than writes. around 10k redirects per second at peak",
   "no, keep it simple. one region is fine for now",
   "I'd rather use postgres, we already run it",
-  "hi, lets start with some bullets, 1 is hashing mechanism",
-  "looks good, let's wrap up",
+  "how should we generate the short codes? show me the options",
+  "__FINISH__", // press the Finish & send plan button
 ];
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 850 } });
@@ -23,6 +23,12 @@ for (const r of replies) {
   await page.waitForSelector(".status.you", { timeout: 300000 });
   await page.screenshot({ path: `${out}/turn-${++shot}.png` });
   console.log(`[${Math.round((Date.now() - t0) / 1000)}s] user: ${r}`);
+  if (r === "__FINISH__") {
+    await page.click("button.finish");
+    await page.waitForSelector(".plan", { timeout: 300000 });
+    await page.screenshot({ path: `${out}/plan.png` });
+    break;
+  }
   await page.fill("textarea", r);
   await page.keyboard.press("Enter");
   await page.waitForSelector(".status:not(.you)", { timeout: 30000 });
