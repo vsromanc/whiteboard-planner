@@ -27,6 +27,7 @@ export default function App() {
   const [vstatus, setVstatus] = useState(null); // what the server has keys for
   const [staleServer, setStaleServer] = useState(false); // page is newer than the board server
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(() => localStorage.getItem("wb-chat") !== "0");
   const [elevenVoices, setElevenVoices] = useState([]);
   const [keyDraft, setKeyDraft] = useState({});
   const [keyMsg, setKeyMsg] = useState({});
@@ -120,6 +121,30 @@ export default function App() {
     if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg));
   };
 
+  // Text is measured when it is placed, and the hand-drawn font loads in
+  // pieces (by character range). Load the pieces this drawing needs first,
+  // or labels are measured too narrow and get clipped at the edges.
+  const fontsFor = async (layout) => {
+    const texts = [
+      ...layout.components.map((c) => c.label),
+      ...(layout.items || []).map((i) => i.content || i.text || ""),
+      ...(layout.notes || []).map((n) => n.text),
+      ...(layout.edges || []).map((e) => e.label || ""),
+      ...(layout.groups || []).map((g) => g.label || ""),
+    ].join(" ");
+    const families = new Set(["Excalifont"]);
+    for (const x of [...layout.components, ...(layout.items || []), ...(layout.edges || []), ...(layout.groups || [])]) {
+      const f = { normal: "Nunito", heading: "Lilita One", code: "Comic Shanns" }[x.look?.font];
+      if (f) families.add(f);
+    }
+    try {
+      await Promise.race([
+        Promise.all([...families].map((f) => document.fonts.load(`20px "${f}"`, texts || "A"))),
+        new Promise((r) => setTimeout(r, 2500)),
+      ]);
+    } catch { /* draw anyway */ }
+  };
+
   const finalElements = (layout) => {
     layoutRef.current = layout;
     const a = animRef.current?.api;
@@ -185,6 +210,7 @@ export default function App() {
               api.updateScene({ elements: api.getSceneElements().filter(isClaude) });
             }
             pinsRef.current = new Map();
+            await fontsFor(msg.layout);
             const els = finalElements(msg.layout);
             anim.instant(els);
             await anim.ensureVisible(els);
@@ -195,6 +221,7 @@ export default function App() {
       case "step":
         enqueue(async () => {
           if (anim) {
+            await fontsFor(msg.layout);
             const els = finalElements(msg.layout);
             // After a cut-in, catch the board up at once instead of animating.
             if (cutActiveRef.current) { anim.instant(els); await anim.ensureVisible(els); }
@@ -574,6 +601,18 @@ export default function App() {
     ? "Hands-free: just talk, a pause sends it · Space still works · Enter sends typed text"
     : "Hold Space or the 🎤 to talk · Enter sends typed text";
 
+  const lastClaude = [...messages].reverse().find((m) => m.who === "claude");
+
+  // Showing or hiding the chat changes the board's width: refit the drawing.
+  useEffect(() => {
+    localStorage.setItem("wb-chat", chatOpen ? "1" : "0");
+    const t = setTimeout(() => {
+      const anim = animRef.current;
+      if (anim && anim.rendered.size) anim.ensureVisible([...anim.rendered.values()]);
+    }, 120);
+    return () => clearTimeout(t);
+  }, [chatOpen]);
+
   return (
     <div className="app">
       <header>
@@ -587,6 +626,9 @@ export default function App() {
             <option value={2}>fast</option>
           </select>
         </label>
+        <button className="chatbtn" onClick={() => setChatOpen((o) => !o)} title={chatOpen ? "Hide the chat to give the board more room" : "Show the chat"}>
+          {chatOpen ? "Hide chat" : "Show chat"}
+        </button>
         <button className={`voicebtn ${staleServer ? "warn" : ""}`} onClick={() => { setSettingsOpen((o) => !o); loadVoiceStatus(); }} title="Voice settings">{voiceLabel}{staleServer ? " ⚠" : ""} ▾</button>
         <button
           className="finish"
@@ -712,7 +754,10 @@ export default function App() {
           />
           {pen && <div className="pen" style={{ left: pen.x, top: pen.y }}>✏️</div>}
         </div>
-        <aside className="chat">
+        {!chatOpen && lastClaude && (
+          <div className="caption">{lastClaude.text.slice(0, lastClaude.shown)}</div>
+        )}
+        <aside className={`chat ${chatOpen ? "" : "closed"}`}>
           <div className="messages">
             {messages.length === 0 && <div className="empty">Claude will say hello here. You can type at any time.</div>}
             {messages.map((m) => (

@@ -217,11 +217,11 @@ export class Animator {
     });
     if (!added.length) {
       this.rendered = finalById;
-      if (reshaped) await this.ensureVisible(finalEls);
+      if (reshaped) await this.ensureVisible(finalEls, moving);
       return;
     }
 
-    await this.ensureVisible(finalEls);
+    await this.ensureVisible(finalEls, added);
 
     // Phase B: draw new things one at a time.
     const addedIds = new Set(added.map((e) => e.id));
@@ -327,34 +327,46 @@ export class Animator {
     this.commit();
   }
 
-  // Step back from the board: keep the whole drawing (Claude's and the
-  // user's) centred in view, zooming out when it outgrows the screen and back
-  // in (up to 100%) when there is room again.
-  async ensureVisible(els) {
-    const all = [...els, ...this.api.getSceneElements().filter((e) => !isClaude(e))];
-    if (!all.length) return;
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const e of all) {
-      if (![e.x, e.y, e.width, e.height].every(Number.isFinite)) continue;
-      const x1 = Math.min(e.x, e.x + e.width), x2 = Math.max(e.x, e.x + e.width);
-      const y1 = Math.min(e.y, e.y + e.height), y2 = Math.max(e.y, e.y + e.height);
-      minX = Math.min(minX, x1); minY = Math.min(minY, y1);
-      maxX = Math.max(maxX, x2); maxY = Math.max(maxY, y2);
-    }
-    if (!Number.isFinite(minX)) return;
+  // Step back from the board: keep the drawing (Claude's and the user's) in
+  // view. If it fits at a readable size, show all of it, centred. If it has
+  // grown too big for that, stay at a readable zoom and pan to what was just
+  // drawn, the way you walk along a long whiteboard instead of squinting at
+  // it from across the room.
+  async ensureVisible(els, focus) {
+    const MIN_ZOOM = 0.6;
+    const box = (list) => {
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const e of list) {
+        if (![e.x, e.y, e.width, e.height].every(Number.isFinite)) continue;
+        minX = Math.min(minX, e.x, e.x + e.width); maxX = Math.max(maxX, e.x, e.x + e.width);
+        minY = Math.min(minY, e.y, e.y + e.height); maxY = Math.max(maxY, e.y, e.y + e.height);
+      }
+      return Number.isFinite(minX) ? { minX, minY, maxX, maxY } : null;
+    };
+    const all = box([...els, ...this.api.getSceneElements().filter((e) => !isClaude(e))]);
+    if (!all) return;
     const pad = 70;
-    minX -= pad; minY -= pad; maxX += pad; maxY += pad;
+    all.minX -= pad; all.minY -= pad; all.maxX += pad; all.maxY += pad;
     const s = this.api.getAppState();
     const z0 = s.zoom.value;
-    const fit = Math.min(s.width / (maxX - minX), s.height / (maxY - minY));
-    const z1 = Math.max(0.2, Math.min(1, fit));
-    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+    const fit = Math.min(s.width / (all.maxX - all.minX), s.height / (all.maxY - all.minY));
+    let z1 = Math.min(1, fit);
+    let cx = (all.minX + all.maxX) / 2, cy = (all.minY + all.maxY) / 2;
+    if (z1 < MIN_ZOOM) {
+      z1 = MIN_ZOOM;
+      const f = focus?.length ? box(focus) : null;
+      if (f) { cx = (f.minX + f.maxX) / 2; cy = (f.minY + f.maxY) / 2; }
+      // Don't pan past the edges of the drawing.
+      const hw = s.width / (2 * z1), hh = s.height / (2 * z1);
+      const clamp = (v, a, b) => (a > b ? (a + b) / 2 : Math.max(a, Math.min(b, v)));
+      cx = clamp(cx, all.minX + hw, all.maxX - hw);
+      cy = clamp(cy, all.minY + hh, all.maxY - hh);
+    }
     const sx1 = s.width / (2 * z1) - cx, sy1 = s.height / (2 * z1) - cy;
     const sx0 = s.scrollX, sy0 = s.scrollY;
-    // Where the drawing's centre is now, in screen pixels, versus the view's centre.
+    // Where that point is now, in screen pixels, versus the view's centre.
     const offX = (cx + sx0) * z0 - s.width / 2, offY = (cy + sy0) * z0 - s.height / 2;
-    const off = Math.hypot(offX, offY);
-    if (off < 40 && Math.abs(z1 - z0) < 0.04) return;
+    if (Math.hypot(offX, offY) < 40 && Math.abs(z1 - z0) < 0.04) return;
     await this.animate(550, (raw) => {
       const t = ease(raw);
       this.api.updateScene({

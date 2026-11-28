@@ -9,15 +9,15 @@
 import dagre from "@dagrejs/dagre";
 
 export const KINDS = {
-  service: { shape: "rectangle", bg: "#a5d8ff", stroke: "#1971c2" },
-  database: { shape: "ellipse", bg: "#b2f2bb", stroke: "#2f9e44" },
-  queue: { shape: "rectangle", bg: "#ffec99", stroke: "#f08c00" },
-  cache: { shape: "rectangle", bg: "#ffc9c9", stroke: "#e03131" },
-  client: { shape: "rectangle", bg: "#e9ecef", stroke: "#495057" },
-  storage: { shape: "ellipse", bg: "#d0bfff", stroke: "#6741d9" },
+  service: { shape: "rectangle", bg: "#d0ebff", stroke: "#1971c2" },
+  database: { shape: "ellipse", bg: "#d3f9d8", stroke: "#2f9e44" },
+  queue: { shape: "rectangle", bg: "#fff3bf", stroke: "#f08c00" },
+  cache: { shape: "rectangle", bg: "#ffe3e3", stroke: "#e03131" },
+  client: { shape: "rectangle", bg: "#f1f3f5", stroke: "#495057" },
+  storage: { shape: "ellipse", bg: "#e5dbff", stroke: "#6741d9" },
   external: { shape: "rectangle", bg: "transparent", stroke: "#495057", dashed: true },
   generic: { shape: "rectangle", bg: "transparent", stroke: "#1e1e1e" },
-  decision: { shape: "diamond", bg: "#fff3bf", stroke: "#f08c00" },
+  decision: { shape: "diamond", bg: "#fff9db", stroke: "#f08c00" },
 };
 
 // Named colours: stroke for lines and text, bg for fills.
@@ -97,7 +97,7 @@ export function wrap(text, max) {
   return out.join("\n");
 }
 
-const CHAR_W = 11.5; // 20px Excalifont, roughly
+const CHAR_W = 13.4; // 20px Excalifont, measured
 const LINE_H = 25;
 
 // How much a box matters to the picture. Core boxes are drawn bigger and
@@ -119,18 +119,18 @@ function sizeFor(label, kind, importance = "normal") {
   const shape = (KINDS[kind] || KINDS.generic).shape;
   // Text must fit the inside of the shape: half the width/height for a
   // diamond, about 70% for an ellipse.
-  if (shape === "diamond") return { w: Math.round(Math.max(180 * s, tw * 2 + 30)), h: Math.round(Math.max(100 * s, th * 2 + 30)) };
-  if (shape === "ellipse") return { w: Math.round(Math.max(160 * s, tw * 1.45 + 30)), h: Math.round(Math.max(80 * s, th * 1.45 + 24)) };
-  return { w: Math.round(Math.max(140 * s, tw + 44 * s)), h: Math.round(Math.max(60 * s, th + 30 * s)) };
+  if (shape === "diamond") return { w: Math.round(Math.max(190 * s, tw * 2 + 40)), h: Math.round(Math.max(110 * s, th * 2 + 40)) };
+  if (shape === "ellipse") return { w: Math.round(Math.max(170 * s, tw * 1.45 + 40)), h: Math.round(Math.max(86 * s, th * 1.45 + 34)) };
+  return { w: Math.round(Math.max(150 * s, tw + 64 * s)), h: Math.round(Math.max(66 * s, th + 40 * s)) };
 }
 
 function noteSize(text) {
   const lines = String(text).split("\n");
   const longest = Math.max(...lines.map((l) => l.length));
-  return { w: Math.round(Math.max(150, longest * 9.2 + 30)), h: Math.round(lines.length * 21 + 26) };
+  return { w: Math.round(Math.max(160, longest * 10.8 + 36)), h: Math.round(lines.length * 21 + 32) };
 }
 
-const EDGE_FONT_W = 9; // 16px Excalifont
+const EDGE_FONT_W = 10.8; // 16px Excalifont
 function edgeLabelSize(label) {
   if (!label) return { w: 0, h: 0 };
   const lines = String(label).split("\n");
@@ -201,7 +201,7 @@ function centerOn(points, label) {
 // it, sliding further out until it is clear of everything else.
 function placeRel(a, place, w, h, obstacles) {
   const side = place.side || "below";
-  const gap = place.gap ?? 20;
+  const gap = place.gap ?? 28;
   const al = place.align;
   const ax = al === "start" ? a.x : al === "end" ? a.x + a.w - w : a.x + a.w / 2 - w / 2;
   const ay = al === "start" ? a.y : al === "end" ? a.y + a.h - h : a.y + a.h / 2 - h / 2;
@@ -216,7 +216,7 @@ function placeRel(a, place, w, h, obstacles) {
     { x: a.x - w - d, y: ay };
   for (let k = 0; k < 20; k++) {
     const r = { ...at(gap + k * 24), w, h };
-    if (!obstacles.some((o) => overlaps(r, o, 8) && !overlaps(o, a, -1))) return r;
+    if (!obstacles.some((o) => overlaps(r, o, 16) && !overlaps(o, a, -1))) return r;
   }
   return at(gap);
 }
@@ -235,7 +235,7 @@ function clipRect(r, p) {
 const textSize = (text, f) => {
   const lines = String(text).split("\n");
   const longest = Math.max(1, ...lines.map((l) => [...l].length));
-  return { w: Math.round(longest * f * 0.58 + 10), h: Math.round(lines.length * f * 1.25 + 6) };
+  return { w: Math.round(longest * f * 0.68 + 12), h: Math.round(lines.length * f * 1.25 + 8) };
 };
 
 const shapeKind = { rectangle: "generic", ellipse: "database", diamond: "decision" };
@@ -680,7 +680,7 @@ export class Board {
   // own row, children evenly spaced, elbow connectors between levels. Works
   // in all four directions. Fills in the graph's node positions and edge
   // routes the same way dagre would.
-  treeLayout(g, { root, links, reversed, blocks, sizes, routed }) {
+  treeLayout(g, { root, links, reversed, blocks, sizes, routed, nodeOf: nodeOfEnd }) {
     const vertical = this.direction === "TB" || this.direction === "BT";
     const nodes = g.nodes().filter((n) => !n.startsWith("grp:"));
     const dims = (n) => {
@@ -705,9 +705,14 @@ export class Board {
         if (v === x && !seen.has(w) && kids.has(w)) { seen.add(w); parent.set(w, x); kids.get(x).push(w); queue.push(w); treeEdges.add(`${v}>${w}`); }
       }
     }
-    // Anything not reachable from the root starts its own small tree.
-    const roots = [root, ...nodes.filter((n) => n !== root && !parent.has(n) && !seen.has(n))];
-    for (const r of roots.slice(1)) {
+    // Anything not reachable from the root starts its own small tree, to the
+    // right. Prefer a box nothing points into as that tree's root.
+    const roots = [root];
+    const pointedAt = new Set(links.map(([a, b]) => (reversed(a, b) ? a : b)));
+    const unseen = () => nodes.filter((n) => !seen.has(n));
+    while (unseen().length) {
+      const r = unseen().find((n) => !pointedAt.has(n)) || unseen()[0];
+      roots.push(r);
       const q = [r]; seen.add(r);
       while (q.length) {
         const x = q.shift();
@@ -732,13 +737,22 @@ export class Board {
     }
     const gapAfter = (d) => {
       const hasLabel = nodes.some((n) => depth.get(n) === d + 1 && parent.has(n) && labelled.has(`${parent.get(n)}|${n}`));
-      return hasLabel ? 110 : 80;
+      return hasLabel ? 150 : 110;
     };
     const rowStart = [0];
     for (let d = 1; d < rowFlow.length; d++) rowStart[d] = rowStart[d - 1] + (rowFlow[d - 1] || 0) + gapAfter(d - 1);
 
     // Subtree extents across the flow, measured from the box's centre line.
-    const sep = 50;
+    const sep = 90;
+    // Neighbours joined by a labelled arrow get room for the label.
+    const gapBetween = (a, b) => {
+      let g = sep;
+      for (const e of this.edges.values()) {
+        const ends = [nodeOfEnd(e.from), nodeOfEnd(e.to)];
+        if (e.label && ends.includes(a) && ends.includes(b)) g = Math.max(g, edgeLabelSize(e.label).w + 70);
+      }
+      return g;
+    };
     const ext = new Map(); // n -> {L, R, offs: Map child -> offset}
     const measure = (n) => {
       const dm = dims(n);
@@ -750,7 +764,7 @@ export class Board {
         let pos = 0;
         const centres = [];
         ks.forEach((k, i) => {
-          if (i > 0) pos += ext.get(ks[i - 1]).R + sep + ext.get(k).L;
+          if (i > 0) pos += ext.get(ks[i - 1]).R + gapBetween(ks[i - 1], k) + ext.get(k).L;
           centres.push(pos);
         });
         const mid = (centres[0] + centres[centres.length - 1]) / 2;
@@ -900,7 +914,7 @@ export class Board {
       for (const it of items) {
         if (attachedTo(it) !== c.id) continue;
         const s = sizes.get(it.id);
-        const gap = it.place.gap ?? 16;
+        const gap = it.place.gap ?? 24;
         const al = it.place.align;
         const side = sideFor(c.id, it.place.side);
         const alongX = al === "start" ? 0 : al === "end" ? w - s.w : (w - s.w) / 2;
@@ -922,14 +936,14 @@ export class Board {
     }
 
     const g = new dagre.graphlib.Graph({ compound: true, multigraph: true });
-    g.setGraph({ rankdir: this.direction, nodesep: 60, edgesep: 24, ranksep: 70, marginx: 40, marginy: 40 });
+    g.setGraph({ rankdir: this.direction, nodesep: 90, edgesep: 40, ranksep: 100, marginx: 40, marginy: 40 });
     g.setDefaultEdgeLabel(() => ({}));
     for (const c of comps) if (!movedComp(c)) g.setNode(c.id, { width: blocks.get(c.id).w, height: blocks.get(c.id).h });
     for (const it of items) if (freeItem(it)) g.setNode(it.id, { width: sizes.get(it.id).w, height: sizes.get(it.id).h });
     for (const grp of this.groups.values()) {
       const ms = grp.members.filter((m) => g.hasNode(m));
       if (!ms.length) continue;
-      g.setNode(`grp:${grp.id}`, { label: grp.label, paddingTop: 40, paddingLeft: 24, paddingRight: 24, paddingBottom: 24 });
+      g.setNode(`grp:${grp.id}`, { label: grp.label, paddingTop: 56, paddingLeft: 36, paddingRight: 36, paddingBottom: 36 });
       for (const m of ms) g.setParent(m, `grp:${grp.id}`);
     }
     for (const it of items) {
@@ -956,7 +970,7 @@ export class Board {
       if (n && n !== x.id && g.hasNode(n)) g.setEdge(n, x.id, { weight: 1, minlen: 1 }, `near-${x.id}`);
     }
 
-    if (root) this.treeLayout(g, { root, links, reversed, blocks, sizes, routed });
+    if (root) this.treeLayout(g, { root, links, reversed, blocks, sizes, routed, nodeOf });
     else dagre.layout(g);
 
     const rects = new Map(); // drawable id -> {x,y,w,h}
@@ -1014,7 +1028,7 @@ export class Board {
     // Everything placed relative to something that isn't a box side: moved
     // boxes, things next to notes, groups or other items, things inside or
     // over a box, and items the user dragged.
-    const obstacles = () => [...rects.values()];
+    const obstacles = (self) => [...rects].filter(([id]) => id !== self).map(([, r]) => r);
     const pending = [];
     for (const c of comps) if (movedComp(c)) pending.push({ kind: "comp", x: c });
     for (const it of items) if (!rects.has(it.id) && it.type !== "raw") pending.push({ kind: "item", x: it });
@@ -1022,8 +1036,8 @@ export class Board {
       const grp = this.groups.get(gid);
       const ms = grp.members.map((m) => blockRects.get(m) || rects.get(m)).filter(Boolean);
       if (!ms.length) return null;
-      const x1 = Math.min(...ms.map((m) => m.x)) - 24, y1 = Math.min(...ms.map((m) => m.y)) - 44;
-      const x2 = Math.max(...ms.map((m) => m.x + m.w)) + 24, y2 = Math.max(...ms.map((m) => m.y + m.h)) + 24;
+      const x1 = Math.min(...ms.map((m) => m.x)) - 32, y1 = Math.min(...ms.map((m) => m.y)) - 52;
+      const x2 = Math.max(...ms.map((m) => m.x + m.w)) + 32, y2 = Math.max(...ms.map((m) => m.y + m.h)) + 32;
       return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
     };
     const anchorRect = (id) => rects.get(id) || (this.groups.has(id) ? frameRect(id) : null) || noteRects.get(id) || edgeLabelRect(id);
@@ -1044,19 +1058,22 @@ export class Board {
     for (let pass = 0; pass < 6 && pending.length; pass++) {
       for (let i = 0; i < pending.length; i++) {
         const p = pending[i];
+        // Already placed along with the box it hangs on.
+        if (p.kind === "item" && rects.has(p.x.id)) { pending.splice(i--, 1); continue; }
         const pin = this.pinned.get(p.x.id);
         const place = p.x.place;
         let ar = place ? anchorRect(place.anchor) : null;
         if (place && !ar && !pin) continue; // anchor not placed yet
         if (p.kind === "comp") {
           const b = blocks.get(p.x.id);
-          const r = pin ? { x: pin.x - b.ox, y: pin.y - b.oy } : placeRel(ar, place, b.w, b.h, obstacles());
+          const own = new Set([p.x.id, ...b.parts.keys()]);
+          const r = pin ? { x: pin.x - b.ox, y: pin.y - b.oy } : placeRel(ar, place, b.w, b.h, [...rects].filter(([id]) => !own.has(id)).map(([, v]) => v));
           placeBlock(p.x, r.x, r.y);
         } else {
           const s = sizes.get(p.x.id);
           let r;
           if (pin) r = { x: pin.x, y: pin.y };
-          else if (ar) r = placeRel(ar, place, s.w, s.h, obstacles());
+          else if (ar) r = placeRel(ar, place, s.w, s.h, obstacles(p.x.id));
           else {
             // Nothing to go next to: start a spot to the right of the drawing.
             const all = obstacles();
@@ -1119,8 +1136,8 @@ export class Board {
     const frames = new Map(liveGroups.map((grp) => {
       const ms = [...tagAlong(grp.id)].map((m) => blockRects.get(m) || rects.get(m)).filter(Boolean);
       for (const it of items) if (it.place?.side === "inside" && it.place.anchor === grp.id && rects.has(it.id)) ms.push(rects.get(it.id));
-      const x1 = Math.min(...ms.map((m) => m.x)) - 24, y1 = Math.min(...ms.map((m) => m.y)) - 44;
-      const x2 = Math.max(...ms.map((m) => m.x + m.w)) + 24, y2 = Math.max(...ms.map((m) => m.y + m.h)) + 24;
+      const x1 = Math.min(...ms.map((m) => m.x)) - 32, y1 = Math.min(...ms.map((m) => m.y)) - 52;
+      const x2 = Math.max(...ms.map((m) => m.x + m.w)) + 32, y2 = Math.max(...ms.map((m) => m.y + m.h)) + 32;
       return [grp.id, { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }];
     }));
     const groupOf = (id) => liveGroups.find((grp) => grp.members.includes(id))?.id;
@@ -1166,7 +1183,7 @@ export class Board {
       if (!e.points) continue;
       for (let i = 1; i < e.points.length; i++) segs.push([e.points[i - 1], e.points[i]]);
     }
-    const gap = 22;
+    const gap = 30;
     const preferBelow = !(this.direction === "TB" || this.direction === "BT");
     const out = [];
 
@@ -1195,7 +1212,7 @@ export class Board {
           [...frames].some(([gid, g]) => gid !== ownGroup && overlaps(f, g, 8));
       };
       const blocked = (r) =>
-        boxes.some((b) => overlaps(r, b, 14)) ||
+        boxes.some((b) => overlaps(r, b, 22)) ||
         labels.some((b) => overlaps(r, b, 6)) ||
         placed.some((b) => overlaps(r, b, 12)) ||
         [...frames].some(([gid, f]) => gid !== ownGroup && overlaps(r, f, 10)) ||
