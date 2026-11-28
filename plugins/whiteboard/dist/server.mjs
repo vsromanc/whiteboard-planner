@@ -22541,8 +22541,8 @@ var error20 = () => {
       case "invalid_union":
         return "\u05E7\u05DC\u05D8 \u05DC\u05D0 \u05EA\u05E7\u05D9\u05DF";
       case "invalid_element": {
-        const place = withDefinite(issue2.origin ?? "array");
-        return `\u05E2\u05E8\u05DA \u05DC\u05D0 \u05EA\u05E7\u05D9\u05DF \u05D1${place}`;
+        const place2 = withDefinite(issue2.origin ?? "array");
+        return `\u05E2\u05E8\u05DA \u05DC\u05D0 \u05EA\u05E7\u05D9\u05DF \u05D1${place2}`;
       }
       default:
         return `\u05E7\u05DC\u05D8 \u05DC\u05D0 \u05EA\u05E7\u05D9\u05DF`;
@@ -40411,6 +40411,9 @@ var StdioServerTransport = class {
   }
 };
 
+// src/server/index.js
+import crypto from "node:crypto";
+
 // node_modules/@dagrejs/dagre/dist/dagre.esm.js
 var Te = Object.defineProperty;
 var Sn = (e, n, t) => n in e ? Te(e, n, { enumerable: true, configurable: true, writable: true, value: t }) : e[n] = t;
@@ -42335,6 +42338,100 @@ var KINDS = {
   generic: { shape: "rectangle", bg: "transparent", stroke: "#1e1e1e" },
   decision: { shape: "diamond", bg: "#fff3bf", stroke: "#f08c00" }
 };
+var COLORS = {
+  black: { stroke: "#1e1e1e", bg: "#e9ecef" },
+  gray: { stroke: "#495057", bg: "#e9ecef" },
+  red: { stroke: "#e03131", bg: "#ffc9c9" },
+  pink: { stroke: "#c2255c", bg: "#fcc2d7" },
+  purple: { stroke: "#6741d9", bg: "#d0bfff" },
+  blue: { stroke: "#1971c2", bg: "#a5d8ff" },
+  cyan: { stroke: "#0c8599", bg: "#99e9f2" },
+  teal: { stroke: "#099268", bg: "#96f2d7" },
+  green: { stroke: "#2f9e44", bg: "#b2f2bb" },
+  yellow: { stroke: "#f08c00", bg: "#ffec99" },
+  orange: { stroke: "#e8590c", bg: "#ffd8a8" },
+  white: { stroke: "#ffffff", bg: "#ffffff" }
+};
+var ICONS = {
+  user: "\u{1F464}",
+  person: "\u{1F464}",
+  users: "\u{1F465}",
+  team: "\u{1F465}",
+  cloud: "\u2601\uFE0F",
+  database: "\u{1F6E2}\uFE0F",
+  db: "\u{1F6E2}\uFE0F",
+  queue: "\u{1F4E8}",
+  message: "\u2709\uFE0F",
+  mail: "\u{1F4E7}",
+  email: "\u{1F4E7}",
+  browser: "\u{1F310}",
+  web: "\u{1F310}",
+  globe: "\u{1F30D}",
+  phone: "\u{1F4F1}",
+  mobile: "\u{1F4F1}",
+  laptop: "\u{1F4BB}",
+  desktop: "\u{1F5A5}\uFE0F",
+  server: "\u{1F5A5}\uFE0F",
+  lock: "\u{1F512}",
+  key: "\u{1F511}",
+  shield: "\u{1F6E1}\uFE0F",
+  file: "\u{1F4C4}",
+  document: "\u{1F4C4}",
+  folder: "\u{1F4C1}",
+  gear: "\u2699\uFE0F",
+  settings: "\u2699\uFE0F",
+  clock: "\u23F0",
+  timer: "\u23F1\uFE0F",
+  bolt: "\u26A1",
+  fast: "\u26A1",
+  fire: "\u{1F525}",
+  warning: "\u26A0\uFE0F",
+  money: "\u{1F4B0}",
+  payment: "\u{1F4B3}",
+  card: "\u{1F4B3}",
+  chart: "\u{1F4CA}",
+  metrics: "\u{1F4C8}",
+  search: "\u{1F50D}",
+  bell: "\u{1F514}",
+  robot: "\u{1F916}",
+  ai: "\u{1F916}",
+  star: "\u2B50",
+  check: "\u2705",
+  cross: "\u274C",
+  question: "\u2753",
+  idea: "\u{1F4A1}",
+  bug: "\u{1F41E}",
+  puzzle: "\u{1F9E9}",
+  package: "\u{1F4E6}",
+  box: "\u{1F4E6}",
+  link: "\u{1F517}",
+  camera: "\u{1F4F7}",
+  image: "\u{1F5BC}\uFE0F",
+  clipboard: "\u{1F4CB}",
+  upload: "\u2B06\uFE0F",
+  download: "\u2B07\uFE0F",
+  home: "\u{1F3E0}",
+  cart: "\u{1F6D2}",
+  eye: "\u{1F441}\uFE0F",
+  trash: "\u{1F5D1}\uFE0F",
+  calendar: "\u{1F4C5}",
+  pin: "\u{1F4CC}",
+  flag: "\u{1F6A9}",
+  rocket: "\u{1F680}",
+  tools: "\u{1F6E0}\uFE0F",
+  api: "\u{1F50C}",
+  plug: "\u{1F50C}",
+  cache: "\u26A1",
+  log: "\u{1F4DC}"
+};
+function iconFor(icon) {
+  if (!icon) return "";
+  const k = String(icon).trim();
+  return ICONS[k.toLowerCase()] || (/[^\x00-\x7f]/.test(k) && k.length <= 8 ? k : "");
+}
+var FONT_SIZES = { small: 16, medium: 20, large: 28, xl: 36 };
+var SIDES = ["below", "above", "left", "right", "inside", "over"];
+var ITEM_TYPES = ["text", "list", "sticky", "rectangle", "ellipse", "diamond", "icon", "line", "arrow", "freedraw", "image"];
 function slug(s) {
   return String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "item";
 }
@@ -42452,6 +42549,39 @@ function centerOn(points, label) {
   while (b.length < a.length) pad(b);
   return [...a, ...b.slice(1)];
 }
+function placeRel(a, place2, w, h, obstacles) {
+  const side = place2.side || "below";
+  const gap = place2.gap ?? 20;
+  const al = place2.align;
+  const ax = al === "start" ? a.x : al === "end" ? a.x + a.w - w : a.x + a.w / 2 - w / 2;
+  const ay = al === "start" ? a.y : al === "end" ? a.y + a.h - h : a.y + a.h / 2 - h / 2;
+  if (side === "over" || side === "inside") {
+    const y = side === "inside" ? Math.max(a.y + 8, a.y + a.h - h - 10) : a.y + a.h / 2 - h / 2;
+    return { x: a.x + a.w / 2 - w / 2, y };
+  }
+  const at2 = (d) => side === "below" ? { x: ax, y: a.y + a.h + d } : side === "above" ? { x: ax, y: a.y - h - d } : side === "right" ? { x: a.x + a.w + d, y: ay } : { x: a.x - w - d, y: ay };
+  for (let k = 0; k < 20; k++) {
+    const r = { ...at2(gap + k * 24), w, h };
+    if (!obstacles.some((o) => overlaps(r, o, 8) && !overlaps(o, a, -1))) return r;
+  }
+  return at2(gap);
+}
+function clipRect(r, p) {
+  const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+  const dx = p[0] - cx, dy = p[1] - cy;
+  if (!dx && !dy) return [Math.round(cx), Math.round(cy)];
+  const sx = dx ? (r.w / 2 + 4) / Math.abs(dx) : Infinity;
+  const sy = dy ? (r.h / 2 + 4) / Math.abs(dy) : Infinity;
+  const k = Math.min(sx, sy, 1);
+  return [Math.round(cx + dx * k), Math.round(cy + dy * k)];
+}
+var textSize = (text2, f) => {
+  const lines = String(text2).split("\n");
+  const longest = Math.max(1, ...lines.map((l) => [...l].length));
+  return { w: Math.round(longest * f * 0.58 + 10), h: Math.round(lines.length * f * 1.25 + 6) };
+};
+var shapeKind = { rectangle: "generic", ellipse: "database", diamond: "decision" };
+var sizeImportance = { small: "detail", medium: "normal", large: "core", xl: "core" };
 var Board = class {
   constructor() {
     this.reset();
@@ -42461,70 +42591,207 @@ var Board = class {
     this.edges = /* @__PURE__ */ new Map();
     this.groups = /* @__PURE__ */ new Map();
     this.notes = /* @__PURE__ */ new Map();
+    this.items = /* @__PURE__ */ new Map();
+    this.marks = /* @__PURE__ */ new Map();
+    this.order = /* @__PURE__ */ new Map();
     this.pinned = /* @__PURE__ */ new Map();
     this.highlights = /* @__PURE__ */ new Set();
     this.direction = "LR";
     this.userElements = [];
     this.userSummary = [];
+    this.files = /* @__PURE__ */ new Map();
     this.rev = 0;
     this.lastAdded = null;
     this.sides = /* @__PURE__ */ new Map();
   }
+  // ---- lookups -----------------------------------------------------------
+  has(id) {
+    return this.components.has(id) || this.items.has(id) || this.groups.has(id) || this.notes.has(id) || this.edges.has(id);
+  }
+  resolve(id) {
+    if (id == null) return null;
+    const raw = String(id);
+    for (const cand of [raw, slug(raw)]) if (this.has(cand)) return cand;
+    return null;
+  }
+  must(id, what = "anything") {
+    const r = this.resolve(id);
+    if (!r) throw new Error(`Nothing on the board has id "${id}" (looking for ${what}). Call read_board to see the ids.`);
+    return r;
+  }
+  newId(base) {
+    let id = slug(base);
+    if (!this.has(id)) return id;
+    let n = 2;
+    while (this.has(`${id}-${n}`)) n++;
+    return `${id}-${n}`;
+  }
+  normPlace(place2) {
+    if (!place2 || !place2.relative_to) return void 0;
+    const anchor2 = this.must(place2.relative_to, "the thing to place it next to");
+    const side = SIDES.includes(place2.side) ? place2.side : "below";
+    return { anchor: anchor2, side, gap: Number.isFinite(place2.gap) ? place2.gap : void 0, align: place2.align };
+  }
   // ---- mutations -------------------------------------------------------
-  addComponent({ id, label, kind = "service", near, importance }) {
+  addComponent({ id, label, kind = "service", near, importance, icon, look: look2, place: place2 }) {
     id = id ? slug(id) : slug(label);
+    if (this.items.has(id) || this.groups.has(id)) throw new Error(`"${id}" is already used by something else on the board; pick another id.`);
     if (!KINDS[kind]) kind = "generic";
     label = wrap(cleanText(label), KINDS[kind].shape === "rectangle" ? 18 : 14);
     const existed = this.components.has(id);
+    const old = existed ? this.components.get(id) : {};
     const prev = this.lastAdded && this.lastAdded !== id ? this.lastAdded : void 0;
-    const keepNear = existed ? this.components.get(id).near : void 0;
-    if (!IMPORTANCE[importance]) importance = existed ? this.components.get(id).importance : "normal";
-    this.components.set(id, { id, label, kind, importance, near: near ? slug(near) : keepNear || prev });
+    if (!IMPORTANCE[importance]) importance = old.importance || "normal";
+    this.components.set(id, {
+      id,
+      label,
+      kind,
+      importance,
+      near: near ? slug(near) : old.near || prev,
+      icon: icon !== void 0 ? iconFor(icon) : old.icon || "",
+      look: { ...old.look || {}, ...look2 || {} },
+      place: place2 ? this.normPlace(place2) : old.place
+    });
     if (!existed) this.lastAdded = id;
     return { id, existed };
   }
-  connect({ from, to, label, style = "solid" }) {
-    from = slug(from);
-    to = slug(to);
-    for (const end of [from, to]) {
-      if (!this.components.has(end)) throw new Error(`Unknown component "${end}". Add it with add_component first.`);
+  // Anything else you can draw on a whiteboard: text, a list, a sticky note,
+  // a plain shape, an icon, a line, a freehand stroke or an image.
+  drawItem({ id, type = "text", text: text2, title: title2, items, icon, points, width, height, src, place: place2, look: look2 }, fileLoader) {
+    if (!ITEM_TYPES.includes(type)) throw new Error(`Unknown type "${type}". Use one of: ${ITEM_TYPES.join(", ")}.`);
+    const base = id || title2 || text2 || items && items[0] || type;
+    const existed = id && this.items.has(slug(id));
+    id = existed ? slug(id) : id ? slug(id) : this.newId(base);
+    if (!existed && this.has(id)) throw new Error(`"${id}" is already on the board; use update/style/move to change it, or pick another id.`);
+    const old = existed ? this.items.get(id) : {};
+    const it2 = { ...old, id, type, look: { ...old.look || {}, ...look2 || {} } };
+    if (text2 !== void 0) it2.text = cleanText(text2);
+    if (title2 !== void 0) it2.title = cleanText(title2);
+    if (items !== void 0) it2.items = items.map((x) => cleanText(x));
+    if (icon !== void 0) it2.icon = iconFor(icon) || "";
+    if (points !== void 0) it2.points = points.map((p) => [Number(p[0]) || 0, Number(p[1]) || 0]);
+    if (width !== void 0) it2.width = width;
+    if (height !== void 0) it2.height = height;
+    if (place2 !== void 0) it2.place = this.normPlace(place2);
+    else if (!existed) it2.near = this.lastAdded || void 0;
+    if (type === "list" && !it2.items?.length) {
+      it2.items = String(it2.text || "").split(/\n|,\s*/).map((x) => x.replace(/^•\s*/, "").trim()).filter(Boolean);
     }
-    const id = `e-${from}-${to}`;
-    this.edges.set(id, { id, from, to, label, style });
+    if (type === "icon" && !it2.icon) it2.icon = iconFor(text2) || "\u2753";
+    if ((type === "line" || type === "arrow" || type === "freedraw") && !(it2.points && it2.points.length >= 2)) {
+      it2.points = type === "freedraw" ? [[0, 0], [40, -10], [80, 5], [120, -5]] : [[0, 0], [it2.width || 160, 0]];
+    }
+    if (type === "image") {
+      if (src !== void 0) {
+        const file2 = fileLoader(src);
+        this.files.set(file2.id, file2);
+        it2.fileId = file2.id;
+        it2.aspect = file2.aspect || 1;
+      }
+      if (!it2.fileId) throw new Error("An image needs src: a local file path, an http(s) URL or a data: URL.");
+    }
+    this.items.set(id, it2);
+    return { id, existed };
+  }
+  // Raw Excalidraw elements, for anything the other tools don't cover.
+  // Coordinates are relative to the top-left of relative_to, or absolute.
+  drawRaw({ id, elements, relative_to }) {
+    id = id ? slug(id) : this.newId("sketch");
+    const anchor2 = relative_to ? this.must(relative_to, "the anchor") : void 0;
+    const allowed = /* @__PURE__ */ new Set(["rectangle", "ellipse", "diamond", "text", "arrow", "line", "freedraw", "frame"]);
+    const els = elements.map((e, i) => {
+      if (!allowed.has(e.type)) throw new Error(`Element ${i} has type "${e.type}"; use one of ${[...allowed].join(", ")}.`);
+      return { ...e };
+    });
+    this.items.set(id, { id, type: "raw", elements: els, anchor: anchor2 });
     return { id };
   }
-  group({ id, label, members: members2 }) {
+  connect({ from, to, label, style = "solid", look: look2 }) {
+    from = this.resolve(from);
+    to = this.resolve(to);
+    for (const [end, raw] of [[from, arguments[0].from], [to, arguments[0].to]]) {
+      if (!end || !(this.components.has(end) || this.items.has(end) || this.notes.has(end))) {
+        throw new Error(`Unknown thing "${raw}". Draw it first (add_component or draw), then connect.`);
+      }
+    }
+    const id = `e-${from}-${to}`;
+    const old = this.edges.get(id);
+    this.edges.set(id, { id, from, to, label, style, look: { ...old?.look || {}, ...look2 || {} } });
+    return { id };
+  }
+  group({ id, label, members: members2, look: look2 }) {
     id = slug(id || label);
-    members2 = members2.map(slug);
+    members2 = members2.map((m) => this.must(m, "a group member"));
     for (const m of members2) {
-      if (!this.components.has(m)) throw new Error(`Unknown component "${m}".`);
+      if (!this.components.has(m) && !this.items.has(m)) throw new Error(`"${m}" can't go in a group; only boxes and drawn items can.`);
     }
     for (const g of this.groups.values()) {
       if (g.id !== id) g.members = g.members.filter((m) => !members2.includes(m));
     }
-    this.groups.set(id, { id, label, members: members2 });
+    const old = this.groups.get(id);
+    this.groups.set(id, { id, label, members: members2, look: { ...old?.look || {}, ...look2 || {} } });
     return { id };
   }
-  annotate({ target, text: text2 }) {
-    target = slug(target);
-    if (!this.components.has(target) && !this.groups.has(target)) {
-      throw new Error(`Unknown component or group "${target}".`);
-    }
+  annotate({ target, text: text2, side }) {
+    target = this.must(target, "the thing the note is about");
     text2 = wrap(cleanText(text2), 26);
+    if (side) {
+      const id2 = this.newId(`n-${target}`);
+      this.items.set(id2, { id: id2, type: "sticky", text: text2, look: {}, place: { anchor: target, side } });
+      return { id: id2 };
+    }
     let n = 1;
     while (this.notes.has(`n-${target}-${n}`)) n++;
     const id = `n-${target}-${n}`;
     this.notes.set(id, { id, target, text: text2 });
     return { id };
   }
-  update({ id, label, kind, text: text2, importance }) {
-    id = slug(id);
+  mark({ target, mark, color: color2 }) {
+    target = this.must(target, "the thing to mark");
+    if (mark === "clear") {
+      for (const [k, m] of this.marks) if (m.target === target) this.marks.delete(k);
+      return { id: null };
+    }
+    const id = `m-${target}-${mark}`;
+    this.marks.set(id, { id, target, mark, color: color2 });
+    return { id };
+  }
+  move({ id, relative_to, side = "below", gap, align }) {
+    id = this.must(id, "the thing to move");
+    const place2 = this.normPlace({ relative_to, side, gap, align });
+    if (place2.anchor === id) throw new Error("Can't place something relative to itself.");
+    this.pinned.delete(id);
+    if (this.components.has(id)) this.components.get(id).place = place2;
+    else if (this.items.has(id)) {
+      const it2 = this.items.get(id);
+      if (it2.type === "raw") it2.anchor = place2.anchor;
+      else it2.place = place2;
+    } else if (this.notes.has(id)) this.notes.get(id).place = place2;
+    else throw new Error(`"${id}" can't be moved; move the things it connects instead.`);
+  }
+  restyle(id, look2) {
+    id = this.must(id, "the thing to style");
+    const target = this.components.get(id) || this.items.get(id) || this.edges.get(id) || this.groups.get(id) || this.notes.get(id);
+    target.look = { ...target.look || {}, ...look2 };
+    for (const k of Object.keys(target.look)) if (target.look[k] === null) delete target.look[k];
+    if (look2.layer) this.order.set(id, look2.layer);
+  }
+  update({ id, label, kind, text: text2, importance, icon, items, title: title2 }) {
+    id = this.must(id);
     if (this.components.has(id)) {
       const c = this.components.get(id);
       if (importance && IMPORTANCE[importance]) c.importance = importance;
       if (kind && KINDS[kind]) c.kind = kind;
       if (label) c.label = wrap(cleanText(label), KINDS[c.kind].shape === "rectangle" ? 18 : 14);
-      if (kind && KINDS[kind]) c.kind = kind;
+      if (icon !== void 0) c.icon = iconFor(icon);
+      return;
+    }
+    if (this.items.has(id)) {
+      const it2 = this.items.get(id);
+      if (text2 !== void 0 || label !== void 0) it2.text = cleanText(text2 ?? label);
+      if (items !== void 0) it2.items = items.map((x) => cleanText(x));
+      if (title2 !== void 0) it2.title = cleanText(title2);
+      if (icon !== void 0) it2.icon = iconFor(icon);
       return;
     }
     if (this.groups.has(id)) {
@@ -42539,32 +42806,139 @@ var Board = class {
       if (label !== void 0) this.edges.get(id).label = label;
       return;
     }
-    throw new Error(`Nothing on the board has id "${id}".`);
   }
   remove(id) {
-    const sid = slug(id);
+    const sid = this.must(id, "the thing to erase");
+    const dropRefs = (x) => {
+      for (const [eid, e] of this.edges) if (e.from === x || e.to === x) this.edges.delete(eid);
+      for (const [nid, n] of this.notes) if (n.target === x) this.notes.delete(nid);
+      for (const [mid, m] of this.marks) if (m.target === x) this.marks.delete(mid);
+      for (const g of this.groups.values()) g.members = g.members.filter((m) => m !== x);
+      for (const [iid, it2] of [...this.items]) {
+        if (it2.place?.anchor === x || it2.anchor === x) {
+          if (it2.type === "sticky" && it2.place?.anchor === x) {
+            this.items.delete(iid);
+            dropRefs(iid);
+          } else {
+            delete it2.place;
+            delete it2.anchor;
+          }
+        }
+      }
+      for (const c of this.components.values()) {
+        if (c.near === x) c.near = void 0;
+        if (c.place?.anchor === x) c.place = void 0;
+      }
+      this.pinned.delete(x);
+      this.order.delete(x);
+      this.highlights.delete(x);
+    };
     if (this.components.has(sid)) {
       this.components.delete(sid);
       if (this.lastAdded === sid) this.lastAdded = null;
-      for (const c of this.components.values()) if (c.near === sid) c.near = void 0;
-      this.pinned.delete(sid);
-      for (const [eid, e] of this.edges) if (e.from === sid || e.to === sid) this.edges.delete(eid);
-      for (const [nid, n] of this.notes) if (n.target === sid) this.notes.delete(nid);
       for (const k of [...this.sides.keys()]) if (k.split("|").includes(sid)) this.sides.delete(k);
-      for (const g of this.groups.values()) g.members = g.members.filter((m) => m !== sid);
+      dropRefs(sid);
       return;
     }
-    for (const map2 of [this.edges, this.groups, this.notes]) {
-      if (map2.has(id)) {
-        map2.delete(id);
-        return;
+    if (this.items.has(sid)) {
+      this.items.delete(sid);
+      dropRefs(sid);
+      return;
+    }
+    if (this.groups.has(sid)) {
+      this.groups.delete(sid);
+      for (const [mid, m] of this.marks) if (m.target === sid) this.marks.delete(mid);
+      for (const [nid, n] of this.notes) if (n.target === sid) this.notes.delete(nid);
+      return;
+    }
+    if (this.notes.has(sid)) {
+      this.notes.delete(sid);
+      dropRefs(sid);
+      return;
+    }
+    if (this.edges.has(sid)) {
+      this.edges.delete(sid);
+      return;
+    }
+    if (this.marks.has(sid)) {
+      this.marks.delete(sid);
+      return;
+    }
+  }
+  // ---- sizes ---------------------------------------------------------------
+  componentLabel(c) {
+    return c.icon ? `${c.icon}
+${c.label}` : c.label;
+  }
+  componentSize(c) {
+    return sizeFor(this.componentLabel(c), c.kind, c.importance);
+  }
+  itemText(it2) {
+    const f = FONT_SIZES[it2.look?.font_size] || it2.look?.font_size_px || 20;
+    switch (it2.type) {
+      case "text":
+        return wrap(it2.text || "", f >= 28 ? 28 : 40);
+      case "list": {
+        const lines = (it2.items || []).map((x) => wrap(`\u2022 ${x}`, 36));
+        return [it2.title ? wrap(it2.title, 36) : null, ...lines].filter((x) => x != null).join("\n");
       }
-      if (map2.has(sid)) {
-        map2.delete(sid);
-        return;
+      case "sticky":
+        return wrap(it2.text || "", 26);
+      case "icon":
+        return it2.text ? `${it2.icon}
+${wrap(it2.text, 14)}` : it2.icon;
+      case "rectangle":
+      case "ellipse":
+      case "diamond": {
+        const label = wrap(it2.text || "", it2.type === "rectangle" ? 18 : 14);
+        return it2.icon ? `${it2.icon}
+${label}` : label;
+      }
+      default:
+        return it2.text || "";
+    }
+  }
+  itemSize(it2) {
+    const f = FONT_SIZES[it2.look?.font_size] || 20;
+    const t = this.itemText(it2);
+    switch (it2.type) {
+      case "text":
+      case "list":
+        return textSize(t, f);
+      case "icon": {
+        const s = it2.text ? textSize(t, f) : { w: 0, h: 0 };
+        return { w: Math.max(56, s.w), h: Math.max(56, s.h + 30) };
+      }
+      case "sticky": {
+        const s = textSize(t, FONT_SIZES[it2.look?.font_size] || 16);
+        return { w: Math.max(150, s.w + 24), h: s.h + 24 };
+      }
+      case "rectangle":
+      case "ellipse":
+      case "diamond": {
+        const s = sizeFor(t || " ", shapeKind[it2.type], sizeImportance[it2.look?.font_size] || "normal");
+        return { w: it2.width || s.w, h: it2.height || s.h };
+      }
+      case "line":
+      case "arrow":
+      case "freedraw": {
+        const xs = it2.points.map((p) => p[0]), ys = it2.points.map((p) => p[1]);
+        return { w: Math.max(1, Math.max(...xs) - Math.min(...xs)), h: Math.max(1, Math.max(...ys) - Math.min(...ys)) };
+      }
+      case "image": {
+        const w = it2.width || (it2.height ? it2.height * it2.aspect : 220);
+        return { w: Math.round(w), h: Math.round(it2.height || w / it2.aspect) };
+      }
+      case "raw": {
+        let x2 = 1, y2 = 1;
+        for (const e of it2.elements) {
+          x2 = Math.max(x2, (e.x || 0) + (e.width || 100));
+          y2 = Math.max(y2, (e.y || 0) + (e.height || 30));
+        }
+        return { w: x2, h: y2 };
       }
     }
-    throw new Error(`Nothing on the board has id "${id}".`);
+    return { w: 100, h: 40 };
   }
   // ---- layout ------------------------------------------------------------
   // The hub of the drawing: boxes marked core, or else the one box clearly
@@ -42573,7 +42947,10 @@ var Board = class {
     const explicit = [...this.components.values()].filter((c) => c.importance === "core").map((c) => c.id);
     if (explicit.length) return explicit;
     const deg = /* @__PURE__ */ new Map();
-    for (const e of this.edges.values()) for (const n of [e.from, e.to]) deg.set(n, (deg.get(n) || 0) + 1);
+    for (const e of this.edges.values()) {
+      if (!this.components.has(e.from) || !this.components.has(e.to)) continue;
+      for (const n of [e.from, e.to]) deg.set(n, (deg.get(n) || 0) + 1);
+    }
     const ranked = [...deg].sort((a, b) => b[1] - a[1]);
     if (ranked.length && ranked[0][1] >= 3 && (ranked.length < 2 || ranked[0][1] > ranked[1][1])) return [ranked[0][0]];
     return [];
@@ -42581,25 +42958,25 @@ var Board = class {
   // Decide, once and for all, which side of each hub its leaf boxes sit on,
   // so the hub ends up in the middle with its helpers around it instead of at
   // one end of a long row. Decisions stick, so the drawing stays put as it
-  // grows.
-  hubFlips() {
+  // grows. `links` are the layout edges as [from, to] node ids.
+  hubFlips(links, cores) {
     const flips = /* @__PURE__ */ new Set();
     const nbrs = /* @__PURE__ */ new Map();
-    for (const e of this.edges.values()) {
-      if (e.from === e.to) continue;
-      if (!nbrs.has(e.from)) nbrs.set(e.from, /* @__PURE__ */ new Set());
-      if (!nbrs.has(e.to)) nbrs.set(e.to, /* @__PURE__ */ new Set());
-      nbrs.get(e.from).add(e.to);
-      nbrs.get(e.to).add(e.from);
+    for (const [a, b] of links) {
+      if (a === b) continue;
+      if (!nbrs.has(a)) nbrs.set(a, /* @__PURE__ */ new Set());
+      if (!nbrs.has(b)) nbrs.set(b, /* @__PURE__ */ new Set());
+      nbrs.get(a).add(b);
+      nbrs.get(b).add(a);
     }
     const pair = (a, b) => a < b ? `${a}|${b}` : `${b}|${a}`;
-    for (const c of this.coreIds()) {
+    for (const c of cores) {
       const around = [...nbrs.get(c) || []];
       const natural = (n) => {
         let out = 0, inn = 0;
-        for (const e of this.edges.values()) {
-          if (e.from === c && e.to === n) out++;
-          if (e.from === n && e.to === c) inn++;
+        for (const [a, b] of links) {
+          if (a === c && b === n) out++;
+          if (a === n && b === c) inn++;
         }
         return out >= inn ? "out" : "in";
       };
@@ -42610,8 +42987,7 @@ var Board = class {
       for (const n of around) {
         const key = `${c}|${n}`;
         if (this.sides.has(key)) continue;
-        const leaf = nbrs.get(n).size === 1;
-        if (!leaf) continue;
+        if (nbrs.get(n).size !== 1) continue;
         let out = 0, inn = 0;
         for (const m of around) {
           if (m === n) continue;
@@ -42642,78 +43018,273 @@ var Board = class {
         }
         if (tied || branch.size > 12) continue;
         flips.add(pair(c, n));
-        for (const e of this.edges.values()) if (branch.has(e.from) && branch.has(e.to)) flips.add(pair(e.from, e.to));
+        for (const [a, b] of links) if (branch.has(a) && branch.has(b)) flips.add(pair(a, b));
       }
     }
     return flips;
   }
   layout() {
+    const comps = [...this.components.values()];
+    const items = [...this.items.values()];
+    const attachSides = /* @__PURE__ */ new Set(["below", "above", "left", "right"]);
+    const attachedTo = (it2) => it2.type !== "raw" && it2.place && attachSides.has(it2.place.side) && this.components.has(it2.place.anchor) && !this.pinned.has(it2.id) ? it2.place.anchor : null;
+    const freeItem = (it2) => it2.type !== "raw" && !this.pinned.has(it2.id) && (!it2.place || it2.place.side === "inside" && this.groups.has(it2.place.anchor));
+    const movedComp = (c) => !!c.place && this.resolve(c.place.anchor) && c.place.anchor !== c.id;
+    const sizes = /* @__PURE__ */ new Map();
+    for (const c of comps) sizes.set(c.id, this.componentSize(c));
+    for (const it2 of items) sizes.set(it2.id, this.itemSize(it2));
+    const blocks = /* @__PURE__ */ new Map();
+    for (const c of comps) {
+      const { w, h } = sizes.get(c.id);
+      const parts = /* @__PURE__ */ new Map();
+      let minX = 0, minY = 0, maxX = w, maxY = h;
+      const stack = { below: h, above: 0, right: w, left: 0 };
+      for (const it2 of items) {
+        if (attachedTo(it2) !== c.id) continue;
+        const s = sizes.get(it2.id);
+        const gap = it2.place.gap ?? 16;
+        const al = it2.place.align;
+        const alongX = al === "start" ? 0 : al === "end" ? w - s.w : (w - s.w) / 2;
+        const alongY = al === "start" ? 0 : al === "end" ? h - s.h : (h - s.h) / 2;
+        let rx, ry;
+        if (it2.place.side === "below") {
+          rx = alongX;
+          ry = stack.below + gap;
+          stack.below = ry + s.h;
+        } else if (it2.place.side === "above") {
+          rx = alongX;
+          ry = stack.above - gap - s.h;
+          stack.above = ry;
+        } else if (it2.place.side === "right") {
+          rx = stack.right + gap;
+          ry = alongY;
+          stack.right = rx + s.w;
+        } else {
+          rx = stack.left - gap - s.w;
+          ry = alongY;
+          stack.left = rx;
+        }
+        parts.set(it2.id, { rx: Math.round(rx), ry: Math.round(ry) });
+        minX = Math.min(minX, rx);
+        minY = Math.min(minY, ry);
+        maxX = Math.max(maxX, rx + s.w);
+        maxY = Math.max(maxY, ry + s.h);
+      }
+      blocks.set(c.id, { w: maxX - minX, h: maxY - minY, ox: -minX, oy: -minY, parts });
+    }
+    const nodeOf = (id) => {
+      if (this.components.has(id)) return movedComp(this.components.get(id)) ? null : id;
+      const it2 = this.items.get(id);
+      if (!it2) return null;
+      if (freeItem(it2)) return id;
+      const a = attachedTo(it2);
+      if (a && !movedComp(this.components.get(a))) return a;
+      return null;
+    };
     const g = new $o.graphlib.Graph({ compound: true, multigraph: true });
     g.setGraph({ rankdir: this.direction, nodesep: 60, edgesep: 24, ranksep: 70, marginx: 40, marginy: 40 });
     g.setDefaultEdgeLabel(() => ({}));
     const cores = new Set(this.coreIds());
-    for (const c of this.components.values()) {
-      const { w, h } = sizeFor(c.label, c.kind, c.importance);
-      g.setNode(c.id, { width: w, height: h });
-    }
+    for (const c of comps) if (!movedComp(c)) g.setNode(c.id, { width: blocks.get(c.id).w, height: blocks.get(c.id).h });
+    for (const it2 of items) if (freeItem(it2)) g.setNode(it2.id, { width: sizes.get(it2.id).w, height: sizes.get(it2.id).h });
     for (const grp of this.groups.values()) {
-      if (grp.members.length === 0) continue;
-      g.setNode(grp.id, { label: grp.label, paddingTop: 40, paddingLeft: 24, paddingRight: 24, paddingBottom: 24 });
-      for (const m of grp.members) g.setParent(m, grp.id);
+      const ms = grp.members.filter((m) => g.hasNode(m));
+      if (!ms.length) continue;
+      g.setNode(`grp:${grp.id}`, { label: grp.label, paddingTop: 40, paddingLeft: 24, paddingRight: 24, paddingBottom: 24 });
+      for (const m of ms) g.setParent(m, `grp:${grp.id}`);
     }
-    const flips = this.hubFlips();
+    for (const it2 of items) {
+      if (freeItem(it2) && it2.place?.side === "inside" && g.hasNode(`grp:${it2.place.anchor}`)) g.setParent(it2.id, `grp:${it2.place.anchor}`);
+    }
+    const links = [];
+    const routed = /* @__PURE__ */ new Map();
+    for (const e of this.edges.values()) {
+      const a = nodeOf(e.from), b = nodeOf(e.to);
+      if (!a || !b || a === b) continue;
+      links.push([a, b]);
+    }
+    const flips = this.hubFlips(links, cores);
     const pairKey = (a, b) => a < b ? `${a}|${b}` : `${b}|${a}`;
     for (const e of this.edges.values()) {
-      const rev = flips.has(pairKey(e.from, e.to));
+      const a = nodeOf(e.from), b = nodeOf(e.to);
+      if (!a || !b || a === b) continue;
+      const rev = flips.has(pairKey(a, b));
       const { w, h } = edgeLabelSize(e.label);
-      const weight = cores.has(e.from) || cores.has(e.to) ? 3 : 2;
-      g.setEdge(rev ? e.to : e.from, rev ? e.from : e.to, { weight, minlen: 1, width: w, height: h, labelpos: "c" }, e.id);
+      const weight = cores.has(a) || cores.has(b) ? 3 : 2;
+      const [v, wv] = rev ? [b, a] : [a, b];
+      g.setEdge(v, wv, { weight, minlen: 1, width: w, height: h, labelpos: "c" }, e.id);
+      routed.set(e.id, [v, wv]);
     }
-    for (const c of this.components.values()) {
-      const connected = [...this.edges.values()].some((e) => e.from === c.id || e.to === c.id);
-      if (!connected && c.near && this.components.has(c.near)) {
-        g.setEdge(c.near, c.id, { weight: 1, minlen: 1 }, `near-${c.id}`);
-      }
+    const connected = /* @__PURE__ */ new Set();
+    for (const [a, b] of links) {
+      connected.add(a);
+      connected.add(b);
+    }
+    for (const x of [...comps, ...items]) {
+      if (!g.hasNode(x.id) || connected.has(x.id) || !x.near) continue;
+      const n = nodeOf(x.near);
+      if (n && n !== x.id && g.hasNode(n)) g.setEdge(n, x.id, { weight: 1, minlen: 1 }, `near-${x.id}`);
     }
     $o.layout(g);
-    const pos = (id) => {
-      const n = g.node(id);
-      if (!n) return null;
-      return { x: Math.round(n.x - n.width / 2), y: Math.round(n.y - n.height / 2), w: Math.round(n.width), h: Math.round(n.height) };
+    const rects = /* @__PURE__ */ new Map();
+    const blockRects = /* @__PURE__ */ new Map();
+    const placeBlock = (c, bx, by) => {
+      const b = blocks.get(c.id);
+      const { w, h } = sizes.get(c.id);
+      const cx = bx + b.ox, cy = by + b.oy;
+      rects.set(c.id, { x: Math.round(cx), y: Math.round(cy), w, h });
+      blockRects.set(c.id, { x: Math.round(bx), y: Math.round(by), w: b.w, h: b.h });
+      for (const [iid, p] of b.parts) {
+        const s = sizes.get(iid);
+        rects.set(iid, { x: Math.round(cx + p.rx), y: Math.round(cy + p.ry), w: s.w, h: s.h });
+      }
     };
-    const components = [...this.components.values()].map((c) => {
-      let p = pos(c.id);
+    for (const c of comps) {
+      if (!g.hasNode(c.id)) continue;
+      const n = g.node(c.id);
+      placeBlock(c, n.x - n.width / 2, n.y - n.height / 2);
+    }
+    for (const it2 of items) {
+      if (!g.hasNode(it2.id)) continue;
+      const n = g.node(it2.id);
+      rects.set(it2.id, { x: Math.round(n.x - n.width / 2), y: Math.round(n.y - n.height / 2), w: Math.round(n.width), h: Math.round(n.height) });
+    }
+    for (const c of comps) {
       const pin = this.pinned.get(c.id);
-      if (pin) p = { ...p, x: pin.x, y: pin.y };
-      const imp = IMPORTANCE[c.importance] || IMPORTANCE.normal;
-      return { ...c, ...p, core: cores.has(c.id), fontSize: imp.font, strokeWidth: imp.stroke, style: KINDS[c.kind], highlight: this.highlights.has(c.id) };
-    });
-    const byId = new Map(components.map((c) => [c.id, c]));
-    const edges = [...this.edges.values()].map((e) => {
-      const rev = flips.has(pairKey(e.from, e.to));
-      const ge2 = g.edge({ v: rev ? e.to : e.from, w: rev ? e.from : e.to, name: e.id });
-      if (!ge2 || !ge2.points || this.pinned.has(e.from) || this.pinned.has(e.to)) return { ...e };
+      const r = rects.get(c.id);
+      if (!pin || !r) continue;
+      const dx = pin.x - r.x, dy = pin.y - r.y;
+      const b = blockRects.get(c.id);
+      placeBlock(c, b.x + dx, b.y + dy);
+    }
+    const edgeRoutes = /* @__PURE__ */ new Map();
+    for (const e of this.edges.values()) {
+      const r = routed.get(e.id);
+      if (!r || this.pinned.has(e.from) || this.pinned.has(e.to)) continue;
+      const ge2 = g.edge({ v: r[0], w: r[1], name: e.id });
+      if (!ge2?.points) continue;
       let pts = ge2.points.map((p) => [Math.round(p.x), Math.round(p.y)]);
-      const a = byId.get(e.from);
-      const d0 = Math.hypot(pts[0][0] - (a.x + a.w / 2), pts[0][1] - (a.y + a.h / 2));
-      const d1 = Math.hypot(pts.at(-1)[0] - (a.x + a.w / 2), pts.at(-1)[1] - (a.y + a.h / 2));
+      const na = g.node(nodeOf(e.from));
+      const d0 = Math.hypot(pts[0][0] - na.x, pts[0][1] - na.y), d1 = Math.hypot(pts.at(-1)[0] - na.x, pts.at(-1)[1] - na.y);
       if (d1 < d0) pts.reverse();
       const label = e.label && ge2.x != null ? { x: Math.round(ge2.x), y: Math.round(ge2.y) } : null;
       pts = centerOn(pts, label);
-      return { ...e, points: pts, labelBox: label ? (({ w, h }) => ({ x: label.x - w / 2, y: label.y - h / 2, w, h }))(edgeLabelSize(e.label)) : null };
-    });
-    const frameOf = (grp) => {
-      const ms = grp.members.map((m) => byId.get(m)).filter(Boolean);
-      const x1 = Math.min(...ms.map((m) => m.x)) - 24;
-      const y1 = Math.min(...ms.map((m) => m.y)) - 44;
-      const x2 = Math.max(...ms.map((m) => m.x + m.w)) + 24;
-      const y2 = Math.max(...ms.map((m) => m.y + m.h)) + 24;
+      edgeRoutes.set(e.id, { pts, label });
+    }
+    const obstacles = () => [...rects.values()];
+    const pending = [];
+    for (const c of comps) if (movedComp(c)) pending.push({ kind: "comp", x: c });
+    for (const it2 of items) if (!rects.has(it2.id) && it2.type !== "raw") pending.push({ kind: "item", x: it2 });
+    const frameRect = (gid) => {
+      const grp = this.groups.get(gid);
+      const ms = grp.members.map((m) => blockRects.get(m) || rects.get(m)).filter(Boolean);
+      if (!ms.length) return null;
+      const x1 = Math.min(...ms.map((m) => m.x)) - 24, y1 = Math.min(...ms.map((m) => m.y)) - 44;
+      const x2 = Math.max(...ms.map((m) => m.x + m.w)) + 24, y2 = Math.max(...ms.map((m) => m.y + m.h)) + 24;
       return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
     };
-    const liveGroups = [...this.groups.values()].filter((grp) => grp.members.length > 0);
-    const frames = new Map(liveGroups.map((grp) => [grp.id, frameOf(grp)]));
+    const anchorRect = (id) => rects.get(id) || (this.groups.has(id) ? frameRect(id) : null) || noteRects.get(id) || edgeLabelRect(id);
+    const noteRects = /* @__PURE__ */ new Map();
+    const edgeLabelRect = (id) => {
+      const r = edgeRoutes.get(id);
+      if (r?.label) {
+        const s = edgeLabelSize(this.edges.get(id).label);
+        return { x: r.label.x - s.w / 2, y: r.label.y - s.h / 2, w: s.w, h: s.h };
+      }
+      const e = this.edges.get(id);
+      if (!e) return null;
+      const a = rects.get(e.from), b = rects.get(e.to);
+      if (!a || !b) return null;
+      const mx = (a.x + a.w / 2 + b.x + b.w / 2) / 2, my = (a.y + a.h / 2 + b.y + b.h / 2) / 2;
+      return { x: mx - 10, y: my - 10, w: 20, h: 20 };
+    };
+    for (let pass = 0; pass < 6 && pending.length; pass++) {
+      for (let i = 0; i < pending.length; i++) {
+        const p = pending[i];
+        const pin = this.pinned.get(p.x.id);
+        const place2 = p.x.place;
+        let ar2 = place2 ? anchorRect(place2.anchor) : null;
+        if (place2 && !ar2 && !pin) continue;
+        if (p.kind === "comp") {
+          const b = blocks.get(p.x.id);
+          const r = pin ? { x: pin.x - b.ox, y: pin.y - b.oy } : placeRel(ar2, place2, b.w, b.h, obstacles());
+          placeBlock(p.x, r.x, r.y);
+        } else {
+          const s = sizes.get(p.x.id);
+          let r;
+          if (pin) r = { x: pin.x, y: pin.y };
+          else if (ar2) r = placeRel(ar2, place2, s.w, s.h, obstacles());
+          else {
+            const all = obstacles();
+            const maxX = all.length ? Math.max(...all.map((o) => o.x + o.w)) : 40;
+            const minY = all.length ? Math.min(...all.map((o) => o.y)) : 40;
+            r = { x: maxX + 60, y: minY };
+          }
+          rects.set(p.x.id, { x: Math.round(r.x), y: Math.round(r.y), w: s.w, h: s.h });
+        }
+        pending.splice(i--, 1);
+      }
+    }
+    for (const it2 of items) {
+      if (it2.type !== "raw") continue;
+      const s = sizes.get(it2.id);
+      const ar2 = it2.anchor ? anchorRect(it2.anchor) : null;
+      const pin = this.pinned.get(it2.id);
+      const x = pin ? pin.x : ar2 ? ar2.x : 0, y = pin ? pin.y : ar2 ? ar2.y : 0;
+      rects.set(it2.id, { x, y, w: s.w, h: s.h });
+    }
+    const components = comps.filter((c) => rects.has(c.id)).map((c) => {
+      const imp = IMPORTANCE[c.importance] || IMPORTANCE.normal;
+      return {
+        ...c,
+        ...rects.get(c.id),
+        label: this.componentLabel(c),
+        core: cores.has(c.id),
+        fontSize: imp.font,
+        strokeWidth: imp.stroke,
+        style: KINDS[c.kind],
+        highlight: this.highlights.has(c.id)
+      };
+    });
+    const edges = [...this.edges.values()].map((e) => {
+      const route = edgeRoutes.get(e.id);
+      const a = rects.get(e.from), b = rects.get(e.to);
+      if (!route || !a || !b) return { ...e };
+      const pts = route.pts.map((p) => [...p]);
+      if (pts.length >= 2) {
+        pts[0] = clipRect(a, pts[1]);
+        pts[pts.length - 1] = clipRect(b, pts[pts.length - 2]);
+      }
+      const label = route.label;
+      return { ...e, points: pts, labelBox: label ? (({ w, h }) => ({ x: label.x - w / 2, y: label.y - h / 2, w, h }))(edgeLabelSize(e.label)) : null };
+    });
+    const liveGroups = [...this.groups.values()].filter((grp) => grp.members.some((m) => rects.has(m)));
+    const tagAlong = (gid) => {
+      const inside = new Set(this.groups.get(gid).members);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const it2 of items) {
+          if (inside.has(it2.id) || !it2.place || it2.place.side === "inside" && it2.place.anchor === gid) continue;
+          if (inside.has(it2.place.anchor) && !groupOfAny(it2.id)) {
+            inside.add(it2.id);
+            grew = true;
+          }
+        }
+      }
+      return inside;
+    };
+    const groupOfAny = (id) => [...this.groups.values()].some((g2) => g2.members.includes(id));
+    const frames = new Map(liveGroups.map((grp) => {
+      const ms = [...tagAlong(grp.id)].map((m) => blockRects.get(m) || rects.get(m)).filter(Boolean);
+      for (const it2 of items) if (it2.place?.side === "inside" && it2.place.anchor === grp.id && rects.has(it2.id)) ms.push(rects.get(it2.id));
+      const x1 = Math.min(...ms.map((m) => m.x)) - 24, y1 = Math.min(...ms.map((m) => m.y)) - 44;
+      const x2 = Math.max(...ms.map((m) => m.x + m.w)) + 24, y2 = Math.max(...ms.map((m) => m.y + m.h)) + 24;
+      return [grp.id, { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }];
+    }));
     const groupOf = (id) => liveGroups.find((grp) => grp.members.includes(id))?.id;
-    const notes = this.placeNotes({ components, edges, frames, groupOf });
+    const notes = this.placeNotes({ rects, components, edges, frames, groupOf, anchorRect });
+    for (const n of notes) noteRects.set(n.id, n);
     for (const grp of liveGroups) {
       const f = frames.get(grp.id);
       for (const n of notes) {
@@ -42726,34 +43297,64 @@ var Board = class {
       }
     }
     const groups = liveGroups.map((grp) => ({ ...grp, ...frames.get(grp.id), highlight: this.highlights.has(grp.id) }));
-    return { rev: ++this.rev, direction: this.direction, components, edges, groups, notes };
+    const outItems = items.filter((it2) => rects.has(it2.id)).map((it2) => ({
+      ...it2,
+      ...rects.get(it2.id),
+      content: this.itemText(it2),
+      highlight: this.highlights.has(it2.id)
+    }));
+    const marks = [...this.marks.values()].map((m) => {
+      const r = anchorRect(m.target) || noteRects.get(m.target);
+      return r ? { ...m, x: r.x, y: r.y, w: r.w, h: r.h } : null;
+    }).filter(Boolean);
+    return {
+      rev: ++this.rev,
+      direction: this.direction,
+      components,
+      edges,
+      groups,
+      notes,
+      items: outItems,
+      marks,
+      order: Object.fromEntries(this.order),
+      files: [...this.files.values()]
+    };
   }
   // A note goes right next to what it talks about, in the first free spot
   // around it, the way you'd scribble beside a box rather than in a corner.
-  placeNotes({ components, edges, frames, groupOf }) {
+  placeNotes({ rects, components, edges, frames, groupOf, anchorRect }) {
     const placed = [];
-    const boxes = components.map((c) => ({ x: c.x, y: c.y, w: c.w, h: c.h, id: c.id }));
+    const boxes = [...rects.values()];
     const labels = edges.filter((e) => e.labelBox).map((e) => e.labelBox);
     const segs = [];
     for (const e of edges) {
       if (!e.points) continue;
       for (let i = 1; i < e.points.length; i++) segs.push([e.points[i - 1], e.points[i]]);
     }
-    const byId = new Map(components.map((c) => [c.id, c]));
     const gap = 22;
     const preferBelow = this.direction === "LR";
+    const out = [];
     for (const n of this.notes.values()) {
       const { w, h } = noteSize(n.text);
-      const t = byId.get(n.target) || frames.get(n.target);
+      const t = rects.get(n.target) || frames.get(n.target) || anchorRect(n.target);
       if (!t) continue;
-      const ownGroup = byId.has(n.target) ? groupOf(n.target) : n.target;
+      if (n.place) {
+        const ar2 = anchorRect(n.place.anchor) || t;
+        const r = placeRel(ar2, n.place, w, h, [...boxes, ...placed]);
+        const spot2 = { x: Math.round(r.x), y: Math.round(r.y), w, h };
+        placed.push(spot2);
+        boxes.push(spot2);
+        out.push({ ...n, ...spot2 });
+        continue;
+      }
+      const ownGroup = this.components.has(n.target) || this.items.has(n.target) ? groupOf(n.target) : n.target;
       const own2 = ownGroup && frames.get(ownGroup);
       const members2 = new Set(ownGroup ? this.groups.get(ownGroup)?.members || [] : []);
       const stretchHits = (r) => {
         if (!own2) return false;
         const x1 = Math.min(own2.x, r.x - 16), y1 = Math.min(own2.y, r.y - 16);
         const f = { x: x1, y: y1, w: Math.max(own2.x + own2.w, r.x + r.w + 16) - x1, h: Math.max(own2.y + own2.h, r.y + r.h + 16) - y1 };
-        return components.some((c) => !members2.has(c.id) && overlaps(f, c, 8)) || [...frames].some(([gid, g]) => gid !== ownGroup && overlaps(f, g, 8));
+        return [...rects].some(([id, c]) => !members2.has(id) && overlaps(f, c, 8) && !overlaps(own2, c, 0)) || [...frames].some(([gid, g]) => gid !== ownGroup && overlaps(f, g, 8));
       };
       const blocked = (r) => boxes.some((b) => overlaps(r, b, 14)) || labels.some((b) => overlaps(r, b, 6)) || placed.some((b) => overlaps(r, b, 12)) || [...frames].some(([gid, f]) => gid !== ownGroup && overlaps(r, f, 10)) || segs.some(([p, q2]) => segHitsRect(p, q2, { x: r.x - 6, y: r.y - 6, w: r.w + 12, h: r.h + 12 })) || stretchHits(r);
       const cx = t.x + t.w / 2, cy = t.y + t.h / 2;
@@ -42777,31 +43378,50 @@ var Board = class {
       if (!spot) spot = { x: Math.round(cx - w / 2), y: Math.round(t.y + t.h + gap), w, h };
       placed.push(spot);
       boxes.push(spot);
+      out.push({ ...n, ...spot });
     }
-    return [...this.notes.values()].map((n, i) => ({ ...n, ...placed[i] })).filter((n) => n.x != null);
+    return out;
   }
   // ---- reading -----------------------------------------------------------
   summary() {
     const lines = [];
-    if (this.components.size === 0 && this.userSummary.length === 0) return "The board is empty.";
+    if (!this.components.size && !this.items.size && !this.userSummary.length) return "The board is empty.";
+    const lookStr = (l) => {
+      const keys = Object.entries(l || {}).filter(([k]) => k !== "layer");
+      return keys.length ? ` {${keys.map(([k, v]) => `${k}: ${v}`).join(", ")}}` : "";
+    };
+    const placeStr = (p) => p ? ` ${p.side} ${p.anchor}` : "";
+    const groupOf = (id) => [...this.groups.values()].find((g) => g.members.includes(id));
     if (this.components.size) {
       lines.push("Components:");
       for (const c of this.components.values()) {
-        const grp = [...this.groups.values()].find((g) => g.members.includes(c.id));
-        lines.push(`- ${c.id}: "${c.label}" (${c.kind}${c.importance && c.importance !== "normal" ? `, ${c.importance}` : ""})${grp ? ` in group ${grp.id}` : ""}${this.pinned.has(c.id) ? " [moved by user]" : ""}`);
+        const grp = groupOf(c.id);
+        lines.push(`- ${c.id}: "${c.label}" (${c.kind}${c.importance && c.importance !== "normal" ? `, ${c.importance}` : ""})${c.icon ? ` icon ${c.icon}` : ""}${grp ? ` in group ${grp.id}` : ""}${placeStr(c.place)}${lookStr(c.look)}${this.pinned.has(c.id) ? " [moved by user]" : ""}`);
+      }
+    }
+    if (this.items.size) {
+      lines.push("Drawn items:");
+      for (const it2 of this.items.values()) {
+        const what = it2.type === "raw" ? `${it2.elements.length} raw elements` : it2.type === "image" ? "image" : `"${this.itemText(it2).replace(/\n/g, " / ")}"`;
+        const grp = groupOf(it2.id);
+        lines.push(`- ${it2.id}: ${it2.type} ${what}${placeStr(it2.place)}${it2.anchor ? ` relative to ${it2.anchor}` : ""}${grp ? ` in group ${grp.id}` : ""}${lookStr(it2.look)}`);
       }
     }
     if (this.edges.size) {
       lines.push("Connections:");
-      for (const e of this.edges.values()) lines.push(`- ${e.from} -> ${e.to}${e.label ? ` "${e.label}"` : ""}${e.style === "dashed" ? " (dashed)" : ""}`);
+      for (const e of this.edges.values()) lines.push(`- ${e.id}: ${e.from} -> ${e.to}${e.label ? ` "${e.label}"` : ""}${e.style === "dashed" ? " (dashed)" : ""}${lookStr(e.look)}`);
     }
     if (this.groups.size) {
       lines.push("Groups:");
-      for (const g of this.groups.values()) lines.push(`- ${g.id}: "${g.label}" = [${g.members.join(", ")}]`);
+      for (const g of this.groups.values()) lines.push(`- ${g.id}: "${g.label}" = [${g.members.join(", ")}]${lookStr(g.look)}`);
     }
     if (this.notes.size) {
       lines.push("Notes:");
       for (const n of this.notes.values()) lines.push(`- ${n.id} on ${n.target}: "${n.text}"`);
+    }
+    if (this.marks.size) {
+      lines.push("Marks:");
+      for (const m of this.marks.values()) lines.push(`- ${m.mark} on ${m.target}`);
     }
     if (this.userSummary.length) {
       lines.push("Drawn by the user:");
@@ -43003,7 +43623,7 @@ var hub = new Hub({
       board.userElements = Array.isArray(msg.elements) ? msg.elements : [];
       board.userSummary = Array.isArray(msg.summary) ? msg.summary : [];
       for (const m of msg.moved || []) {
-        if (board.components.has(m.id)) board.pinned.set(m.id, { x: Math.round(m.x), y: Math.round(m.y) });
+        if (board.components.has(m.id) || board.items.has(m.id)) board.pinned.set(m.id, { x: Math.round(m.x), y: Math.round(m.y) });
       }
     }
   }
@@ -43055,12 +43675,94 @@ function guard(fn2) {
   };
 }
 var server = new McpServer(
-  { name: "whiteboard", version: "0.4.0" },
+  { name: "whiteboard", version: "0.5.0" },
   {
-    instructions: "Tools for a shared whiteboard in the user's browser. When the user types /whiteboard or asks for the whiteboard, call open_board at once, without asking anything in chat first, and ask your questions on the board with say(). Talk with say(), wait for the user with listen(), and draw one small step at a time with add_component, connect, group and annotate. Each drawing call animates on the board before it returns, so draw a little, then check in."
+    instructions: "Tools for a shared whiteboard in the user's browser. When the user types /whiteboard or asks for the whiteboard, call open_board at once, without asking anything in chat first, and ask your questions on the board with say(). Talk with say(), wait for the user with listen(), and draw one small step at a time with add_component, draw, connect, group and annotate. You can draw anything a person could draw in the editor (text, lists, shapes, icons, lines, freehand, images, frames, any style), placed relative to anything, so never tell the user you can't draw something. Each drawing call animates on the board before it returns, so draw a little, then check in."
   }
 );
 var kindList = Object.keys(KINDS).join(", ");
+var colorNames = Object.keys(COLORS).join(", ");
+var color = external_exports.string().describe(`A colour name (${colorNames}) or a hex like #1971c2`);
+var look = external_exports.object({
+  color: color.optional().describe("Shorthand: sets the stroke and a matching light fill"),
+  stroke_color: color.optional(),
+  background_color: external_exports.string().optional().describe("Fill colour: a colour name, hex, or 'none'"),
+  fill: external_exports.enum(["hachure", "cross-hatch", "solid", "zigzag"]).optional(),
+  stroke_width: external_exports.union([external_exports.enum(["thin", "bold", "extra"]), external_exports.number()]).optional(),
+  stroke_style: external_exports.enum(["solid", "dashed", "dotted"]).optional(),
+  sloppiness: external_exports.enum(["architect", "artist", "cartoonist"]).optional().describe("architect = neat lines, cartoonist = very rough"),
+  edges: external_exports.enum(["sharp", "round"]).optional(),
+  opacity: external_exports.number().min(0).max(100).optional(),
+  font: external_exports.enum(["hand", "normal", "heading", "code"]).optional(),
+  font_size: external_exports.union([external_exports.enum(["small", "medium", "large", "xl"]), external_exports.number()]).optional(),
+  text_align: external_exports.enum(["left", "center", "right"]).optional(),
+  text_color: color.optional(),
+  start_arrowhead: external_exports.enum(["none", "arrow", "bar", "dot", "circle", "circle_outline", "triangle", "triangle_outline", "diamond", "diamond_outline", "crowfoot_one", "crowfoot_many", "crowfoot_one_or_many"]).optional(),
+  end_arrowhead: external_exports.enum(["none", "arrow", "bar", "dot", "circle", "circle_outline", "triangle", "triangle_outline", "diamond", "diamond_outline", "crowfoot_one", "crowfoot_many", "crowfoot_one_or_many"]).optional(),
+  link: external_exports.string().optional().describe("A URL to attach to the element"),
+  locked: external_exports.boolean().optional()
+}).optional().describe("Style, like the editor's properties panel. Only set what you want to change.");
+var place = external_exports.object({
+  relative_to: external_exports.string().describe("Id of anything on the board: a box, item, group, note or arrow"),
+  side: external_exports.enum(SIDES).optional().describe("below (default), above, left, right, inside (a group or box), or over (on top of it)"),
+  align: external_exports.enum(["start", "center", "end"]).optional().describe("Line up with the anchor's left/top edge (start), centre, or right/bottom edge (end)"),
+  gap: external_exports.number().optional().describe("Space between them in pixels (default about 16-20)")
+}).optional().describe("Where to put it, relative to something already on the board. Things placed on a box's side move with that box.");
+async function loadImage(src) {
+  let buf, mime;
+  if (/^data:/.test(src)) {
+    const m = /^data:([^;,]+)((?:;[^;,]*)*),(.*)$/s.exec(src);
+    if (!m) throw new Error("Bad data: URL.");
+    mime = m[1];
+    buf = /;base64/i.test(m[2]) ? Buffer.from(m[3], "base64") : Buffer.from(decodeURIComponent(m[3]));
+  } else if (/^https?:\/\//.test(src)) {
+    const res = await fetch(src);
+    if (!res.ok) throw new Error(`Could not download the image (${res.status}).`);
+    mime = (res.headers.get("content-type") || "").split(";")[0];
+    buf = Buffer.from(await res.arrayBuffer());
+  } else {
+    const p = path2.resolve(process.cwd(), src.replace(/^~(?=\/)/, process.env.HOME || "~"));
+    buf = fs2.readFileSync(p);
+    const ext = path2.extname(p).toLowerCase();
+    mime = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".svg": "image/svg+xml", ".webp": "image/webp" }[ext];
+  }
+  if (buf.length > 4 * 1024 * 1024) throw new Error("That image is over 4 MB; use a smaller one.");
+  if (!mime || !mime.startsWith("image/")) {
+    if (buf[0] === 137 && buf[1] === 80) mime = "image/png";
+    else if (buf[0] === 255 && buf[1] === 216) mime = "image/jpeg";
+    else if (buf.slice(0, 3).toString() === "GIF") mime = "image/gif";
+    else if (/<svg/i.test(buf.slice(0, 500).toString())) mime = "image/svg+xml";
+    else throw new Error("That file doesn't look like an image.");
+  }
+  let w = 0, h = 0;
+  if (mime === "image/png") {
+    w = buf.readUInt32BE(16);
+    h = buf.readUInt32BE(20);
+  } else if (mime === "image/gif") {
+    w = buf.readUInt16LE(6);
+    h = buf.readUInt16LE(8);
+  } else if (mime === "image/jpeg") {
+    for (let i = 2; i < buf.length - 9; ) {
+      if (buf[i] !== 255) break;
+      const marker = buf[i + 1], len = buf.readUInt16BE(i + 2);
+      if (marker >= 192 && marker <= 207 && ![196, 200, 204].includes(marker)) {
+        h = buf.readUInt16BE(i + 5);
+        w = buf.readUInt16BE(i + 7);
+        break;
+      }
+      i += 2 + len;
+    }
+  } else if (mime === "image/svg+xml") {
+    const t = buf.toString();
+    const vb = /viewBox="[\d.\s-]*?([\d.]+)\s+([\d.]+)"/.exec(t);
+    if (vb) {
+      w = +vb[1];
+      h = +vb[2];
+    }
+  }
+  const id = crypto.createHash("sha1").update(buf).digest("hex");
+  return { id, mimeType: mime, dataURL: `data:${mime};base64,${buf.toString("base64")}`, aspect: w && h ? w / h : 1 };
+}
 server.registerTool(
   "open_board",
   {
@@ -43164,7 +43866,10 @@ server.registerTool(
       near: external_exports.string().optional().describe("Id of a component this one belongs next to, if it is not connected to anything yet"),
       importance: external_exports.enum(["core", "normal", "detail"]).optional().describe(
         "core: the one or two boxes the whole design hangs on; drawn bigger and kept in the middle. detail: a minor helper, drawn smaller. Default normal (an existing box keeps its importance)."
-      )
+      ),
+      icon: external_exports.string().optional().describe(`A small picture above the label: a name (${Object.keys(ICONS).slice(0, 24).join(", ")}, ...) or any emoji`),
+      place: place.describe("Pin this box at a spot relative to another thing instead of letting the layout choose"),
+      look
     }
   },
   guard(async (args) => {
@@ -43173,14 +43878,55 @@ server.registerTool(
   })
 );
 server.registerTool(
+  "draw",
+  {
+    description: "Draw anything else you would draw on a whiteboard, placed where you say: text (a heading, a label, a sentence), list (bullet points, e.g. the events a box handles, under that box), sticky (a sticky note), rectangle / ellipse / diamond (a plain shape, optionally with text inside), icon (a little picture: user, cloud, database, lock, ...), line / arrow (a free line or arrow from points), freedraw (a pencil stroke from points), or image (a picture from a file path or URL). Use place to put it below/above/left/right of, inside, or over anything already on the board. Re-using an id redraws that item. Everything you draw can be connected, grouped, marked, moved, styled and erased by id.",
+    inputSchema: {
+      type: external_exports.enum(ITEM_TYPES).describe("What to draw"),
+      id: external_exports.string().optional().describe("Short stable id; made up from the text if left out"),
+      text: external_exports.string().optional().describe("The text: for text and sticky, the words; for shapes, the label inside; for icon, a caption under it"),
+      title: external_exports.string().optional().describe("For a list: a heading line above the bullets"),
+      items: external_exports.array(external_exports.string()).optional().describe("For a list: one entry per bullet"),
+      icon: external_exports.string().optional().describe("For icon (or a picture inside a shape): a name like user, cloud, database, server, lock, phone, or any emoji"),
+      points: external_exports.array(external_exports.tuple([external_exports.number(), external_exports.number()])).optional().describe("For line, arrow, freedraw: [x, y] points in pixels, relative to each other (e.g. [[0,0],[120,0],[120,60]])"),
+      width: external_exports.number().optional().describe("Size in pixels, for shapes, images or a straight line (optional)"),
+      height: external_exports.number().optional(),
+      src: external_exports.string().optional().describe("For image: a local file path, an http(s) URL or a data: URL"),
+      place,
+      look
+    }
+  },
+  guard(async (args) => {
+    const file2 = args.type === "image" && args.src ? await loadImage(args.src) : null;
+    const { id, existed } = board.drawItem(args, () => file2);
+    return drawStep(`${existed ? "Redrew" : "Drew"} ${args.type} ${id}.`);
+  })
+);
+server.registerTool(
+  "draw_raw",
+  {
+    description: "Fallback for anything the other tools can't express: add raw Excalidraw elements (rectangle, ellipse, diamond, text, arrow, line, freedraw, frame) with exact coordinates, relative to the top-left corner of relative_to (or absolute if left out). Each element is an Excalidraw element skeleton, e.g. {type:'rectangle', x:0, y:0, width:120, height:60, strokeColor:'#1971c2', backgroundColor:'#a5d8ff', label:{text:'Hi'}} or {type:'arrow', x:0, y:0, points:[[0,0],[100,40]]} or {type:'frame', children:[0,1], name:'Lane'} (children are indexes into this list). The whole set gets one id.",
+    inputSchema: {
+      id: external_exports.string().optional(),
+      elements: external_exports.array(external_exports.record(external_exports.string(), external_exports.any())).min(1),
+      relative_to: external_exports.string().optional()
+    }
+  },
+  guard(async (args) => {
+    const { id } = board.drawRaw(args);
+    return drawStep(`Drew ${args.elements.length} raw element(s) as ${id}.`);
+  })
+);
+server.registerTool(
   "connect",
   {
-    description: "Draw an arrow from one component to another.",
+    description: "Draw an arrow from one thing to another (boxes, drawn items or notes).",
     inputSchema: {
       from: external_exports.string(),
       to: external_exports.string(),
       label: external_exports.string().optional().describe("A word or two on the arrow, such as 'HTTPS' or 'writes'"),
-      style: external_exports.enum(["solid", "dashed"]).optional().describe("dashed for async, optional or proposed flows")
+      style: external_exports.enum(["solid", "dashed"]).optional().describe("dashed for async, optional or proposed flows"),
+      look: look.describe("Style: colour, arrowheads (e.g. start_arrowhead 'arrow' for two-way, crowfoot for data models), stroke")
     }
   },
   guard(async (args) => {
@@ -43191,11 +43937,12 @@ server.registerTool(
 server.registerTool(
   "group",
   {
-    description: "Draw a labelled frame around related components, such as 'Region A' or 'Write path'.",
+    description: "Draw a labelled frame around related things, such as 'Region A', 'Browser', a swimlane or 'Write path'. Calling it again with the same id changes its members.",
     inputSchema: {
       id: external_exports.string().optional(),
       label: external_exports.string(),
-      members: external_exports.array(external_exports.string()).min(1).describe("Component ids inside the frame")
+      members: external_exports.array(external_exports.string()).min(1).describe("Ids of boxes or drawn items inside the frame"),
+      look
     }
   },
   guard(async (args) => {
@@ -43206,10 +43953,11 @@ server.registerTool(
 server.registerTool(
   "annotate",
   {
-    description: 'Stick a short note next to a component or group: a tradeoff, an open question, or a number. One line, or a few bullet lines each starting with "- ". Prefer connected boxes over notes for anything structural.',
+    description: 'Stick a short note next to anything on the board: a tradeoff, an open question, or a number. One line, or a few bullet lines each starting with "- ". Without side it goes in the best free spot nearby; with side it goes exactly there.',
     inputSchema: {
-      target: external_exports.string().describe("Component or group id"),
-      text: external_exports.string().describe("One short sentence")
+      target: external_exports.string().describe("Id of the thing it is about"),
+      text: external_exports.string().describe("One short sentence"),
+      side: external_exports.enum(["below", "above", "left", "right"]).optional()
     }
   },
   guard(async (args) => {
@@ -43220,12 +43968,16 @@ server.registerTool(
 server.registerTool(
   "update",
   {
-    description: "Change the label, kind or importance of something on the board (component, group, note or arrow id).",
+    description: "Change the words, kind, importance or icon of something on the board (component, item, group, note or arrow id).",
     inputSchema: {
       id: external_exports.string(),
       label: external_exports.string().optional(),
+      text: external_exports.string().optional(),
+      title: external_exports.string().optional(),
+      items: external_exports.array(external_exports.string()).optional().describe("For a list: the new bullets"),
       kind: external_exports.enum(Object.keys(KINDS)).optional(),
-      importance: external_exports.enum(["core", "normal", "detail"]).optional().describe("For a component: core boxes are bigger and central, detail boxes smaller")
+      importance: external_exports.enum(["core", "normal", "detail"]).optional().describe("For a component: core boxes are bigger and central, detail boxes smaller"),
+      icon: external_exports.string().optional()
     }
   },
   guard(async (args) => {
@@ -43234,9 +43986,56 @@ server.registerTool(
   })
 );
 server.registerTool(
+  "style",
+  {
+    description: "Restyle things already on the board, like the editor's properties panel: colours, fill, stroke width and style, sloppiness, sharp or round edges, opacity, font, font size, text alignment, arrowheads, link, lock. Also bring to front or send to back. Set a field to null to reset it.",
+    inputSchema: {
+      ids: external_exports.array(external_exports.string()).min(1),
+      look,
+      layer: external_exports.enum(["front", "back"]).optional().describe("Bring to front or send to back")
+    }
+  },
+  guard(async ({ ids, look: lk, layer }) => {
+    for (const id of ids) board.restyle(id, { ...lk || {}, ...layer ? { layer } : {} });
+    return drawStep(`Restyled ${ids.join(", ")}.`);
+  })
+);
+server.registerTool(
+  "move",
+  {
+    description: "Move something to a spot relative to something else: below, above, left or right of it, inside it, or over it, lined up at its start, centre or end. Use it to align things or rearrange the drawing the way the user asks. Things placed on a box's side move with that box.",
+    inputSchema: {
+      id: external_exports.string().describe("What to move"),
+      relative_to: external_exports.string().describe("What to put it next to"),
+      side: external_exports.enum(SIDES).optional(),
+      align: external_exports.enum(["start", "center", "end"]).optional(),
+      gap: external_exports.number().optional()
+    }
+  },
+  guard(async (args) => {
+    board.move(args);
+    return drawStep(`Moved ${args.id}.`);
+  })
+);
+server.registerTool(
+  "mark",
+  {
+    description: "Mark something already drawn, the way you'd mark a whiteboard: circle it, strike it through, cross it out, underline it, or put a check, star or question mark on it. 'clear' removes its marks.",
+    inputSchema: {
+      target: external_exports.string(),
+      mark: external_exports.enum(["circle", "strike", "cross", "underline", "check", "star", "question", "clear"]),
+      color: external_exports.string().optional()
+    }
+  },
+  guard(async (args) => {
+    board.mark(args);
+    return drawStep(args.mark === "clear" ? `Cleared marks on ${args.target}.` : `Marked ${args.target} (${args.mark}).`);
+  })
+);
+server.registerTool(
   "remove",
   {
-    description: "Erase something from the board. Removing a component also removes its arrows and notes.",
+    description: "Erase anything from the board (the eraser): a box, item, arrow, group, note or mark. Erasing a box also erases its arrows, notes and marks.",
     inputSchema: { id: external_exports.string() }
   },
   guard(async ({ id }) => {
@@ -43251,7 +44050,7 @@ server.registerTool(
     inputSchema: { ids: external_exports.array(external_exports.string()) }
   },
   guard(async ({ ids }) => {
-    board.highlights = new Set(ids.map((s) => s.toLowerCase()));
+    board.highlights = new Set(ids.map((s) => board.resolve(s) || s.toLowerCase()));
     return drawStep(ids.length ? `Highlighted ${ids.join(", ")}.` : "Cleared highlights.");
   })
 );

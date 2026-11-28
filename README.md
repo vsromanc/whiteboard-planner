@@ -69,6 +69,7 @@ This is step 1 of the [build plan](docs/design.md#8-build-plan) plus the typed h
 - Drawing tools: `add_component`, `connect`, `group`, `annotate`, `update`, `remove`, `highlight`, `set_direction`, `read_board`, `clear_board`, `save_board`.
 - Conversation tools: `open_board`, `say`, `listen`, `finish_plan`.
 - Automatic layout with dagre. Claude never deals with coordinates: it marks the boxes the design hangs on as core (drawn bigger and kept in the middle) and minor helpers as detail, and the layout routes arrows apart (two-way pairs included), puts notes right beside their box, and keeps the drawing centred in view.
+- Draws anything the editor can: text, bullet lists, sticky notes, shapes, icons, lines, freehand strokes, images and frames, placed below, above, beside, inside or over anything on the board. It can circle, strike, cross out or tick things, restyle them (colours, fill, stroke, sloppiness, fonts, arrowheads, opacity, layer), move them, and fall back to raw Excalidraw elements.
 - Finish & send plan wraps up: the board shows a short done screen (or closes) and brings you back to Claude with the plan.
 - Push-to-talk with the browser's speech-to-text, and optional browser voice for Claude's replies.
 - Not yet: higher-quality speech services (Deepgram, ElevenLabs), background research subagents.

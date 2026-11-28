@@ -54,6 +54,10 @@ export default function App() {
 
   const finalElements = (layout) => {
     layoutRef.current = layout;
+    const a = animRef.current?.api;
+    if (a && layout.files?.length) {
+      a.addFiles(layout.files.map((f) => ({ id: f.id, mimeType: f.mimeType, dataURL: f.dataURL, created: Date.now() })));
+    }
     const prev = animRef.current?.rendered;
     return toElements(buildSkeleton(layout, pinsRef.current), prev);
   };
@@ -207,7 +211,8 @@ export default function App() {
       if (!anim || anim.busy) return;
       const moved = [];
       for (const el of elements) {
-        if (!isClaude(el) || el.isDeleted || el.customData?.wb !== "component") continue;
+        if (!isClaude(el) || el.isDeleted || !["component", "item"].includes(el.customData?.wb)) continue;
+        if (el.customData.wb === "item" && el.id.includes(":r:")) continue;
         const r = anim.rendered.get(el.id);
         if (r && (Math.abs(r.x - el.x) > 2 || Math.abs(r.y - el.y) > 2)) {
           moved.push({ id: el.customData.key, x: el.x, y: el.y });
