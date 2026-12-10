@@ -7,7 +7,8 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
-import { WebSocketServer } from "ws";
+import crypto from "node:crypto";
+import WebSocket, { WebSocketServer } from "ws";
 import * as voice from "./voice.js";
 
 const MIME = {
@@ -33,14 +34,24 @@ export class Hub {
     this.seq = 0;
     this.port = null;
     this.starting = null;
+    this.mode = null; // "relay" | "local"
+    this.remoteUrl = null;
+    this.relayWs = null;
+    this.remoteClientCount = 0;
+    this.sessionId = crypto.randomBytes(9).toString("base64url");
+    this.hostSecret = crypto.randomBytes(24).toString("hex");
+    this.viewToken = crypto.randomBytes(16).toString("hex");
+    this.closing = false;
+    this._relayRetry = 500;
+    this._relayReconnectTimer = null;
   }
 
   get url() {
-    return this.port ? `http://localhost:${this.port}/` : null;
+    return this.mode === "relay" ? this.remoteUrl : (this.port ? `http://localhost:${this.port}/` : null);
   }
 
   get connected() {
-    return this.clients.size > 0;
+    return this.mode === "relay" ? this.remoteClientCount > 0 : this.clients.size > 0;
   }
 
   start() {
@@ -50,10 +61,32 @@ export class Hub {
   }
 
   async _listen() {
+    const wantLocal =
+      process.env.SKISS_LOCAL === "1" ||
+      process.env.WHITEBOARD_LOCAL === "1" ||
+      (Boolean(process.env.WHITEBOARD_PORT) && !process.env.SKISS_URL);
+
+    if (!wantLocal) {
+      const baseUrl = (process.env.SKISS_URL || "https://skiss.dev").replace(/\/+$/, "");
+      try {
+        await this._connectRelay(baseUrl);
+        this.mode = "relay";
+        this.remoteUrl = `${baseUrl}/s/${this.sessionId}#${this.viewToken}`;
+        this.log(`board relay on ${baseUrl}/s/${this.sessionId}`);
+        return this.remoteUrl;
+      } catch (err) {
+        this.log(`relay ${baseUrl} unavailable (${err.message}); falling back to localhost`);
+      }
+    }
+    return this._listenLocal();
+  }
+
+  async _listenLocal() {
     const first = Number(process.env.WHITEBOARD_PORT || 3737);
     for (let port = first; port < first + 20; port++) {
       try {
         await this._tryPort(port);
+        this.mode = "local";
         this.port = port;
         this.log(`board server on ${this.url}`);
         return this.url;
@@ -62,6 +95,132 @@ export class Hub {
       }
     }
     throw new Error("No free port for the whiteboard server");
+  }
+
+  _connectRelay(baseUrl, { initial = true } = {}) {
+    const wsBase = baseUrl.replace(/^http/i, "ws");
+    const wsUrl = `${wsBase}/ws/host?session=${encodeURIComponent(this.sessionId)}`;
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const ws = new WebSocket(wsUrl, {
+        headers: {
+          "x-skiss-host-secret": this.hostSecret,
+          "x-skiss-view-token": this.viewToken,
+        },
+      });
+
+      const timer = initial
+        ? setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            try { ws.terminate(); } catch { /* ignore */ }
+            reject(new Error("timeout"));
+          }, 4000)
+        : null;
+
+      let pingTimer = null;
+      const cleanup = () => {
+        if (timer) clearTimeout(timer);
+        if (pingTimer) clearInterval(pingTimer);
+      };
+
+      const fail = (err) => {
+        cleanup();
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      };
+
+      ws.on("open", () => {
+        this.relayWs = ws;
+        pingTimer = setInterval(() => {
+          if (ws.readyState === 1) try { ws.ping(); } catch { /* ignore */ }
+        }, 25_000);
+        pingTimer.unref();
+      });
+
+      ws.on("message", (raw) => {
+        let msg;
+        try { msg = JSON.parse(raw); } catch { return; }
+        if (msg.type === "relay:ready") {
+          if (timer) clearTimeout(timer);
+          this._relayRetry = 500;
+          if (!settled) {
+            settled = true;
+            resolve();
+          }
+          return;
+        }
+        if (msg.type === "relay:client_joined") {
+          this.remoteClientCount = typeof msg.count === "number" ? msg.count : this.remoteClientCount + 1;
+          this.log(`remote page connected (${this.remoteClientCount})`);
+          if (ws.readyState === 1) {
+            ws.send(JSON.stringify({
+              type: "relay:to_client",
+              clientId: msg.clientId,
+              payload: { type: "snapshot", ...this.getSnapshot() },
+            }));
+          }
+          return;
+        }
+        if (msg.type === "relay:client_left") {
+          this.remoteClientCount = typeof msg.count === "number" ? msg.count : Math.max(0, this.remoteClientCount - 1);
+          this.log(`remote page disconnected (${this.remoteClientCount})`);
+          if (this.remoteClientCount === 0) {
+            for (const [seq, entry] of this.pending) {
+              this.pending.delete(seq);
+              entry.done({ seq, dropped: true });
+            }
+          }
+          return;
+        }
+        if (msg.type === "relay:from_client") {
+          const payload = msg.payload;
+          if (!payload) return;
+          if (payload.type === "ack") {
+            const entry = this.pending.get(payload.seq);
+            if (entry) { this.pending.delete(payload.seq); entry.done(payload); }
+            return;
+          }
+          this.onMessage(payload, ws);
+          return;
+        }
+        if (msg.type === "relay:api_metric") {
+          this.onApiMetric?.(msg.ev);
+        }
+      });
+
+      ws.on("error", (err) => {
+        fail(err);
+      });
+
+      ws.on("close", (code) => {
+        cleanup();
+        if (this.relayWs === ws) this.relayWs = null;
+        if (!settled) {
+          fail(new Error(`closed (${code})`));
+          return;
+        }
+        if (!this.closing && this.mode === "relay" && code !== 4000 && code !== 4404) {
+          this._scheduleRelayReconnect(baseUrl);
+        }
+      });
+    });
+  }
+
+  _scheduleRelayReconnect(baseUrl) {
+    if (this._relayReconnectTimer || this.closing) return;
+    const wait = this._relayRetry;
+    this._relayRetry = Math.min(5000, this._relayRetry * 1.5);
+    this._relayReconnectTimer = setTimeout(() => {
+      this._relayReconnectTimer = null;
+      if (this.closing) return;
+      this._connectRelay(baseUrl, { initial: false }).catch(() => {
+        this._scheduleRelayReconnect(baseUrl);
+      });
+    }, wait);
+    this._relayReconnectTimer.unref();
   }
 
   _tryPort(port) {
@@ -173,8 +332,8 @@ export class Hub {
       let msg;
       try { msg = JSON.parse(raw); } catch { return; }
       if (msg.type === "ack") {
-        const done = this.pending.get(msg.seq);
-        if (done) { this.pending.delete(msg.seq); done(msg); }
+        const entry = this.pending.get(msg.seq);
+        if (entry) { this.pending.delete(msg.seq); entry.done(msg); }
         return;
       }
       this.onMessage(msg, ws);
@@ -184,12 +343,27 @@ export class Hub {
       this.log(`page disconnected (${this.clients.size})`);
       // Nothing left to wait for if the last page went away.
       if (this.clients.size === 0) {
-        for (const [seq, done] of this.pending) { this.pending.delete(seq); done({ seq, dropped: true }); }
+        for (const [seq, entry] of this.pending) { this.pending.delete(seq); entry.done({ seq, dropped: true }); }
       }
     });
   }
 
+  interruptPending() {
+    for (const [seq, entry] of this.pending) {
+      if (entry.type === "say" || entry.type === "step") {
+        this.pending.delete(seq);
+        entry.done({ seq, interrupted: true });
+      }
+    }
+  }
+
   broadcast(msg) {
+    if (this.mode === "relay") {
+      if (this.relayWs && this.relayWs.readyState === 1) {
+        this.relayWs.send(JSON.stringify({ type: "relay:broadcast", payload: msg }));
+      }
+      return;
+    }
     const data = JSON.stringify(msg);
     for (const ws of this.clients) ws.send(data);
   }
@@ -203,7 +377,7 @@ export class Hub {
         this.pending.delete(seq);
         resolve({ seq, timeout: true });
       }, timeoutMs);
-      this.pending.set(seq, (m) => { clearTimeout(timer); resolve(m); });
+      this.pending.set(seq, { type: msg.type, done: (m) => { clearTimeout(timer); resolve(m); } });
       this.broadcast({ ...msg, seq });
     });
   }

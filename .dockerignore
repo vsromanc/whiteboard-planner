@@ -1,0 +1,9 @@
+node_modules
+.git
+whiteboard
+.claude-plugin
+plugins/whiteboard/dist
+scripts
+docs/design.md
+.env
+*.log

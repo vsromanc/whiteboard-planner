@@ -11,7 +11,12 @@
     "dev:web": "vite",
     "dev": "node scripts/dev.mjs",
     "link-plugin": "node scripts/link-plugin.mjs",
-    "link-antigravity": "node scripts/link-antigravity.mjs"
+    "link-antigravity": "node scripts/link-antigravity.mjs",
+    "start:cloud": "node src/cloud/server.js",
+    "test:relay": "node scripts/relay-test.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@dagrejs/dagre": "^3.1.4",
@@ -22,7 +27,6 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "vite": "^8.4.0",
-    "ws": "^8.23.1",
     "zod": "^4.6.7"
   }
 }

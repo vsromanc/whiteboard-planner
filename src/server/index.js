@@ -95,8 +95,15 @@ export function install(server, S) {
     if (name === "set_direction") return a.root ? `${a.direction || "TB"}:${a.root}` : (a.direction || "");
     return a.id || a.target || "";
   };
+  const DRAW_TOOLS = new Set([
+    "add_component", "draw", "draw_raw", "connect", "group", "annotate",
+    "update", "style", "move", "mark", "remove", "highlight", "set_direction", "clear_board",
+  ]);
   const reg = (name, config, handler) => {
     const timedHandler = async (args) => {
+      if (DRAW_TOOLS.has(name) && (S.cutIn || inbox.length > 0)) {
+        return text("Stopped: the user cut in and is talking over you. Stop drawing and call listen() now to hear their correction.");
+      }
       const handle = metrics.onToolStart(name, toolDetail(name, args));
       currentBreakdown = null;
       try {
@@ -133,9 +140,14 @@ export function install(server, S) {
         hub.broadcast({ type: "transcript", entry: transcript.at(-1) });
         metrics.onUserMessage({ text, source: msg.source === "voice" ? "voice" : "typed", clientTiming: msg.timing || null });
         pushMetrics();
+        if (!S.listening) {
+          S.cutIn = true;
+          hub.interruptPending();
+        }
         pushInbox({ text, source: msg.source === "voice" ? "spoke" : "typed" });
       } else if (msg.type === "interrupt") {
         S.cutIn = true;
+        hub.interruptPending();
       } else if (msg.type === "finish") {
         transcript.push({ who: "user", text: "(pressed Finish & send plan)", at: Date.now() });
         hub.broadcast({ type: "transcript", entry: transcript.at(-1) });
@@ -210,7 +222,7 @@ export function install(server, S) {
       pageAckMs,
       ...(res.timing || {}),
     };
-    return text(`${note}${noPageHint(res)}${S.cutIn ? CUT_IN : ""}`);
+    return text(`${note}${noPageHint(res)}${res.interrupted || S.cutIn ? CUT_IN : ""}`);
   }
 
   function guard(fn) {
@@ -323,6 +335,7 @@ export function install(server, S) {
         board.reset();
         transcript.length = 0;
         inbox.length = 0;
+        S.cutIn = false;
         S.lastSeenUser = new Map();
         metrics.reset({ title: newTitle || "Whiteboard", host: hostName, projectDir: workDir() });
         hub.broadcast({ type: "snapshot", layout: board.layout(), userElements: [], transcript, listening: S.listening, host: hostName, hostProduct, metrics: metrics.snapshot() });
@@ -353,7 +366,7 @@ export function install(server, S) {
     },
     guard(async ({ text: t }) => {
       await hub.start();
-      if (S.cutIn) return text("Not said: the user is talking over you. Call listen() now to hear them.");
+      if (S.cutIn || inbox.length > 0) return text("Not said: the user cut in and is talking over you. Call listen() now to hear them.");
       transcript.push({ who: "claude", text: t, at: Date.now() });
       const ackT0 = Date.now();
       const res = await hub.request({ type: "say", entry: transcript.at(-1) }, 60000);
@@ -376,8 +389,9 @@ export function install(server, S) {
     },
     guard(async ({ timeout_seconds = defaultListenTimeout }) => {
       await hub.start();
+      const hadPending = inbox.length > 0;
       let waitedMs = 0;
-      if (!inbox.length) {
+      if (!hadPending) {
         metrics.onListenWaiting();
         pushMetrics();
         const waitT0 = Date.now();
@@ -393,12 +407,13 @@ export function install(server, S) {
       }
       // Give a quick follow-up message a moment to arrive, like a person finishing a thought.
       const coalesceT0 = Date.now();
-      await new Promise((r) => setTimeout(r, 400));
+      await new Promise((r) => setTimeout(r, hadPending ? 150 : 400));
       const coalesceMs = Date.now() - coalesceT0;
       S.cutIn = false;
 
       const parts = [];
       const msgs = inbox.splice(0);
+      if (msgs.length > 0) hub.broadcast({ type: "turn_started" });
       metrics.onListenReturned({ waitedMs, coalesceMs, hadUserMsg: msgs.length > 0 });
       for (const m of msgs) if (!m.finish) parts.push(`User (${m.source || "typed"}): ${m.text}`);
       if (msgs.some((m) => m.finish)) {

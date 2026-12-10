@@ -69,7 +69,7 @@ Start a new conversation in the project you want to plan and type:
 /whiteboard
 ```
 
-A browser tab opens at `http://localhost:3737` with the board and a chat box. The assistant says hello and asks what you're designing, so you can just say it out loud (or type it).
+A browser tab opens at `https://skiss.dev` with the board and a chat box (falling back automatically to `http://localhost:3737` if offline or unreachable). The assistant says hello and asks what you're designing, so you can just say it out loud (or type it).
 
 You can also give the topic up front, like `/whiteboard a URL shortener`, and it starts with a first question about it. (In Claude Code, `/whiteboard:whiteboard` is the full name if another plugin also has a `/whiteboard` command.) From there:
 
@@ -82,7 +82,40 @@ You can also give the topic up front, like `/whiteboard a URL shortener`, and it
 - **Speed** at the top slows the drawing down or speeds it up.
 - **Finish:** press **✓ Finish & send plan** at the top right, or just say "let's wrap up". Claude writes a structured plan (goal, components, decisions with the options it weighed, open questions, next steps) and hands it back to your Claude Code conversation. The plan also pops up on the board with a Copy button, and it's saved in `whiteboard/` in your project next to the board (`.excalidraw`, `.png`) and the transcript. Go back to the terminal and say "build it": the plan is already part of that conversation.
 
-If the tab doesn't open, Claude prints the URL in the terminal. If port 3737 is busy, it uses the next free one. Set `WHITEBOARD_PORT` to choose another.
+If the tab doesn't open, Claude prints the URL in the terminal. Set `SKISS_LOCAL=1` to always use `localhost`, `SKISS_URL=https://your-domain` to point at a self-hosted server, or `WHITEBOARD_PORT` to choose a local port.
+
+## Hosted mode (`skiss.dev`) & Self-Hosting
+
+By default, the local MCP plugin connects outbound over WebSocket to `https://skiss.dev`, opens `https://skiss.dev/s/<session>#<token>`, and uses hosted voice on `skiss.dev` without storing API keys on your machine (plans, transcripts, `.excalidraw`, and `.png` files still save locally into `whiteboard/`). If `skiss.dev` is offline or unreachable, it falls back to `http://localhost:3737` automatically.
+
+### Deploy your own instance
+
+**Hetzner / VPS (Docker + Caddy, automatic HTTPS — recommended):**
+
+See [deploy/hetzner/README.md](deploy/hetzner/README.md) for the full VPS setup (`setup.sh` + `deploy.sh` + Caddy reverse proxy). In short, after pointing DNS for `skiss.dev` to your server and configuring `.env` from `.env.example`:
+
+```
+./deploy/hetzner/deploy.sh
+```
+
+**Local / generic Docker Compose:**
+
+Copy `.env.example` to `.env`, add any cloud voice keys (`OPENAI_API_KEY`, `DEEPGRAM_API_KEY`, `ELEVENLABS_API_KEY`), and run:
+
+```
+docker compose up -d
+```
+
+**Fly.io** (using the included `Dockerfile` and `fly.toml`):
+
+```
+fly launch --no-deploy
+fly secrets set OPENAI_API_KEY=sk-...
+fly deploy
+fly certs create skiss.dev
+```
+
+Then point your DNS `A`/`AAAA` (or `CNAME`) records at the Fly.io app IP/hostname shown by `fly certs show skiss.dev`, and set `SKISS_URL=https://your-domain` if using a custom domain.
 
 ## What's in this version
 

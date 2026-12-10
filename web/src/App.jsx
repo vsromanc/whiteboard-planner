@@ -5,6 +5,7 @@ import { Animator } from "./animator.js";
 import { buildSkeleton, toElements, isClaude } from "./scene.js";
 import { describeUserBoard } from "./describe.js";
 import { Speaker, Mic, voiceApi, browserVoices } from "./voice.js";
+import { getSession } from "./session.js";
 
 const CLOUD = new Set(["elevenlabs", "openai", "deepgram"]);
 const NAMES = { elevenlabs: "ElevenLabs", openai: "OpenAI", deepgram: "Deepgram", browser: "Browser", off: "Off" };
@@ -12,8 +13,9 @@ const ls = (k, d) => localStorage.getItem(k) ?? d;
 const fmtMs = (ms) => (ms === null || ms === undefined ? "—" : ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(2)}s`);
 
 export default function App() {
+  const session = getSession();
   const [api, setApi] = useState(null);
-  const [title, setTitle] = useState("Whiteboard");
+  const [title, setTitle] = useState("Skiss");
   const [host, setHost] = useState("Claude");
   const [hostProduct, setHostProduct] = useState("Claude Code");
   const [messages, setMessages] = useState([]); // {key, who, text, shown}
@@ -21,11 +23,13 @@ export default function App() {
   const [drawing, setDrawing] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [connected, setConnected] = useState(false);
+  const [sessionEnded, setSessionEnded] = useState(false);
   const [pen, setPen] = useState(null);
-  // Voice settings. "auto" means the best one this Mac has a key for.
+  // Voice settings. "auto" means the best one available.
   const [ttsPick, setTtsPick] = useState(() => ls("wb-tts", "auto"));
   const [sttPick, setSttPick] = useState(() => ls("wb-stt", "auto"));
   const [voiceName, setVoiceName] = useState(() => ls("wb-voice-name", ""));
+  const [elevenVoicePick, setElevenVoicePick] = useState(() => ls("wb-eleven-voice", ""));
   const [handsFree, setHandsFree] = useState(() => ls("wb-handsfree", "0") === "1");
   const [vstatus, setVstatus] = useState(null); // what the server has keys for
   const [staleServer, setStaleServer] = useState(false); // page is newer than the board server
@@ -45,6 +49,7 @@ export default function App() {
   const [recording, setRecording] = useState(false);
   const [micError, setMicError] = useState("");
   const [finishing, setFinishing] = useState(false);
+  const [interrupted, setInterrupted] = useState(false);
   const [plan, setPlan] = useState(null); // {plan, files}
   const [planSent, setPlanSent] = useState(false);
 
@@ -62,6 +67,10 @@ export default function App() {
   const pendingSaysRef = useRef(0);
   const genRef = useRef(0); // bumped when the user cuts in; older sentences are dropped
   const cutActiveRef = useRef(false);
+  const listeningRef = useRef(false);
+  const transcribingRef = useRef(false);
+  transcribingRef.current = transcribing;
+  const userBlocking = () => cutActiveRef.current || Boolean(recRef.current) || transcribingRef.current;
   const lastSayRef = useRef(null);
   const chatEndRef = useRef(null);
   const reportTimer = useRef(null);
@@ -76,11 +85,12 @@ export default function App() {
   const sttRef = useRef(stt);
   sttRef.current = stt;
   speakerRef.current.settings = { tts, voice: tts === "openai" ? voiceName.replace(/^openai:/, "") : tts === "browser" ? voiceName.replace(/^browser:/, "") : "", rate: 1 };
-  if (tts === "elevenlabs") speakerRef.current.settings.voice = vstatus?.elevenVoice || "";
+  if (tts === "elevenlabs") speakerRef.current.settings.voice = vstatus?.hosted ? (elevenVoicePick || vstatus?.elevenVoice || "") : (vstatus?.elevenVoice || "");
 
   useEffect(() => { localStorage.setItem("wb-tts", ttsPick); }, [ttsPick]);
   useEffect(() => { localStorage.setItem("wb-stt", sttPick); }, [sttPick]);
   useEffect(() => { localStorage.setItem("wb-voice-name", voiceName); }, [voiceName]);
+  useEffect(() => { localStorage.setItem("wb-eleven-voice", elevenVoicePick); }, [elevenVoicePick]);
   useEffect(() => { localStorage.setItem("wb-handsfree", handsFree ? "1" : "0"); }, [handsFree]);
 
   const loadVoiceStatus = useCallback(() => voiceApi("/api/voice")
@@ -185,13 +195,15 @@ export default function App() {
     return started;
   };
 
-  // The user started talking or typing over Claude: stop the voice, drop the
-  // sentences that were queued, and let the server tell Claude to listen.
+  // The user started talking, typing, or clicked Stop: stop the voice and
+  // animation, drop queued sentences, and tell the server to listen.
   const cutIn = () => {
-    if (!speakingRef.current && pendingSaysRef.current === 0) return;
+    if (listeningRef.current && !speakingRef.current && pendingSaysRef.current === 0 && !animRef.current?.busy) return;
     genRef.current++;
     cutActiveRef.current = true;
+    setInterrupted(true);
     speakerRef.current.stop();
+    animRef.current?.abort();
     send({ type: "interrupt" });
   };
 
@@ -204,12 +216,17 @@ export default function App() {
     const anim = animRef.current;
     switch (msg.type) {
       case "snapshot": {
+        listeningRef.current = !!msg.listening;
         setListening(!!msg.listening);
         if (msg.host) setHost(msg.host);
         if (msg.hostProduct) setHostProduct(msg.hostProduct);
         if (msg.metrics) setMetrics(msg.metrics);
-        if (!msg.transcript.length) setPlanSent(false);
-        if (msg.title) { setTitle(msg.title); document.title = `${msg.title} · Whiteboard`; }
+        if (!msg.transcript.length) {
+          setPlanSent(false);
+          cutActiveRef.current = false;
+          setInterrupted(false);
+        }
+        if (msg.title) { setTitle(msg.title); document.title = `${msg.title} · Skiss`; }
         setMessages(msg.transcript.map((t) => ({ key: ++msgKey.current, who: t.who, text: t.text, shown: t.text.length })));
         enqueue(async () => {
           if (anim && api) {
@@ -231,8 +248,16 @@ export default function App() {
         break;
       }
       case "step": {
+        if (userBlocking()) {
+          send({ type: "ack", seq: msg.seq, interrupted: true });
+          break;
+        }
         const enqAt = performance.now();
         enqueue(async () => {
+          if (userBlocking()) {
+            send({ type: "ack", seq: msg.seq, interrupted: true });
+            return;
+          }
           const queueWaitMs = Math.round(performance.now() - enqAt);
           let fontsMs = 0;
           let animateMs = 0;
@@ -242,16 +267,18 @@ export default function App() {
             fontsMs = Math.round(performance.now() - f0);
             const els = finalElements(msg.layout);
             const a0 = performance.now();
-            // After a cut-in, catch the board up at once instead of animating.
-            if (cutActiveRef.current) { anim.instant(els); await anim.ensureVisible(els); }
-            else await anim.step(els);
+            await anim.step(els);
             animateMs = Math.round(performance.now() - a0);
           }
-          send({ type: "ack", seq: msg.seq, timing: { queueWaitMs, fontsMs, animateMs } });
+          send({ type: "ack", seq: msg.seq, ...(anim?.aborted || userBlocking() ? { interrupted: true } : {}), timing: { queueWaitMs, fontsMs, animateMs } });
         });
         break;
       }
       case "say": {
+        if (userBlocking()) {
+          send({ type: "ack", seq: msg.seq, interrupted: true });
+          break;
+        }
         const gen = genRef.current;
         const text = msg.entry.text;
         pendingSaysRef.current++;
@@ -263,8 +290,7 @@ export default function App() {
           await speechEndRef.current; // one sentence at a time
           const waitPrevSpeechMs = Math.round(performance.now() - enqAt);
           pendingSaysRef.current--;
-          if (gen !== genRef.current) {
-            setMessages((m) => [...m, { key: ++msgKey.current, who: "claude", text, shown: text.length }]);
+          if (gen !== genRef.current || userBlocking()) {
             send({ type: "ack", seq: msg.seq, interrupted: true });
             return;
           }
@@ -287,8 +313,16 @@ export default function App() {
         setMessages((m) => [...m, { key: ++msgKey.current, who: msg.entry.who, text: msg.entry.text, shown: msg.entry.text.length }]);
         break;
       case "listening":
+        listeningRef.current = !!msg.on;
         setListening(msg.on);
-        if (msg.on) cutActiveRef.current = false;
+        if (msg.on) {
+          cutActiveRef.current = false;
+          setInterrupted(false);
+        }
+        break;
+      case "turn_started":
+        cutActiveRef.current = false;
+        setInterrupted(false);
         break;
       case "plan":
         setFinishing(false);
@@ -300,7 +334,7 @@ export default function App() {
         break;
       case "title":
         setTitle(msg.title);
-        document.title = `${msg.title} · Whiteboard`;
+        document.title = `${msg.title} · Skiss`;
         break;
       case "export":
         enqueue(async () => {
@@ -330,12 +364,21 @@ export default function App() {
     let closed = false;
     let retry = 500;
     const connect = () => {
-      const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const wsUrl = session.hosted
+        ? `${proto}://${location.host}/ws/client?session=${encodeURIComponent(session.sessionId)}&token=${encodeURIComponent(session.token)}`
+        : `${proto}://${location.host}/ws`;
+      const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
-      ws.onopen = () => { setConnected(true); retry = 500; };
+      ws.onopen = () => { setConnected(true); setSessionEnded(false); retry = 500; loadVoiceStatus(); };
       ws.onmessage = (ev) => onServerMessage(JSON.parse(ev.data));
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         setConnected(false);
+        if (ev.code === 4404 || ev.code === 4403) {
+          closed = true;
+          setSessionEnded(true);
+          return;
+        }
         if (!closed) setTimeout(connect, (retry = Math.min(5000, retry * 1.5)));
       };
     };
@@ -425,7 +468,6 @@ export default function App() {
   };
 
   const userSaid = (text, source, timing = null) => {
-    cutActiveRef.current = false;
     send({ type: "user_message", text, ...(source ? { source } : {}), ...(timing ? { timing } : {}) });
     setDraft("");
   };
@@ -565,14 +607,17 @@ export default function App() {
   useEffect(() => {
     const typing = (el) => el && (el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.tagName === "SELECT" || el.isContentEditable);
     const down = (e) => {
-      if (e.code === "Escape" && recRef.current) { stopTalk("cancel"); return; }
-      if (e.code !== "Space" || typing(e.target)) return;
+      if (e.code === "Escape") {
+        if (recRef.current) { stopTalk("cancel"); return; }
+        if (!listeningRef.current) { cutIn(); return; }
+      }
+      if (e.code !== "Space" || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
       if (!e.repeat) startTalk();
     };
     const up = (e) => {
-      if (e.code !== "Space" || typing(e.target)) return;
+      if (e.code !== "Space" || (!recRef.current && (e.metaKey || e.ctrlKey || e.altKey)) || typing(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
       stopTalk("send");
@@ -617,6 +662,7 @@ export default function App() {
   };
 
   const pickElevenVoice = async (id) => {
+    setElevenVoicePick(id);
     try {
       const st = await voiceApi("/api/voice/eleven-voice", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) });
       setVstatus(st);
@@ -629,8 +675,10 @@ export default function App() {
     speakerRef.current.play(h, () => {});
   };
 
-  const status = !connected
-    ? { text: `Reconnecting to ${host}…`, cls: "off" }
+  const status = sessionEnded
+    ? { text: "Session ended — run /whiteboard to start a new one", cls: "off" }
+    : !connected
+      ? { text: `Reconnecting to ${host}…`, cls: "off" }
     : finishing
       ? { text: `${host} is writing up the plan…`, cls: "busy" }
     : planSent && !listening
@@ -639,6 +687,8 @@ export default function App() {
       ? { text: "Listening to you…", cls: "rec" }
     : transcribing
       ? { text: "Got it…", cls: "busy" }
+    : interrupted
+      ? { text: `Stopping ${host}…`, cls: "rec" }
     : drawing
       ? { text: speaking ? `${host} is drawing and talking…` : `${host} is drawing…`, cls: "busy" }
     : speaking
@@ -799,8 +849,8 @@ export default function App() {
             <label>{host}'s voice</label>
             <select value={ttsPick} onChange={(e) => setTtsPick(e.target.value)}>
               <option value="auto">Best available ({NAMES[vstatus?.tts || "browser"]})</option>
-              <option value="elevenlabs" disabled={!keys.elevenlabs}>ElevenLabs{keys.elevenlabs ? "" : " (add a key below)"}</option>
-              <option value="openai" disabled={!keys.openai}>OpenAI{keys.openai ? "" : " (add a key below)"}</option>
+              <option value="elevenlabs" disabled={!keys.elevenlabs}>ElevenLabs{keys.elevenlabs ? "" : vstatus?.hosted ? " (unavailable)" : " (add a key below)"}</option>
+              <option value="openai" disabled={!keys.openai}>OpenAI{keys.openai ? "" : vstatus?.hosted ? " (unavailable)" : " (add a key below)"}</option>
               <option value="browser">Browser voice (free)</option>
               <option value="off">Off, captions only</option>
             </select>
@@ -809,8 +859,8 @@ export default function App() {
           {tts === "elevenlabs" && elevenVoices.length > 0 && (
             <div className="vrow">
               <label>Voice</label>
-              <select value={vstatus?.elevenVoice || ""} onChange={(e) => pickElevenVoice(e.target.value)}>
-                {!elevenVoices.some((v) => v.id === vstatus?.elevenVoice) && <option value={vstatus?.elevenVoice}>Default</option>}
+              <select value={(vstatus?.hosted ? (elevenVoicePick || vstatus?.elevenVoice) : vstatus?.elevenVoice) || ""} onChange={(e) => pickElevenVoice(e.target.value)}>
+                {!(elevenVoices.some((v) => v.id === (vstatus?.hosted ? (elevenVoicePick || vstatus?.elevenVoice) : vstatus?.elevenVoice))) && <option value={(vstatus?.hosted ? (elevenVoicePick || vstatus?.elevenVoice) : vstatus?.elevenVoice) || ""}>Default</option>}
                 {elevenVoices.map((v) => <option key={v.id} value={v.id}>{v.name}{v.desc ? ` · ${v.desc}` : ""}</option>)}
               </select>
             </div>
@@ -836,9 +886,9 @@ export default function App() {
             <label>Hearing you</label>
             <select value={sttPick} onChange={(e) => setSttPick(e.target.value)}>
               <option value="auto">Best available ({NAMES[vstatus?.stt || "browser"]})</option>
-              <option value="elevenlabs" disabled={!keys.elevenlabs}>ElevenLabs Scribe{keys.elevenlabs ? "" : " (add a key below)"}</option>
-              <option value="openai" disabled={!keys.openai}>OpenAI{keys.openai ? "" : " (add a key below)"}</option>
-              <option value="deepgram" disabled={!keys.deepgram}>Deepgram{keys.deepgram ? "" : " (add a key below)"}</option>
+              <option value="elevenlabs" disabled={!keys.elevenlabs}>ElevenLabs Scribe{keys.elevenlabs ? "" : vstatus?.hosted ? " (unavailable)" : " (add a key below)"}</option>
+              <option value="openai" disabled={!keys.openai}>OpenAI{keys.openai ? "" : vstatus?.hosted ? " (unavailable)" : " (add a key below)"}</option>
+              <option value="deepgram" disabled={!keys.deepgram}>Deepgram{keys.deepgram ? "" : vstatus?.hosted ? " (unavailable)" : " (add a key below)"}</option>
               <option value="browser">Browser (free, less accurate)</option>
             </select>
           </div>
@@ -846,33 +896,37 @@ export default function App() {
             <input type="checkbox" checked={handsFree && cloudStt} disabled={!cloudStt} onChange={(e) => setHandsFree(e.target.checked)} />
             Hands-free: no Space needed, a pause ends your turn, and talking cuts {host} off. Best with headphones.
           </label>
-          <div className="vkeys">
-            <div className="vhead">API keys</div>
-            {["elevenlabs", "openai", "deepgram"].map((p) => (
-              <div className="vrow" key={p}>
-                <label>{NAMES[p]}</label>
-                {keys[p] ? (
-                  <>
-                    <span className="vok">✓ saved{vstatus?.fromEnv?.[p] ? " (from environment)" : ""}</span>
-                    {!vstatus?.fromEnv?.[p] && <button className="small link" onClick={() => saveKey(p, true)}>Remove</button>}
-                  </>
-                ) : (
-                  <>
-                    <input
-                      type="password"
-                      placeholder="Paste API key"
-                      value={keyDraft[p] || ""}
-                      onChange={(e) => setKeyDraft((d) => ({ ...d, [p]: e.target.value }))}
-                      onKeyDown={(e) => { if (e.key === "Enter") saveKey(p); }}
-                    />
-                    <button className="small" onClick={() => saveKey(p)} disabled={!keyDraft[p]}>Save</button>
-                  </>
-                )}
-                {keyMsg[p] && <div className="vmsg">{keyMsg[p]}</div>}
-              </div>
-            ))}
-            <div className="vnote">Keys stay on this Mac in {vstatus?.configFile || "~/.config/whiteboard/voice.json"}, never in your project. Only the local board server uses them.</div>
-          </div>
+          {vstatus?.hosted ? (
+            <div className="vnote">Hosted voice is included on Skiss — no API keys needed.</div>
+          ) : (
+            <div className="vkeys">
+              <div className="vhead">API keys</div>
+              {["elevenlabs", "openai", "deepgram"].map((p) => (
+                <div className="vrow" key={p}>
+                  <label>{NAMES[p]}</label>
+                  {keys[p] ? (
+                    <>
+                      <span className="vok">✓ saved{vstatus?.fromEnv?.[p] ? " (from environment)" : ""}</span>
+                      {!vstatus?.fromEnv?.[p] && <button className="small link" onClick={() => saveKey(p, true)}>Remove</button>}
+                    </>
+                  ) : (
+                    <>
+                      <input
+                        type="password"
+                        placeholder="Paste API key"
+                        value={keyDraft[p] || ""}
+                        onChange={(e) => setKeyDraft((d) => ({ ...d, [p]: e.target.value }))}
+                        onKeyDown={(e) => { if (e.key === "Enter") saveKey(p); }}
+                      />
+                      <button className="small" onClick={() => saveKey(p)} disabled={!keyDraft[p]}>Save</button>
+                    </>
+                  )}
+                  {keyMsg[p] && <div className="vmsg">{keyMsg[p]}</div>}
+                </div>
+              ))}
+              <div className="vnote">Keys stay on this Mac in {vstatus?.configFile || "~/.config/whiteboard/voice.json"}, never in your project. Only the local board server uses them.</div>
+            </div>
+          )}
           <button className="small vclose" onClick={() => setSettingsOpen(false)}>Done</button>
         </div>
       )}
@@ -932,6 +986,17 @@ export default function App() {
               >
                 {recording ? "■" : "🎤"}
               </button>
+              {connected && !listening && !planSent && !recording && (
+                <button
+                  type="button"
+                  className="stopbtn"
+                  onClick={cutIn}
+                  title="Stop and listen to me (Esc)"
+                  aria-label="Stop assistant"
+                >
+                  ⏹
+                </button>
+              )}
               <textarea
                 value={transcribing ? (draft || "Transcribing…") : draft}
                 onChange={onDraftChange}

@@ -9,8 +9,10 @@
 // pre-roll so the first word isn't clipped, and detects when someone starts
 // and stops talking (for hands-free mode and for cutting in).
 
+import { sessionHeaders } from "./session.js";
+
 export const voiceApi = async (path, opts = {}) => {
-  const res = await fetch(path, { ...opts, headers: { "x-wb": "1", ...(opts.headers || {}) } });
+  const res = await fetch(path, { ...opts, headers: { "x-wb": "1", ...sessionHeaders(), ...(opts.headers || {}) } });
   const data = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
   if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
   return data;

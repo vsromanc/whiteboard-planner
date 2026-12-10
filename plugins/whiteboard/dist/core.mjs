@@ -3790,7 +3790,7 @@ import { fileURLToPath } from "node:url";
 var z = globalThis.__wbZod;
 
 // src/server/index.js
-import crypto2 from "node:crypto";
+import crypto3 from "node:crypto";
 
 // node_modules/@dagrejs/dagre/dist/dagre.esm.js
 var Te = Object.defineProperty;
@@ -7054,6 +7054,7 @@ ${label}` : label;
 import http from "node:http";
 import fs2 from "node:fs";
 import path2 from "node:path";
+import crypto2 from "node:crypto";
 
 // node_modules/ws/wrapper.mjs
 var import_stream = __toESM(require_stream(), 1);
@@ -7064,6 +7065,7 @@ var import_sender = __toESM(require_sender(), 1);
 var import_subprotocol = __toESM(require_subprotocol(), 1);
 var import_websocket = __toESM(require_websocket(), 1);
 var import_websocket_server = __toESM(require_websocket_server(), 1);
+var wrapper_default = import_websocket.default;
 
 // src/server/voice.js
 import fs from "node:fs";
@@ -7073,6 +7075,7 @@ import crypto from "node:crypto";
 var CONFIG_FILE = process.env.WHITEBOARD_VOICE_CONFIG || path.join(os.homedir(), ".config", "whiteboard", "voice.json");
 var ENV_KEYS = { elevenlabs: "ELEVENLABS_API_KEY", openai: "OPENAI_API_KEY", deepgram: "DEEPGRAM_API_KEY" };
 var PROVIDERS = Object.keys(ENV_KEYS);
+var isHosted = () => process.env.SKISS_HOSTED === "1";
 var TECH_TERMS = [
   "URL",
   "API",
@@ -7157,24 +7160,40 @@ function mockWav(text) {
 }
 function keyFor(provider) {
   if (MOCK) return "mock";
+  if (isHosted()) return process.env[ENV_KEYS[provider]] || "";
   return process.env[ENV_KEYS[provider]] || readConfig().keys?.[provider] || "";
 }
-function voiceStatus() {
-  const cfg = readConfig();
+function hostedForbidden() {
+  const e = new Error("Voice keys are managed by Skiss.");
+  e.status = 403;
+  return e;
+}
+function voiceStatus(opts = {}) {
+  const hosted = isHosted();
+  const cfg = hosted ? {} : readConfig();
   const keys = Object.fromEntries(PROVIDERS.map((p) => [p, !!keyFor(p)]));
   const fromEnv = Object.fromEntries(PROVIDERS.map((p) => [p, !!process.env[ENV_KEYS[p]]]));
-  return {
+  const reqTts = opts.defaultTts || process.env.SKISS_DEFAULT_TTS || "";
+  const reqStt = opts.defaultStt || process.env.SKISS_DEFAULT_STT || "";
+  const defaultTts = keys.elevenlabs ? "elevenlabs" : keys.openai ? "openai" : "browser";
+  const defaultStt = keys.elevenlabs ? "elevenlabs" : keys.openai ? "openai" : keys.deepgram ? "deepgram" : "browser";
+  const tts = reqTts === "browser" || (reqTts === "elevenlabs" || reqTts === "openai") && keys[reqTts] ? reqTts : defaultTts;
+  const stt = reqStt === "browser" || PROVIDERS.includes(reqStt) && keys[reqStt] ? reqStt : defaultStt;
+  const out = {
     keys,
     fromEnv,
     // What the page uses unless the person picked something else.
-    tts: keys.elevenlabs ? "elevenlabs" : keys.openai ? "openai" : "browser",
-    stt: keys.elevenlabs ? "elevenlabs" : keys.openai ? "openai" : keys.deepgram ? "deepgram" : "browser",
+    tts,
+    stt,
     voices: { openai: OPENAI_VOICES },
-    elevenVoice: cfg.elevenlabs_voice || DEFAULT_ELEVEN_VOICE,
-    configFile: CONFIG_FILE.replace(os.homedir(), "~")
+    elevenVoice: opts.elevenVoice || cfg.elevenlabs_voice || DEFAULT_ELEVEN_VOICE
   };
+  if (hosted) out.hosted = true;
+  else out.configFile = CONFIG_FILE.replace(os.homedir(), "~");
+  return out;
 }
 function saveKey(provider, key) {
+  if (isHosted()) throw hostedForbidden();
   if (!PROVIDERS.includes(provider)) throw new Error(`Unknown provider ${provider}`);
   const cfg = readConfig();
   cfg.keys = { ...cfg.keys || {} };
@@ -7211,6 +7230,7 @@ async function listElevenVoices() {
   return (data.voices || []).map((v) => ({ id: v.voice_id, name: v.name, desc: [v.labels?.accent, v.labels?.gender, v.labels?.description || v.labels?.descriptive].filter(Boolean).join(", ") }));
 }
 function setElevenVoice(id) {
+  if (isHosted()) throw hostedForbidden();
   const cfg = readConfig();
   cfg.elevenlabs_voice = id;
   writeConfig(cfg);
@@ -7223,7 +7243,7 @@ function sweepClips() {
 async function ttsFetch(provider, text, opts) {
   if (MOCK) return new Response(mockWav(text), { headers: { "content-type": "audio/wav" } });
   if (provider === "elevenlabs") {
-    const voice = opts.voice || readConfig().elevenlabs_voice || DEFAULT_ELEVEN_VOICE;
+    const voice = opts.voice || (isHosted() ? DEFAULT_ELEVEN_VOICE : readConfig().elevenlabs_voice || DEFAULT_ELEVEN_VOICE);
     const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice)}/stream?output_format=mp3_44100_128`, {
       method: "POST",
       headers: { "xi-api-key": keyFor("elevenlabs"), "content-type": "application/json", accept: "audio/mpeg" },
@@ -7407,12 +7427,22 @@ var Hub = class {
     this.seq = 0;
     this.port = null;
     this.starting = null;
+    this.mode = null;
+    this.remoteUrl = null;
+    this.relayWs = null;
+    this.remoteClientCount = 0;
+    this.sessionId = crypto2.randomBytes(9).toString("base64url");
+    this.hostSecret = crypto2.randomBytes(24).toString("hex");
+    this.viewToken = crypto2.randomBytes(16).toString("hex");
+    this.closing = false;
+    this._relayRetry = 500;
+    this._relayReconnectTimer = null;
   }
   get url() {
-    return this.port ? `http://localhost:${this.port}/` : null;
+    return this.mode === "relay" ? this.remoteUrl : this.port ? `http://localhost:${this.port}/` : null;
   }
   get connected() {
-    return this.clients.size > 0;
+    return this.mode === "relay" ? this.remoteClientCount > 0 : this.clients.size > 0;
   }
   start() {
     if (this.starting) return this.starting;
@@ -7420,10 +7450,27 @@ var Hub = class {
     return this.starting;
   }
   async _listen() {
+    const wantLocal = process.env.SKISS_LOCAL === "1" || process.env.WHITEBOARD_LOCAL === "1" || Boolean(process.env.WHITEBOARD_PORT) && !process.env.SKISS_URL;
+    if (!wantLocal) {
+      const baseUrl = (process.env.SKISS_URL || "https://skiss.dev").replace(/\/+$/, "");
+      try {
+        await this._connectRelay(baseUrl);
+        this.mode = "relay";
+        this.remoteUrl = `${baseUrl}/s/${this.sessionId}#${this.viewToken}`;
+        this.log(`board relay on ${baseUrl}/s/${this.sessionId}`);
+        return this.remoteUrl;
+      } catch (err) {
+        this.log(`relay ${baseUrl} unavailable (${err.message}); falling back to localhost`);
+      }
+    }
+    return this._listenLocal();
+  }
+  async _listenLocal() {
     const first = Number(process.env.WHITEBOARD_PORT || 3737);
     for (let port = first; port < first + 20; port++) {
       try {
         await this._tryPort(port);
+        this.mode = "local";
         this.port = port;
         this.log(`board server on ${this.url}`);
         return this.url;
@@ -7432,6 +7479,134 @@ var Hub = class {
       }
     }
     throw new Error("No free port for the whiteboard server");
+  }
+  _connectRelay(baseUrl, { initial = true } = {}) {
+    const wsBase = baseUrl.replace(/^http/i, "ws");
+    const wsUrl = `${wsBase}/ws/host?session=${encodeURIComponent(this.sessionId)}`;
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const ws = new wrapper_default(wsUrl, {
+        headers: {
+          "x-skiss-host-secret": this.hostSecret,
+          "x-skiss-view-token": this.viewToken
+        }
+      });
+      const timer = initial ? setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try {
+          ws.terminate();
+        } catch {
+        }
+        reject(new Error("timeout"));
+      }, 4e3) : null;
+      let pingTimer = null;
+      const cleanup = () => {
+        if (timer) clearTimeout(timer);
+        if (pingTimer) clearInterval(pingTimer);
+      };
+      const fail = (err) => {
+        cleanup();
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      };
+      ws.on("open", () => {
+        this.relayWs = ws;
+        pingTimer = setInterval(() => {
+          if (ws.readyState === 1) try {
+            ws.ping();
+          } catch {
+          }
+        }, 25e3);
+        pingTimer.unref();
+      });
+      ws.on("message", (raw) => {
+        let msg;
+        try {
+          msg = JSON.parse(raw);
+        } catch {
+          return;
+        }
+        if (msg.type === "relay:ready") {
+          if (timer) clearTimeout(timer);
+          this._relayRetry = 500;
+          if (!settled) {
+            settled = true;
+            resolve();
+          }
+          return;
+        }
+        if (msg.type === "relay:client_joined") {
+          this.remoteClientCount = typeof msg.count === "number" ? msg.count : this.remoteClientCount + 1;
+          this.log(`remote page connected (${this.remoteClientCount})`);
+          if (ws.readyState === 1) {
+            ws.send(JSON.stringify({
+              type: "relay:to_client",
+              clientId: msg.clientId,
+              payload: { type: "snapshot", ...this.getSnapshot() }
+            }));
+          }
+          return;
+        }
+        if (msg.type === "relay:client_left") {
+          this.remoteClientCount = typeof msg.count === "number" ? msg.count : Math.max(0, this.remoteClientCount - 1);
+          this.log(`remote page disconnected (${this.remoteClientCount})`);
+          if (this.remoteClientCount === 0) {
+            for (const [seq, entry] of this.pending) {
+              this.pending.delete(seq);
+              entry.done({ seq, dropped: true });
+            }
+          }
+          return;
+        }
+        if (msg.type === "relay:from_client") {
+          const payload = msg.payload;
+          if (!payload) return;
+          if (payload.type === "ack") {
+            const entry = this.pending.get(payload.seq);
+            if (entry) {
+              this.pending.delete(payload.seq);
+              entry.done(payload);
+            }
+            return;
+          }
+          this.onMessage(payload, ws);
+          return;
+        }
+        if (msg.type === "relay:api_metric") {
+          this.onApiMetric?.(msg.ev);
+        }
+      });
+      ws.on("error", (err) => {
+        fail(err);
+      });
+      ws.on("close", (code) => {
+        cleanup();
+        if (this.relayWs === ws) this.relayWs = null;
+        if (!settled) {
+          fail(new Error(`closed (${code})`));
+          return;
+        }
+        if (!this.closing && this.mode === "relay" && code !== 4e3 && code !== 4404) {
+          this._scheduleRelayReconnect(baseUrl);
+        }
+      });
+    });
+  }
+  _scheduleRelayReconnect(baseUrl) {
+    if (this._relayReconnectTimer || this.closing) return;
+    const wait = this._relayRetry;
+    this._relayRetry = Math.min(5e3, this._relayRetry * 1.5);
+    this._relayReconnectTimer = setTimeout(() => {
+      this._relayReconnectTimer = null;
+      if (this.closing) return;
+      this._connectRelay(baseUrl, { initial: false }).catch(() => {
+        this._scheduleRelayReconnect(baseUrl);
+      });
+    }, wait);
+    this._relayReconnectTimer.unref();
   }
   _tryPort(port) {
     return new Promise((resolve, reject) => {
@@ -7569,10 +7744,10 @@ var Hub = class {
         return;
       }
       if (msg.type === "ack") {
-        const done = this.pending.get(msg.seq);
-        if (done) {
+        const entry = this.pending.get(msg.seq);
+        if (entry) {
           this.pending.delete(msg.seq);
-          done(msg);
+          entry.done(msg);
         }
         return;
       }
@@ -7582,14 +7757,28 @@ var Hub = class {
       this.clients.delete(ws);
       this.log(`page disconnected (${this.clients.size})`);
       if (this.clients.size === 0) {
-        for (const [seq, done] of this.pending) {
+        for (const [seq, entry] of this.pending) {
           this.pending.delete(seq);
-          done({ seq, dropped: true });
+          entry.done({ seq, dropped: true });
         }
       }
     });
   }
+  interruptPending() {
+    for (const [seq, entry] of this.pending) {
+      if (entry.type === "say" || entry.type === "step") {
+        this.pending.delete(seq);
+        entry.done({ seq, interrupted: true });
+      }
+    }
+  }
   broadcast(msg) {
+    if (this.mode === "relay") {
+      if (this.relayWs && this.relayWs.readyState === 1) {
+        this.relayWs.send(JSON.stringify({ type: "relay:broadcast", payload: msg }));
+      }
+      return;
+    }
     const data = JSON.stringify(msg);
     for (const ws of this.clients) ws.send(data);
   }
@@ -7602,10 +7791,10 @@ var Hub = class {
         this.pending.delete(seq);
         resolve({ seq, timeout: true });
       }, timeoutMs);
-      this.pending.set(seq, (m) => {
+      this.pending.set(seq, { type: msg.type, done: (m) => {
         clearTimeout(timer);
         resolve(m);
-      });
+      } });
       this.broadcast({ ...msg, seq });
     });
   }
@@ -8057,8 +8246,27 @@ function install(server, S2) {
     if (name === "set_direction") return a.root ? `${a.direction || "TB"}:${a.root}` : a.direction || "";
     return a.id || a.target || "";
   };
+  const DRAW_TOOLS2 = /* @__PURE__ */ new Set([
+    "add_component",
+    "draw",
+    "draw_raw",
+    "connect",
+    "group",
+    "annotate",
+    "update",
+    "style",
+    "move",
+    "mark",
+    "remove",
+    "highlight",
+    "set_direction",
+    "clear_board"
+  ]);
   const reg = (name, config, handler) => {
     const timedHandler = async (args) => {
+      if (DRAW_TOOLS2.has(name) && (S2.cutIn || inbox.length > 0)) {
+        return text("Stopped: the user cut in and is talking over you. Stop drawing and call listen() now to hear their correction.");
+      }
       const handle = metrics.onToolStart(name, toolDetail(name, args));
       currentBreakdown = null;
       try {
@@ -8094,9 +8302,14 @@ function install(server, S2) {
         hub.broadcast({ type: "transcript", entry: transcript.at(-1) });
         metrics.onUserMessage({ text: text2, source: msg.source === "voice" ? "voice" : "typed", clientTiming: msg.timing || null });
         pushMetrics();
+        if (!S2.listening) {
+          S2.cutIn = true;
+          hub.interruptPending();
+        }
         pushInbox({ text: text2, source: msg.source === "voice" ? "spoke" : "typed" });
       } else if (msg.type === "interrupt") {
         S2.cutIn = true;
+        hub.interruptPending();
       } else if (msg.type === "finish") {
         transcript.push({ who: "user", text: "(pressed Finish & send plan)", at: Date.now() });
         hub.broadcast({ type: "transcript", entry: transcript.at(-1) });
@@ -8162,7 +8375,7 @@ function install(server, S2) {
       pageAckMs,
       ...res.timing || {}
     };
-    return text(`${note}${noPageHint(res)}${S2.cutIn ? CUT_IN : ""}`);
+    return text(`${note}${noPageHint(res)}${res.interrupted || S2.cutIn ? CUT_IN : ""}`);
   }
   function guard(fn2) {
     return async (args) => {
@@ -8253,7 +8466,7 @@ function install(server, S2) {
         h = +vb[2];
       }
     }
-    const id = crypto2.createHash("sha1").update(buf).digest("hex");
+    const id = crypto3.createHash("sha1").update(buf).digest("hex");
     return { id, mimeType: mime, dataURL: `data:${mime};base64,${buf.toString("base64")}`, aspect: w && h ? w / h : 1 };
   }
   reg(
@@ -8276,6 +8489,7 @@ function install(server, S2) {
         board.reset();
         transcript.length = 0;
         inbox.length = 0;
+        S2.cutIn = false;
         S2.lastSeenUser = /* @__PURE__ */ new Map();
         metrics.reset({ title: newTitle || "Whiteboard", host: hostName, projectDir: workDir() });
         hub.broadcast({ type: "snapshot", layout: board.layout(), userElements: [], transcript, listening: S2.listening, host: hostName, hostProduct, metrics: metrics.snapshot() });
@@ -8301,7 +8515,7 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
     },
     guard(async ({ text: t }) => {
       await hub.start();
-      if (S2.cutIn) return text("Not said: the user is talking over you. Call listen() now to hear them.");
+      if (S2.cutIn || inbox.length > 0) return text("Not said: the user cut in and is talking over you. Call listen() now to hear them.");
       transcript.push({ who: "claude", text: t, at: Date.now() });
       const ackT0 = Date.now();
       const res = await hub.request({ type: "say", entry: transcript.at(-1) }, 6e4);
@@ -8321,8 +8535,9 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
     },
     guard(async ({ timeout_seconds = defaultListenTimeout }) => {
       await hub.start();
+      const hadPending = inbox.length > 0;
       let waitedMs = 0;
-      if (!inbox.length) {
+      if (!hadPending) {
         metrics.onListenWaiting();
         pushMetrics();
         const waitT0 = Date.now();
@@ -8343,11 +8558,12 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
         hub.broadcast({ type: "listening", on: false });
       }
       const coalesceT0 = Date.now();
-      await new Promise((r) => setTimeout(r, 400));
+      await new Promise((r) => setTimeout(r, hadPending ? 150 : 400));
       const coalesceMs = Date.now() - coalesceT0;
       S2.cutIn = false;
       const parts = [];
       const msgs = inbox.splice(0);
+      if (msgs.length > 0) hub.broadcast({ type: "turn_started" });
       metrics.onListenReturned({ waitedMs, coalesceMs, hadUserMsg: msgs.length > 0 });
       for (const m of msgs) if (!m.finish) parts.push(`User (${m.source || "typed"}): ${m.text}`);
       if (msgs.some((m) => m.finish)) {

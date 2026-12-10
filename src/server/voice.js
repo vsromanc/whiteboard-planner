@@ -11,6 +11,7 @@ import crypto from "node:crypto";
 const CONFIG_FILE = process.env.WHITEBOARD_VOICE_CONFIG || path.join(os.homedir(), ".config", "whiteboard", "voice.json");
 const ENV_KEYS = { elevenlabs: "ELEVENLABS_API_KEY", openai: "OPENAI_API_KEY", deepgram: "DEEPGRAM_API_KEY" };
 export const PROVIDERS = Object.keys(ENV_KEYS);
+const isHosted = () => process.env.SKISS_HOSTED === "1";
 
 // Speech-to-text knows these words better when we tell it to expect them.
 const TECH_TERMS = [
@@ -50,26 +51,43 @@ function mockWav(text) {
 
 function keyFor(provider) {
   if (MOCK) return "mock";
+  if (isHosted()) return process.env[ENV_KEYS[provider]] || "";
   return process.env[ENV_KEYS[provider]] || readConfig().keys?.[provider] || "";
 }
 
-export function voiceStatus() {
-  const cfg = readConfig();
+function hostedForbidden() {
+  const e = new Error("Voice keys are managed by Skiss.");
+  e.status = 403;
+  return e;
+}
+
+export function voiceStatus(opts = {}) {
+  const hosted = isHosted();
+  const cfg = hosted ? {} : readConfig();
   const keys = Object.fromEntries(PROVIDERS.map((p) => [p, !!keyFor(p)]));
   const fromEnv = Object.fromEntries(PROVIDERS.map((p) => [p, !!process.env[ENV_KEYS[p]]]));
-  return {
+  const reqTts = opts.defaultTts || process.env.SKISS_DEFAULT_TTS || "";
+  const reqStt = opts.defaultStt || process.env.SKISS_DEFAULT_STT || "";
+  const defaultTts = keys.elevenlabs ? "elevenlabs" : keys.openai ? "openai" : "browser";
+  const defaultStt = keys.elevenlabs ? "elevenlabs" : keys.openai ? "openai" : keys.deepgram ? "deepgram" : "browser";
+  const tts = reqTts === "browser" || ((reqTts === "elevenlabs" || reqTts === "openai") && keys[reqTts]) ? reqTts : defaultTts;
+  const stt = reqStt === "browser" || (PROVIDERS.includes(reqStt) && keys[reqStt]) ? reqStt : defaultStt;
+  const out = {
     keys,
     fromEnv,
     // What the page uses unless the person picked something else.
-    tts: keys.elevenlabs ? "elevenlabs" : keys.openai ? "openai" : "browser",
-    stt: keys.elevenlabs ? "elevenlabs" : keys.openai ? "openai" : keys.deepgram ? "deepgram" : "browser",
+    tts,
+    stt,
     voices: { openai: OPENAI_VOICES },
-    elevenVoice: cfg.elevenlabs_voice || DEFAULT_ELEVEN_VOICE,
-    configFile: CONFIG_FILE.replace(os.homedir(), "~"),
+    elevenVoice: opts.elevenVoice || cfg.elevenlabs_voice || DEFAULT_ELEVEN_VOICE,
   };
+  if (hosted) out.hosted = true;
+  else out.configFile = CONFIG_FILE.replace(os.homedir(), "~");
+  return out;
 }
 
 export function saveKey(provider, key) {
+  if (isHosted()) throw hostedForbidden();
   if (!PROVIDERS.includes(provider)) throw new Error(`Unknown provider ${provider}`);
   const cfg = readConfig();
   cfg.keys = { ...(cfg.keys || {}) };
@@ -109,6 +127,7 @@ export async function listElevenVoices() {
 }
 
 export function setElevenVoice(id) {
+  if (isHosted()) throw hostedForbidden();
   const cfg = readConfig();
   cfg.elevenlabs_voice = id;
   writeConfig(cfg);
@@ -129,7 +148,7 @@ function sweepClips() {
 async function ttsFetch(provider, text, opts) {
   if (MOCK) return new Response(mockWav(text), { headers: { "content-type": "audio/wav" } });
   if (provider === "elevenlabs") {
-    const voice = opts.voice || readConfig().elevenlabs_voice || DEFAULT_ELEVEN_VOICE;
+    const voice = opts.voice || (isHosted() ? DEFAULT_ELEVEN_VOICE : readConfig().elevenlabs_voice || DEFAULT_ELEVEN_VOICE);
     const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice)}/stream?output_format=mp3_44100_128`, {
       method: "POST",
       headers: { "xi-api-key": keyFor("elevenlabs"), "content-type": "application/json", accept: "audio/mpeg" },

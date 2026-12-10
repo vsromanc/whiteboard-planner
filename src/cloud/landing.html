@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Skiss — Talk through system designs on a shared whiteboard</title>
+    <style>
+      :root {
+        --bg: #fbfaf7;
+        --paper: #ffffff;
+        --ink: #1b1b18;
+        --muted: #5e5d56;
+        --line: #e6e2d8;
+        --accent: #1971c2;
+        --accent-soft: #edf4fc;
+        --code-bg: #18181b;
+        --code-ink: #f4f4f5;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background:
+          radial-gradient(#e5e0d5 1px, transparent 1px) 0 0 / 22px 22px,
+          var(--bg);
+        color: var(--ink);
+        font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        line-height: 1.55;
+      }
+      main {
+        max-width: 880px;
+        margin: 0 auto;
+        padding: 48px 20px 64px;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 40px;
+      }
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        font-weight: 700;
+        font-size: 20px;
+        letter-spacing: -0.02em;
+      }
+      .brand-mark {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+        background: var(--ink);
+        color: var(--paper);
+        display: grid;
+        place-items: center;
+        font-size: 16px;
+      }
+      .nav-link {
+        color: var(--muted);
+        text-decoration: none;
+        font-size: 14px;
+        font-weight: 500;
+      }
+      .nav-link:hover { color: var(--ink); }
+      .hero h1 {
+        margin: 0 0 14px;
+        font-size: clamp(30px, 5vw, 44px);
+        line-height: 1.12;
+        letter-spacing: -0.03em;
+      }
+      .hero p {
+        margin: 0 0 22px;
+        font-size: 18px;
+        color: var(--muted);
+        max-width: 660px;
+      }
+      .badges {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 28px;
+      }
+      .badge {
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        padding: 5px 12px;
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--ink);
+      }
+      .badge.primary {
+        background: var(--accent-soft);
+        border-color: #c5dcf3;
+        color: #135694;
+      }
+      .demo {
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 10px;
+        box-shadow: 0 10px 30px rgba(27, 27, 24, 0.06);
+        margin-bottom: 40px;
+      }
+      .demo img {
+        display: block;
+        width: 100%;
+        height: auto;
+        border-radius: 8px;
+      }
+      section h2 {
+        margin: 0 0 14px;
+        font-size: 20px;
+        letter-spacing: -0.02em;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+        gap: 16px;
+        margin-bottom: 18px;
+      }
+      .card {
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 18px;
+      }
+      .card-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 10px;
+      }
+      .card h3 {
+        margin: 0;
+        font-size: 16px;
+      }
+      .copy-btn {
+        border: 1px solid var(--line);
+        background: var(--bg);
+        color: var(--ink);
+        border-radius: 6px;
+        padding: 4px 10px;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .copy-btn:hover { background: #efece3; }
+      pre {
+        margin: 0;
+        padding: 12px 14px;
+        border-radius: 8px;
+        background: var(--code-bg);
+        color: var(--code-ink);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 13px;
+        overflow-x: auto;
+      }
+      .hint {
+        margin: 0;
+        font-size: 15px;
+        color: var(--muted);
+      }
+      .hint code {
+        background: #efece3;
+        padding: 2px 6px;
+        border-radius: 5px;
+        font-size: 13px;
+        color: var(--ink);
+      }
+      footer {
+        margin-top: 48px;
+        padding-top: 20px;
+        border-top: 1px solid var(--line);
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 14px;
+        color: var(--muted);
+      }
+      footer a {
+        color: var(--ink);
+        text-decoration: none;
+        border-bottom: 1px solid var(--line);
+      }
+      footer a:hover { border-bottom-color: var(--ink); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">✎</span>
+          <span>Skiss</span>
+        </div>
+        <a class="nav-link" href="https://github.com/vsromanc/whiteboard-planner" target="_blank" rel="noreferrer">GitHub ↗</a>
+      </header>
+
+      <section class="hero">
+        <h1>Think through designs on a shared whiteboard.</h1>
+        <p>
+          Sit at a live whiteboard with Antigravity or Claude Code. Talk out loud, watch the pen draw step by step,
+          and bring a structured plan back to your code.
+        </p>
+        <div class="badges">
+          <span class="badge primary">Zero API keys required on skiss.dev</span>
+          <span class="badge">Open source</span>
+          <span class="badge">Works with Antigravity &amp; Claude Code</span>
+        </div>
+      </section>
+
+      <div class="demo">
+        <img src="/demo.gif" alt="Skiss drawing a URL shortener" onerror="this.closest('.demo').style.display='none'" />
+      </div>
+
+      <section>
+        <h2>Install the plugin</h2>
+        <div class="grid">
+          <div class="card">
+            <div class="card-head">
+              <h3>Antigravity</h3>
+              <button class="copy-btn" type="button" data-copy="ag">Copy</button>
+            </div>
+            <pre id="cmd-ag">git clone https://github.com/vsromanc/whiteboard-planner.git
+agy plugin install ./whiteboard-planner/plugins/whiteboard</pre>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>Claude Code</h3>
+              <button class="copy-btn" type="button" data-copy="cc">Copy</button>
+            </div>
+            <pre id="cmd-cc">/plugin marketplace add vsromanc/whiteboard-planner
+/plugin install whiteboard@whiteboard-planner</pre>
+          </div>
+        </div>
+        <p class="hint">
+          Then type <code>/whiteboard</code> in your project — your browser opens automatically at <code>skiss.dev</code>
+          (with automatic offline fallback to <code>localhost</code>), and your plan saves locally in <code>whiteboard/</code>.
+        </p>
+      </section>
+
+      <footer>
+        <span>
+          <a href="https://github.com/vsromanc/whiteboard-planner" target="_blank" rel="noreferrer">vsromanc/whiteboard-planner</a>
+          · Open source (MIT)
+        </span>
+        <span>Self-hostable with Docker (<code>docker compose up</code>)</span>
+      </footer>
+    </main>
+
+    <script>
+      document.querySelectorAll("[data-copy]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const el = document.getElementById("cmd-" + btn.dataset.copy);
+          if (!el) return;
+          try {
+            await navigator.clipboard.writeText(el.textContent.trim());
+            const prev = btn.textContent;
+            btn.textContent = "Copied ✓";
+            setTimeout(() => (btn.textContent = prev), 1400);
+          } catch {}
+        });
+      });
+    </script>
+  </body>
+</html>

@@ -99,6 +99,14 @@ export class Animator {
     this.live = new Map(); // id -> element currently shown (may be mid-animation)
     this.speed = 1;
     this.busy = false;
+    this.aborted = false;
+    this._waiters = new Set();
+  }
+
+  abort() {
+    this.aborted = true;
+    for (const w of this._waiters) w();
+    this._waiters.clear();
   }
 
   // ---- low level ---------------------------------------------------------
@@ -117,15 +125,28 @@ export class Animator {
 
   animate(ms, fn) {
     const duration = ms / this.speed;
-    if (document.hidden || duration < 1) { fn(1); this.commit(); return Promise.resolve(); }
+    if (this.aborted || document.hidden || duration < 1) { fn(1); this.commit(); return Promise.resolve(); }
     return new Promise((resolve) => {
       const t0 = performance.now();
+      let timer = null;
+      const done = () => {
+        clearTimeout(timer);
+        this._waiters.delete(cancel);
+        resolve();
+      };
+      const cancel = () => {
+        fn(1);
+        this.commit();
+        done();
+      };
+      this._waiters.add(cancel);
       const tick = () => {
+        if (this.aborted) { cancel(); return; }
         const t = Math.min(1, (performance.now() - t0) / duration);
         fn(t);
         this.commit();
-        if (t < 1) setTimeout(tick, 16);
-        else resolve();
+        if (t < 1) timer = setTimeout(tick, 16);
+        else done();
       };
       tick();
     });
@@ -139,7 +160,18 @@ export class Animator {
   }
 
   pause(ms) {
-    return document.hidden ? Promise.resolve() : sleep(ms / this.speed);
+    if (this.aborted || document.hidden) return Promise.resolve();
+    const wait = ms / this.speed;
+    return new Promise((resolve) => {
+      let timer = null;
+      const finish = () => {
+        clearTimeout(timer);
+        this._waiters.delete(finish);
+        resolve();
+      };
+      this._waiters.add(finish);
+      timer = setTimeout(finish, wait);
+    });
   }
 
   // ---- public ------------------------------------------------------------
@@ -153,10 +185,12 @@ export class Animator {
   }
 
   async step(finalEls) {
+    this.aborted = false;
     this.busy = true;
     this.onBusy(true);
     try {
       await this._step(finalEls);
+      if (this.aborted) this.instant(finalEls);
     } finally {
       this.busy = false;
       this.onBusy(false);

@@ -1,0 +1,235 @@
+// End-to-end test for hosted Skiss relay mode, hosted voice & rate limits,
+// auth rejection, and automatic fallback to localhost when offline.
+// Usage: node scripts/relay-test.mjs
+import { spawn } from "node:child_process";
+import WebSocket from "ws";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+let failures = 0;
+const check = (ok, what) => {
+  console.log(`${ok ? "ok  " : "FAIL"} ${what}`);
+  if (!ok) failures++;
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const CLOUD_PORT = 8789;
+const BASE = `http://127.0.0.1:${CLOUD_PORT}`;
+
+const cloud = spawn("node", ["src/cloud/server.js"], {
+  env: {
+    ...process.env,
+    PORT: String(CLOUD_PORT),
+    HOST: "127.0.0.1",
+    WHITEBOARD_VOICE_MOCK: "1",
+    OPENAI_API_KEY: "mock-key",
+    SKISS_MAX_TTS_CHARS_PER_SESSION: "150",
+  },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+
+cloud.stderr.on("data", (d) => process.stderr.write(`[cloud-err] ${d}`));
+
+let client1 = null;
+let client2 = null;
+let wsBadToken = null;
+let wsMissing = null;
+let wsClient = null;
+
+try {
+  // Wait for cloud server readiness.
+  let healthy = false;
+  for (let i = 0; i < 40; i++) {
+    try {
+      const r = await fetch(`${BASE}/health`);
+      if (r.ok) {
+        const j = await r.json();
+        healthy = j.ok === true;
+        break;
+      }
+    } catch { /* retry */ }
+    await sleep(100);
+  }
+  check(healthy, "cloud server /health returns { ok: true }");
+
+  // Landing page & demo gif
+  const landingRes = await fetch(`${BASE}/`);
+  const landingHtml = await landingRes.text();
+  check(landingRes.status === 200 && landingHtml.includes("Skiss") && landingHtml.includes("/demo.gif"), "GET / returns 200 with Skiss landing page");
+
+  const gifRes = await fetch(`${BASE}/demo.gif`);
+  check(gifRes.status === 200 && (gifRes.headers.get("content-type") || "").includes("image/gif"), "GET /demo.gif returns 200 GIF");
+
+  // Unauthenticated /api/voice -> 403
+  const unauthRes = await fetch(`${BASE}/api/voice`, { headers: { "x-wb": "1" } });
+  check(unauthRes.status === 403, "unauthenticated GET /api/voice returns 403");
+
+  // Start MCP server pointed at local cloud relay
+  const t1 = new StdioClientTransport({
+    command: "node",
+    args: ["plugins/whiteboard/dist/server.mjs"],
+    env: {
+      ...process.env,
+      SKISS_URL: BASE,
+      WHITEBOARD_NO_OPEN: "1",
+      WHITEBOARD_NO_WATCH: "1",
+    },
+    stderr: "pipe",
+  });
+  client1 = new Client({ name: "relay-test-1", version: "0" });
+  await client1.connect(t1);
+  const call1 = async (name, args = {}) => (await client1.callTool({ name, arguments: args })).content[0].text;
+
+  // Call open_board -> verify URL matches http://127.0.0.1:8789/s/<id>#<token>
+  const openText = await call1("open_board", { title: "Relay test", fresh: true });
+  const m = openText.match(/http:\/\/127\.0\.0\.1:8789\/s\/([A-Za-z0-9_-]+)#([A-Za-z0-9]+)/);
+  check(Boolean(m), `open_board returned relay URL (${openText.split("\n")[0]})`);
+  const sessionId = m?.[1] || "";
+  const viewToken = m?.[2] || "";
+
+  // GET /s/<id> returns Excalidraw page
+  const pageRes = await fetch(`${BASE}/s/${sessionId}`);
+  const pageHtml = await pageRes.text();
+  check(pageRes.status === 200 && pageHtml.includes("EXCALIDRAW_ASSET_PATH"), "GET /s/<id> returns 200 with Excalidraw page");
+
+  // Bad token -> close 4403
+  const badCode = await new Promise((resolve) => {
+    wsBadToken = new WebSocket(`ws://127.0.0.1:${CLOUD_PORT}/ws/client?session=${encodeURIComponent(sessionId)}&token=wrongtoken`);
+    wsBadToken.on("close", (code) => resolve(code));
+    wsBadToken.on("error", () => resolve(-1));
+  });
+  check(badCode === 4403, `bad token closes /ws/client with 4403 (got ${badCode})`);
+
+  // Missing session -> close 4404
+  const missingCode = await new Promise((resolve) => {
+    wsMissing = new WebSocket(`ws://127.0.0.1:${CLOUD_PORT}/ws/client?session=missing_session_id&token=abc`);
+    wsMissing.on("close", (code) => resolve(code));
+    wsMissing.on("error", () => resolve(-1));
+  });
+  check(missingCode === 4404, `missing session closes /ws/client with 4404 (got ${missingCode})`);
+
+  // Valid client WS connection
+  const messages = [];
+  let waiter = null;
+  const nextMsg = (pred, timeoutMs = 5000) =>
+    new Promise((resolve, reject) => {
+      const existing = messages.findIndex(pred);
+      if (existing >= 0) {
+        resolve(messages.splice(existing, 1)[0]);
+        return;
+      }
+      const timer = setTimeout(() => reject(new Error("timeout waiting for ws message")), timeoutMs);
+      waiter = (msg) => {
+        if (pred(msg)) {
+          clearTimeout(timer);
+          waiter = null;
+          resolve(msg);
+          return true;
+        }
+        return false;
+      };
+    });
+
+  wsClient = new WebSocket(`ws://127.0.0.1:${CLOUD_PORT}/ws/client?session=${encodeURIComponent(sessionId)}&token=${encodeURIComponent(viewToken)}`);
+  wsClient.on("message", (raw) => {
+    const msg = JSON.parse(raw);
+    if (waiter && waiter(msg)) return;
+    messages.push(msg);
+  });
+
+  const snap = await nextMsg((msg) => msg.type === "snapshot");
+  check(snap.type === "snapshot" && snap.title === "Relay test", "client receives initial snapshot");
+
+  // add_component -> step -> ack -> resolves
+  const addPromise = call1("add_component", { id: "api", label: "API" });
+  const step = await nextMsg((msg) => msg.type === "step");
+  check(typeof step.seq === "number" && step.layout?.components?.length === 1, "client receives step with seq");
+  wsClient.send(JSON.stringify({ type: "ack", seq: step.seq }));
+  const addResult = await addPromise;
+  check(addResult.includes("Drew api") && !addResult.includes("No board tab"), `add_component resolves cleanly after ack (${addResult})`);
+
+  // user_message -> listen resolves
+  const listenPromise = call1("listen", { timeout_seconds: 10 });
+  await sleep(100);
+  wsClient.send(JSON.stringify({ type: "user_message", text: "add a redis cache", source: "typed" }));
+  const listenResult = await listenPromise;
+  check(listenResult.includes("add a redis cache"), "listen receives relayed user_message");
+
+  // Voice API checks
+  const sessHeaders = { "x-wb": "1", "x-skiss-session": sessionId, "x-skiss-token": viewToken };
+  const vRes = await fetch(`${BASE}/api/voice`, { headers: sessHeaders });
+  const vJson = await vRes.json();
+  check(
+    vRes.status === 200 && vJson.hosted === true && vJson.keys?.openai === true && vJson.configFile === undefined,
+    "GET /api/voice returns hosted=true, openai=true, no configFile",
+  );
+
+  const keyRes = await fetch(`${BASE}/api/voice/key`, {
+    method: "POST",
+    headers: { ...sessHeaders, "content-type": "application/json" },
+    body: JSON.stringify({ provider: "openai", key: "sk-test" }),
+  });
+  check(keyRes.status === 403, "POST /api/voice/key returns 403 in hosted mode");
+
+  const ttsRes1 = await fetch(`${BASE}/api/tts`, {
+    method: "POST",
+    headers: { ...sessHeaders, "content-type": "application/json" },
+    body: JSON.stringify({ provider: "openai", text: "Hello from Skiss hosted voice." }),
+  });
+  const ttsJson1 = await ttsRes1.json();
+  check(ttsRes1.status === 200 && typeof ttsJson1.url === "string", "POST /api/tts returns 200 with clip url");
+
+  const audioRes = await fetch(`${BASE}${ttsJson1.url}`);
+  const audioBuf = Buffer.from(await audioRes.arrayBuffer());
+  check(audioRes.status === 200 && audioBuf.length > 44, `GET clip url returns audio bytes (${audioBuf.length})`);
+
+  // Exceed 150-char per-session cap -> 429
+  await fetch(`${BASE}/api/tts`, {
+    method: "POST",
+    headers: { ...sessHeaders, "content-type": "application/json" },
+    body: JSON.stringify({ provider: "openai", text: "x".repeat(100) }),
+  });
+  const ttsOver = await fetch(`${BASE}/api/tts`, {
+    method: "POST",
+    headers: { ...sessHeaders, "content-type": "application/json" },
+    body: JSON.stringify({ provider: "openai", text: "y".repeat(60) }),
+  });
+  check(ttsOver.status === 429, `POST /api/tts returns 429 when session char cap exceeded (got ${ttsOver.status})`);
+
+  // STT check
+  const sttRes = await fetch(`${BASE}/api/stt?provider=openai&meta=${encodeURIComponent("{}")}`, {
+    method: "POST",
+    headers: { ...sessHeaders, "content-type": "audio/wav" },
+    body: Buffer.alloc(128, 1),
+  });
+  const sttJson = await sttRes.json();
+  check(sttRes.status === 200 && typeof sttJson.text === "string" && sttJson.text.includes("128"), `POST /api/stt returns transcript (${sttJson.text})`);
+
+  // Fallback to localhost when relay is unreachable
+  const t2 = new StdioClientTransport({
+    command: "node",
+    args: ["plugins/whiteboard/dist/server.mjs"],
+    env: {
+      ...process.env,
+      SKISS_URL: "http://127.0.0.1:1",
+      WHITEBOARD_PORT: "3798",
+      WHITEBOARD_NO_OPEN: "1",
+      WHITEBOARD_NO_WATCH: "1",
+    },
+    stderr: "pipe",
+  });
+  client2 = new Client({ name: "relay-test-2", version: "0" });
+  await client2.connect(t2);
+  const fallbackText = (await client2.callTool({ name: "open_board", arguments: { title: "Fallback" } })).content[0].text;
+  check(fallbackText.includes("http://localhost:3798/"), `unreachable relay falls back to localhost (${fallbackText.split("\n")[0]})`);
+} finally {
+  try { wsClient?.close(); } catch { /* ignore */ }
+  try { wsBadToken?.close(); } catch { /* ignore */ }
+  try { wsMissing?.close(); } catch { /* ignore */ }
+  try { await client1?.close(); } catch { /* ignore */ }
+  try { await client2?.close(); } catch { /* ignore */ }
+  try { cloud.kill("SIGTERM"); } catch { /* ignore */ }
+}
+
+console.log("failures:", failures);
+process.exit(failures ? 1 : 0);

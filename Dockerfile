@@ -1,0 +1,17 @@
+FROM node:20-alpine
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY src ./src
+COPY web ./web
+COPY vite.config.js ./
+COPY docs/demo.gif ./docs/demo.gif
+
+RUN npm run build:web && npm prune --omit=dev
+
+ENV NODE_ENV=production PORT=8080 HOST=0.0.0.0
+EXPOSE 8080
+
+CMD ["node", "src/cloud/server.js"]
