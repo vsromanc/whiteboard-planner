@@ -13,6 +13,7 @@ import { z } from "./zod.js";
 import crypto from "node:crypto";
 import { Board, KINDS, COLORS, ICONS, ITEM_TYPES, SIDES } from "./board.js";
 import { Hub } from "./hub.js";
+import { Metrics } from "./metrics.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(process.env.WHITEBOARD_WEB_ROOT || path.join(here, "web"));
@@ -23,12 +24,22 @@ const log = (...a) => console.error("[whiteboard]", ...a);
 // restarting Claude. install() registers every tool and returns their
 // handles so the launcher can swap them out next time.
 export function install(server, S) {
+  const isAntigravity =
+    /^antigravity$/i.test(process.env.WHITEBOARD_HOST || "") ||
+    process.env.__CFBundleIdentifier === "com.google.antigravity" ||
+    Boolean(process.env.ANTIGRAVITY_AGENT || process.env.ANTIGRAVITY_LS_ADDRESS);
+  const hostName = process.env.WHITEBOARD_HOST || (isAntigravity ? "Antigravity" : "Claude");
+  const hostProduct = isAntigravity ? "Antigravity" : "Claude Code";
+  const defaultListenTimeout = Math.min(
+    1800,
+    Math.max(5, Number(process.env.WHITEBOARD_LISTEN_TIMEOUT) || (isAntigravity ? 120 : 600)),
+  );
+  const singleTool =
+    process.env.WHITEBOARD_SINGLE_TOOL === "1" ||
+    (process.env.WHITEBOARD_SINGLE_TOOL !== "0" && /^antigravity$/i.test(process.env.WHITEBOARD_HOST || ""));
+
   const tools = [];
-  const reg = (...args) => {
-    const t = server.registerTool(...args);
-    tools.push(t);
-    return t;
-  };
+  const defs = new Map();
 
   // Everything that must survive a hot reload lives on S, which the launcher
   // keeps: the board, the chat, the inbox and the live web server. A board
@@ -43,6 +54,12 @@ export function install(server, S) {
   S.listening ??= false;
   S.cutIn ??= false; // the user started talking or typing over Claude since the last listen()
   S.title ??= "Whiteboard";
+  S.projectDir ??= null;
+  const resolveDir = (d) => path.resolve(d.replace(/^~(?=\/|$)/, process.env.HOME || "~"));
+  const workDir = (override) => (override ? resolveDir(override) : S.projectDir || process.cwd());
+  if (!S.metrics) S.metrics = new Metrics({ host: hostName, title: S.title, projectDir: workDir() });
+  else if (!(S.metrics instanceof Metrics)) S.metrics = Object.assign(new Metrics({ host: hostName, title: S.title, projectDir: workDir() }), S.metrics);
+  const metrics = S.metrics;
   const inbox = S.inbox;
   const transcript = S.transcript;
 
@@ -56,9 +73,43 @@ export function install(server, S) {
     webRoot,
     log,
     getSnapshot: () => S.handlers.getSnapshot(),
+    getMetrics: () => S.handlers.getMetrics(),
+    onApiMetric: (ev) => S.handlers.onApiMetric(ev),
     onMessage: (msg) => S.handlers.onMessage(msg),
   });
   const hub = S.hub;
+  hub.getMetrics = () => S.handlers.getMetrics();
+  hub.onApiMetric = (ev) => S.handlers.onApiMetric(ev);
+  const pushMetrics = () => hub.broadcast({ type: "metrics", metrics: metrics.snapshot() });
+
+  let currentBreakdown = null;
+  const toolDetail = (name, a = {}) => {
+    if (name === "say") return String(a.text || "").slice(0, 50);
+    if (name === "connect") return `${a.from || ""}->${a.to || ""}`;
+    if (name === "draw") return a.id ? `${a.type}:${a.id}` : (a.type || "");
+    if (name === "open_board") return a.title || (a.fresh ? "fresh" : "");
+    if (name === "group") return a.label || a.id || "";
+    if (name === "annotate") return a.target || "";
+    if (name === "mark") return `${a.target || ""}:${a.mark || ""}`;
+    if (name === "style" || name === "highlight") return Array.isArray(a.ids) ? a.ids.join(",") : "";
+    if (name === "set_direction") return a.root ? `${a.direction || "TB"}:${a.root}` : (a.direction || "");
+    return a.id || a.target || "";
+  };
+  const reg = (name, config, handler) => {
+    const timedHandler = async (args) => {
+      const handle = metrics.onToolStart(name, toolDetail(name, args));
+      currentBreakdown = null;
+      try {
+        return await handler(args);
+      } finally {
+        metrics.onToolEnd(handle, currentBreakdown);
+        currentBreakdown = null;
+        pushMetrics();
+      }
+    };
+    defs.set(name, { config, handler: timedHandler });
+  };
+
   S.handlers = {
     getSnapshot: () => ({
       layout: board.layout(),
@@ -66,19 +117,34 @@ export function install(server, S) {
       transcript,
       listening: S.listening,
       title: S.title,
+      host: hostName,
+      hostProduct,
+      metrics: metrics.snapshot(),
     }),
+    getMetrics: () => metrics.snapshot(),
+    onApiMetric(ev) {
+      metrics.onApiMetric(ev);
+      pushMetrics();
+    },
     onMessage(msg) {
       if (msg.type === "user_message" && typeof msg.text === "string" && msg.text.trim()) {
         const text = msg.text.trim();
         transcript.push({ who: "user", text, at: Date.now() });
         hub.broadcast({ type: "transcript", entry: transcript.at(-1) });
+        metrics.onUserMessage({ text, source: msg.source === "voice" ? "voice" : "typed", clientTiming: msg.timing || null });
+        pushMetrics();
         pushInbox({ text, source: msg.source === "voice" ? "spoke" : "typed" });
       } else if (msg.type === "interrupt") {
         S.cutIn = true;
       } else if (msg.type === "finish") {
         transcript.push({ who: "user", text: "(pressed Finish & send plan)", at: Date.now() });
         hub.broadcast({ type: "transcript", entry: transcript.at(-1) });
+        metrics.onUserMessage({ text: "(pressed Finish & send plan)", source: "button" });
+        pushMetrics();
         pushInbox({ text: "(pressed Finish & send plan)", source: "button", finish: true });
+      } else if (msg.type === "metric" && msg.kind === "speech_done") {
+        metrics.onSpeechDone(msg);
+        pushMetrics();
       } else if (msg.type === "user_board") {
         board.userElements = Array.isArray(msg.elements) ? msg.elements : [];
         board.userSummary = Array.isArray(msg.summary) ? msg.summary : [];
@@ -89,9 +155,9 @@ export function install(server, S) {
     },
   };
 
-  // Bring the app Claude Code runs in (terminal, editor or the Claude app)
+  // Bring the app the host runs in (terminal, editor or desktop app)
   // back to the front, so the user lands next to the plan.
-  function focusClaude() {
+  function focusHost() {
     if (process.env.WHITEBOARD_NO_OPEN || process.platform !== "darwin") return;
     const bundle = process.env.__CFBundleIdentifier;
     const app = { Apple_Terminal: "Terminal", "iTerm.app": "iTerm", vscode: "Visual Studio Code", WezTerm: "WezTerm", ghostty: "Ghostty" }[process.env.TERM_PROGRAM];
@@ -130,9 +196,20 @@ export function install(server, S) {
   const CUT_IN = " The user has started talking over you, so stop here and call listen() now to hear them.";
 
   // Push the current layout to the page and wait until it has been drawn.
-  async function drawStep(note) {
+  async function drawStep(note, computeMs = 0) {
     await hub.start();
-    const res = await hub.request({ type: "step", layout: board.layout() }, 120000);
+    const layoutT0 = Date.now();
+    const layout = board.layout();
+    const layoutMs = Date.now() - layoutT0;
+    const ackT0 = Date.now();
+    const res = await hub.request({ type: "step", layout }, 120000);
+    const pageAckMs = Date.now() - ackT0;
+    currentBreakdown = {
+      computeMs: computeMs + layoutMs,
+      layoutMs,
+      pageAckMs,
+      ...(res.timing || {}),
+    };
     return text(`${note}${noPageHint(res)}${S.cutIn ? CUT_IN : ""}`);
   }
 
@@ -194,7 +271,7 @@ export function install(server, S) {
       mime = (res.headers.get("content-type") || "").split(";")[0];
       buf = Buffer.from(await res.arrayBuffer());
     } else {
-      const p = path.resolve(process.cwd(), src.replace(/^~(?=\/)/, process.env.HOME || "~"));
+      const p = path.resolve(workDir(), src.replace(/^~(?=\/)/, process.env.HOME || "~"));
       buf = fs.readFileSync(p);
       const ext = path.extname(p).toLowerCase();
       mime = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".svg": "image/svg+xml", ".webp": "image/webp" }[ext];
@@ -233,18 +310,28 @@ export function install(server, S) {
       inputSchema: {
         title: z.string().optional().describe("Short title for the session, shown at the top of the page"),
         fresh: z.boolean().optional().describe("Clear the board and the chat first (default false)"),
+        project_dir: z.string().optional().describe("Absolute path to the user's current project/workspace directory, used when saving the board and plan (defaults to the server's working directory)"),
       },
     },
-    guard(async ({ title: newTitle, fresh }) => {
+    guard(async ({ title: newTitle, fresh, project_dir }) => {
       const url = await hub.start();
+      if (project_dir && project_dir.trim()) {
+        S.projectDir = resolveDir(project_dir.trim());
+        metrics.setProjectDir(S.projectDir);
+      }
       if (fresh) {
         board.reset();
         transcript.length = 0;
         inbox.length = 0;
         S.lastSeenUser = new Map();
-        hub.broadcast({ type: "snapshot", layout: board.layout(), userElements: [], transcript, listening: S.listening });
+        metrics.reset({ title: newTitle || "Whiteboard", host: hostName, projectDir: workDir() });
+        hub.broadcast({ type: "snapshot", layout: board.layout(), userElements: [], transcript, listening: S.listening, host: hostName, hostProduct, metrics: metrics.snapshot() });
       }
-      if (newTitle) { S.title = newTitle; hub.broadcast({ type: "title", title: S.title }); }
+      if (newTitle) {
+        S.title = newTitle;
+        metrics.title = S.title;
+        hub.broadcast({ type: "title", title: S.title });
+      }
       const opened = hub.connected ? "already open" : openBrowser(url) ? "opening in the browser" : "could not open a browser";
       // Give a freshly opened tab a moment to connect.
       for (let i = 0; i < 40 && !hub.connected; i++) await new Promise((r) => setTimeout(r, 250));
@@ -268,7 +355,9 @@ export function install(server, S) {
       await hub.start();
       if (S.cutIn) return text("Not said: the user is talking over you. Call listen() now to hear them.");
       transcript.push({ who: "claude", text: t, at: Date.now() });
+      const ackT0 = Date.now();
       const res = await hub.request({ type: "say", entry: transcript.at(-1) }, 60000);
+      currentBreakdown = { pageAckMs: Date.now() - ackT0, ...(res.timing || {}) };
       if (res.interrupted || S.cutIn) return text("The user cut in while you were talking. Call listen() now to hear them.");
       if (inbox.length) return text(`Said.${noPageHint(res)} The user has sent a message meanwhile; call listen() to read it.`);
       return text(`Saying it.${noPageHint(res)}`);
@@ -282,27 +371,35 @@ export function install(server, S) {
         "Wait for the user's next message (spoken with push-to-talk or typed in the board's chat box), and get any changes they drew on the board since the last listen(). Spoken messages come from speech-to-text, so read past small transcription errors. " +
         "Blocks until they send something. Call it whenever it is the user's turn.",
       inputSchema: {
-        timeout_seconds: z.number().int().min(5).max(1800).optional().describe("Give up waiting after this long (default 600)"),
+        timeout_seconds: z.number().int().min(5).max(1800).optional().describe("Give up waiting after this long (default 600, or 120 in Antigravity)"),
       },
     },
-    guard(async ({ timeout_seconds = 600 }) => {
+    guard(async ({ timeout_seconds = defaultListenTimeout }) => {
       await hub.start();
+      let waitedMs = 0;
       if (!inbox.length) {
+        metrics.onListenWaiting();
+        pushMetrics();
+        const waitT0 = Date.now();
         S.listening = true;
         hub.broadcast({ type: "listening", on: true });
         await new Promise((resolve) => {
           const timer = setTimeout(() => { S.inboxWaiter = null; resolve(); }, timeout_seconds * 1000);
           S.inboxWaiter = () => { clearTimeout(timer); resolve(); };
         });
+        waitedMs = Date.now() - waitT0;
         S.listening = false;
         hub.broadcast({ type: "listening", on: false });
       }
       // Give a quick follow-up message a moment to arrive, like a person finishing a thought.
+      const coalesceT0 = Date.now();
       await new Promise((r) => setTimeout(r, 400));
+      const coalesceMs = Date.now() - coalesceT0;
       S.cutIn = false;
 
       const parts = [];
       const msgs = inbox.splice(0);
+      metrics.onListenReturned({ waitedMs, coalesceMs, hadUserMsg: msgs.length > 0 });
       for (const m of msgs) if (!m.finish) parts.push(`User (${m.source || "typed"}): ${m.text}`);
       if (msgs.some((m) => m.finish)) {
         parts.push(
@@ -365,7 +462,7 @@ export function install(server, S) {
         title: z.string().optional().describe("For a list: a heading line above the bullets"),
         items: z.array(z.string()).optional().describe("For a list: one entry per bullet"),
         icon: z.string().optional().describe("For icon (or a picture inside a shape): a name like user, cloud, database, server, lock, phone, or any emoji"),
-        points: z.array(z.tuple([z.number(), z.number()])).optional().describe("For line, arrow, freedraw: [x, y] points in pixels, relative to each other (e.g. [[0,0],[120,0],[120,60]])"),
+        points: z.array(z.array(z.number())).optional().describe("For line, arrow, freedraw: [x, y] points in pixels, relative to each other (e.g. [[0,0],[120,0],[120,60]])"),
         width: z.number().optional().describe("Size in pixels, for shapes, images or a straight line (optional)"),
         height: z.number().optional(),
         src: z.string().optional().describe("For image: a local file path, an http(s) URL or a data: URL"),
@@ -583,7 +680,7 @@ export function install(server, S) {
   reg(
     "clear_board",
     {
-      description: "Wipe Claude's drawing from the board (the user's own drawing stays). Only do this if the user asks.",
+      description: "Wipe the assistant's drawing from the board (the user's own drawing stays). Only do this if the user asks.",
       inputSchema: {},
     },
     guard(async () => {
@@ -595,12 +692,12 @@ export function install(server, S) {
     }),
   );
 
-  async function saveBoard(p, plan) {
+  async function saveBoard(p, plan, projectDir) {
     await hub.start();
     const res = await hub.request({ type: "export" }, 30000);
     if (res.noPage || res.timeout || !res.scene) throw new Error("The board tab is not open, so there is nothing to export. Ask the user to open " + hub.url);
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    const base = path.resolve(process.cwd(), p || path.join("whiteboard", `board-${stamp}`));
+    const base = path.resolve(workDir(projectDir), p || path.join("whiteboard", `board-${stamp}`));
     fs.mkdirSync(path.dirname(base), { recursive: true });
     const files = { excalidraw: `${base}.excalidraw` };
     fs.writeFileSync(files.excalidraw, JSON.stringify(res.scene, null, 2));
@@ -608,7 +705,7 @@ export function install(server, S) {
       files.png = `${base}.png`;
       fs.writeFileSync(files.png, Buffer.from(res.png, "base64"));
     }
-    const md = transcript.map((t) => `**${t.who === "user" ? "You" : "Claude"}:** ${t.text}`).join("\n\n");
+    const md = transcript.map((t) => `**${t.who === "user" ? "You" : hostName}:** ${t.text}`).join("\n\n");
     files.transcript = `${base}-transcript.md`;
     fs.writeFileSync(files.transcript, `# Whiteboard session\n\n${md}\n`);
     if (plan) {
@@ -620,8 +717,22 @@ export function install(server, S) {
       ].filter(Boolean).join("\n\n");
       fs.writeFileSync(files.plan, `${plan.trim()}\n\n---\n\n${links}\n`);
     }
+    if (metrics.events.length > 0) {
+      files.metrics = `${base}-metrics.json`;
+      fs.writeFileSync(files.metrics, JSON.stringify(metrics.snapshot(), null, 2));
+    }
     return files;
   }
+
+  reg(
+    "get_metrics",
+    {
+      description:
+        "Get timing metrics for the current whiteboard session (per-turn latency breakdown: STT, LLM thinking, TTS, drawing) and the path to the JSONL log file.",
+      inputSchema: {},
+    },
+    guard(async () => text(metrics.formatMarkdown())),
+  );
 
   reg(
     "save_board",
@@ -630,10 +741,11 @@ export function install(server, S) {
         "Save the board as an .excalidraw file and a PNG, plus the chat transcript as Markdown, without ending the session.",
       inputSchema: {
         path: z.string().optional().describe("File path without extension (default: whiteboard/board-<timestamp> in the current project)"),
+        project_dir: z.string().optional().describe("Project directory to save into (defaults to open_board's project_dir or the server's working directory)"),
       },
     },
-    guard(async ({ path: p }) => {
-      const files = await saveBoard(p);
+    guard(async ({ path: p, project_dir }) => {
+      const files = await saveBoard(p, undefined, project_dir);
       return text(`Saved:\n${Object.values(files).join("\n")}\n\nBoard summary:\n${board.summary()}`);
     }),
   );
@@ -650,12 +762,13 @@ export function install(server, S) {
           .describe(
             "The full plan in Markdown: # title, ## Goal, ## Components (and how they connect), ## Decisions (each with the options considered and why one won), ## Open questions, ## Next steps (concrete build steps in order).",
           ),
+        project_dir: z.string().optional().describe("Project directory to save into (defaults to open_board's project_dir or the server's working directory)"),
       },
     },
-    guard(async ({ plan }) => {
-      const files = await saveBoard(undefined, plan);
+    guard(async ({ plan, project_dir }) => {
+      const files = await saveBoard(undefined, plan, project_dir);
       hub.broadcast({ type: "plan", plan, files });
-      setTimeout(focusClaude, 1500);
+      setTimeout(focusHost, 1500);
       return text(
         `Plan handed back. Files:\n${Object.values(files).join("\n")}\n\n` +
           "The board page now shows a short done screen and the user has been brought back here. In this conversation (not with say), show the user the plan in full, link the plan file, and ask whether to start building it. " +
@@ -664,6 +777,56 @@ export function install(server, S) {
       );
     }),
   );
+
+  if (!singleTool) {
+    for (const [name, def] of defs) {
+      tools.push(server.registerTool(name, def.config, def.handler));
+    }
+  } else {
+    const actionNames = [...defs.keys()];
+    tools.push(
+      server.registerTool(
+        "whiteboard",
+        {
+          description:
+            "Shared Excalidraw whiteboard tool. Pass action and optional params object.\n" +
+            "Actions and params:\n" +
+            "- open_board: { title?, fresh?, project_dir? }\n" +
+            "- say: { text }\n" +
+            "- listen: { timeout_seconds? }\n" +
+            "- add_component: { id, label, kind?, near?, importance?, icon?, place?, look? } (kinds: service, database, queue, cache, client, storage, external, generic, decision; importance: core|normal|detail)\n" +
+            "- draw: { type, id?, text?, title?, items?, icon?, points?, width?, height?, src?, place?, look? } (types: text, list, sticky, rectangle, ellipse, diamond, icon, line, arrow, freedraw, image)\n" +
+            "- draw_raw: { elements, id?, relative_to? }\n" +
+            "- connect: { from, to, label?, style?, look? } (style: solid|dashed)\n" +
+            "- group: { label, members, id?, look? }\n" +
+            "- annotate: { target, text, side? }\n" +
+            "- update: { id, label?, text?, title?, items?, kind?, importance?, icon? }\n" +
+            "- style: { ids, look?, layer? }\n" +
+            "- move: { id, relative_to, side?, align?, gap? }\n" +
+            "- mark: { target, mark, color? } (circle|strike|cross|underline|check|star|question|clear)\n" +
+            "- remove: { id }\n" +
+            "- highlight: { ids }\n" +
+            "- set_direction: { direction?, root?, reset_positions? } (LR|TB|RL|BT)\n" +
+            "- read_board: {}\n" +
+            "- clear_board: {}\n" +
+            "- save_board: { path?, project_dir? }\n" +
+            "- finish_plan: { plan, project_dir? }\n" +
+            "- get_metrics: {}",
+          inputSchema: {
+            action: z.enum(actionNames).describe("Whiteboard action to perform"),
+            params: z.record(z.string(), z.any()).optional().describe("Parameters for the action (omit or {} if none)"),
+          },
+        },
+        guard(async ({ action, params }) => {
+          const def = defs.get(action);
+          if (!def) return fail(`Unknown action: ${action}`);
+          const parsed = z.object(def.config.inputSchema).safeParse(params || {});
+          if (!parsed.success) return fail(`Invalid params for ${action}: ${parsed.error.message}`);
+          return await def.handler(parsed.data);
+        }),
+      ),
+    );
+  }
 
   return tools;
 }

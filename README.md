@@ -1,8 +1,8 @@
 # Whiteboard Planner
 
-A planner for Claude that works on a shared whiteboard, the way a real colleague would.
+A planner for Claude Code and Antigravity that works on a shared whiteboard, the way a real colleague would.
 
-Instead of producing a finished system design in seconds, Claude sits at the whiteboard with you: you talk through the problem together, sketch components and data flows, weigh options, and expand the parts that need more detail. It paces itself the way a person does, so you can follow, push back, and steer.
+Instead of producing a finished system design in seconds, the assistant sits at the whiteboard with you: you talk through the problem together, sketch components and data flows, weigh options, and expand the parts that need more detail. It paces itself the way a person does, so you can follow, push back, and steer.
 
 ## Goals
 
@@ -13,6 +13,26 @@ Instead of producing a finished system design in seconds, Claude sits at the whi
 - **Expand on demand.** Zoom into any part of the design and work it out in more detail.
 
 ![Claude drawing a URL shortener on the board](docs/demo.gif)
+
+## Install (Antigravity)
+
+You need Antigravity and Node.js 18 or newer. Nothing else: the plugin ships prebuilt.
+
+Clone this repository and install the plugin with the Antigravity CLI:
+
+```
+git clone https://github.com/vsromanc/whiteboard-planner.git
+agy plugin install ./whiteboard-planner/plugins/whiteboard
+```
+
+Or link your local checkout directly into `~/.gemini/config/plugins/whiteboard` for live development:
+
+```
+cd whiteboard-planner
+npm run link-antigravity
+```
+
+In Antigravity, all whiteboard actions run through a single `whiteboard` MCP tool so you only need to approve permissions once per conversation (or once permanently).
 
 ## Install (Claude Code)
 
@@ -49,9 +69,9 @@ Start a new conversation in the project you want to plan and type:
 /whiteboard
 ```
 
-A browser tab opens at `http://localhost:3737` with the board and a chat box. Claude says hello and asks what we're designing, so you can just say it out loud (or type it).
+A browser tab opens at `http://localhost:3737` with the board and a chat box. The assistant says hello and asks what you're designing, so you can just say it out loud (or type it).
 
-You can also give the topic up front, like `/whiteboard a URL shortener`, and Claude starts with a first question about it. (`/whiteboard:whiteboard` is the full name; you only need it if another plugin also has a `/whiteboard` command.) From there:
+You can also give the topic up front, like `/whiteboard a URL shortener`, and it starts with a first question about it. (In Claude Code, `/whiteboard:whiteboard` is the full name if another plugin also has a `/whiteboard` command.) From there:
 
 - **Talk:** hold **Space** (or the 🎤 button) while you speak, and let go to send. You can also click 🎤 once to start and again to send. Your words show up live in the box, and Esc cancels. The first time, the browser asks for microphone access. Or turn on **hands-free** in Voice settings: just talk, and a short pause sends it.
 - **Hear Claude:** Claude talks back in a natural voice and narrates as the pen draws, one short sentence at a time. Start talking (or typing) to cut it off, like in a real conversation.
@@ -87,7 +107,7 @@ node scripts/smoke.mjs /tmp/out   # drives the tools and a headless browser, sav
 # next to: WHITEBOARD_NO_OPEN=1 claude -p "/whiteboard a URL shortener" --plugin-dir plugins/whiteboard
 ```
 
-Developing: run `npm run link-plugin` once so Claude runs the plugin straight from this checkout, then `npm run dev`. Every save rebuilds; the running whiteboard server swaps in the new code without losing the board, and the open board tab reloads itself, so there's no need to restart Claude. Only edits to the `/whiteboard` command text (`plugins/whiteboard/commands/whiteboard.md`) or to the launcher (`src/server/shim.js`) need `/reload-plugins`. `node scripts/reload-test.mjs` checks the live reload.
+Developing: run `npm run link-plugin` (Claude Code) or `npm run link-antigravity` (Antigravity) once so the host runs the plugin straight from this checkout, then `npm run dev`. Every save rebuilds; the running whiteboard server swaps in the new code without losing the board, and the open board tab reloads itself, so there's no need to restart. Only edits to the `/whiteboard` skill (`plugins/whiteboard/skills/whiteboard/SKILL.md`) or to the launcher (`src/server/shim.js`) need a plugin reload. `node scripts/reload-test.mjs` checks the live reload.
 
 The source is in `src/server` (MCP server, board model and layout, local web server) and `web/src` (the Excalidraw page and the drawing animator). The built files in `plugins/whiteboard/dist` are committed so the plugin installs without a build step: run `npm run build` and commit them after changing the source.
 

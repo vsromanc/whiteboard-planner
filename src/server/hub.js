@@ -21,10 +21,12 @@ const MIME = {
 };
 
 export class Hub {
-  constructor({ webRoot, onMessage, getSnapshot, log }) {
+  constructor({ webRoot, onMessage, getSnapshot, getMetrics, onApiMetric, log }) {
     this.webRoot = webRoot;
     this.onMessage = onMessage;
     this.getSnapshot = getSnapshot;
+    this.getMetrics = getMetrics;
+    this.onApiMetric = onApiMetric;
     this.log = log;
     this.clients = new Set();
     this.pending = new Map(); // seq -> resolve
@@ -110,6 +112,7 @@ export class Hub {
     if (!okOrigin || req.headers["x-wb"] !== "1") { res.writeHead(403).end(); return; }
 
     if (req.method === "GET" && p === "/api/voice") { json(res, 200, voice.voiceStatus()); return; }
+    if (req.method === "GET" && p === "/api/metrics") { json(res, 200, this.getMetrics ? this.getMetrics() : { turns: [] }); return; }
     if (req.method === "GET" && p === "/api/voices") {
       let list = [];
       try { list = await voice.listElevenVoices(); } catch (err) { this.log(`voices: ${err.message}`); }
@@ -134,8 +137,16 @@ export class Hub {
     }
     if (p === "/api/tts") {
       const { provider, text, voice: v, previous, rate } = JSON.parse(body.toString("utf8"));
+      const t0 = Date.now();
       const id = voice.prepareClip(provider, String(text || "").slice(0, 1000), { voice: v, previous, rate });
       const ready = await voice.clipReady(id);
+      this.onApiMetric?.({
+        kind: "tts_api",
+        provider,
+        textLen: String(text || "").length,
+        ms: Date.now() - t0,
+        error: ready.error || null,
+      });
       if (ready.error) { json(res, 502, { error: ready.error }); return; }
       json(res, 200, { id, url: `/api/tts/${id}` });
       return;
@@ -145,7 +156,9 @@ export class Hub {
       const meta = JSON.parse(q.get("meta") || "{}");
       const t0 = Date.now();
       const text = await voice.transcribe(q.get("provider"), body, req.headers["content-type"] || "audio/webm", meta);
-      this.log(`stt ${q.get("provider")} ${body.length} bytes in ${Date.now() - t0} ms`);
+      const ms = Date.now() - t0;
+      this.log(`stt ${q.get("provider")} ${body.length} bytes in ${ms} ms`);
+      this.onApiMetric?.({ kind: "stt_api", provider: q.get("provider"), bytes: body.length, ms });
       json(res, 200, { text });
       return;
     }

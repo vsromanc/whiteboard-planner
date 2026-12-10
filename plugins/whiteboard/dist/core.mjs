@@ -3781,8 +3781,8 @@ var require_websocket_server = __commonJS({
 });
 
 // src/server/index.js
-import fs3 from "node:fs";
-import path3 from "node:path";
+import fs4 from "node:fs";
+import path4 from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -7395,10 +7395,12 @@ var MIME = {
   ".png": "image/png"
 };
 var Hub = class {
-  constructor({ webRoot: webRoot2, onMessage, getSnapshot, log: log2 }) {
+  constructor({ webRoot: webRoot2, onMessage, getSnapshot, getMetrics, onApiMetric, log: log2 }) {
     this.webRoot = webRoot2;
     this.onMessage = onMessage;
     this.getSnapshot = getSnapshot;
+    this.getMetrics = getMetrics;
+    this.onApiMetric = onApiMetric;
     this.log = log2;
     this.clients = /* @__PURE__ */ new Set();
     this.pending = /* @__PURE__ */ new Map();
@@ -7491,6 +7493,10 @@ var Hub = class {
       json(res, 200, voiceStatus());
       return;
     }
+    if (req.method === "GET" && p === "/api/metrics") {
+      json(res, 200, this.getMetrics ? this.getMetrics() : { turns: [] });
+      return;
+    }
     if (req.method === "GET" && p === "/api/voices") {
       let list = [];
       try {
@@ -7521,8 +7527,16 @@ var Hub = class {
     }
     if (p === "/api/tts") {
       const { provider, text, voice: v, previous, rate } = JSON.parse(body.toString("utf8"));
+      const t0 = Date.now();
       const id = prepareClip(provider, String(text || "").slice(0, 1e3), { voice: v, previous, rate });
       const ready = await clipReady(id);
+      this.onApiMetric?.({
+        kind: "tts_api",
+        provider,
+        textLen: String(text || "").length,
+        ms: Date.now() - t0,
+        error: ready.error || null
+      });
       if (ready.error) {
         json(res, 502, { error: ready.error });
         return;
@@ -7535,7 +7549,9 @@ var Hub = class {
       const meta = JSON.parse(q2.get("meta") || "{}");
       const t0 = Date.now();
       const text = await transcribe(q2.get("provider"), body, req.headers["content-type"] || "audio/webm", meta);
-      this.log(`stt ${q2.get("provider")} ${body.length} bytes in ${Date.now() - t0} ms`);
+      const ms = Date.now() - t0;
+      this.log(`stt ${q2.get("provider")} ${body.length} bytes in ${ms} ms`);
+      this.onApiMetric?.({ kind: "stt_api", provider: q2.get("provider"), bytes: body.length, ms });
       json(res, 200, { text });
       return;
     }
@@ -7616,17 +7632,380 @@ function readBody(req, limit) {
   });
 }
 
+// src/server/metrics.js
+import fs3 from "node:fs";
+import os2 from "node:os";
+import path3 from "node:path";
+var DRAW_TOOLS = /* @__PURE__ */ new Set([
+  "add_component",
+  "draw",
+  "draw_raw",
+  "connect",
+  "group",
+  "annotate",
+  "update",
+  "style",
+  "move",
+  "mark",
+  "remove",
+  "highlight",
+  "set_direction",
+  "clear_board"
+]);
+function makeStamp() {
+  return (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
+}
+function fmtMs(ms) {
+  if (ms === null || ms === void 0 || Number.isNaN(ms)) return "\u2014";
+  if (ms < 1e3) return `${Math.round(ms)}ms`;
+  return `${(ms / 1e3).toFixed(2)}s`;
+}
+function emptyTurn(turn, source, userText, startedAt) {
+  return {
+    turn,
+    source,
+    userText,
+    startedAt,
+    endedAt: null,
+    sttMs: null,
+    tailMs: null,
+    listenCoalesceMs: null,
+    llmFirstToolMs: null,
+    firstActionMs: null,
+    steps: [],
+    totals: {
+      totalMs: 0,
+      sttMs: 0,
+      coalesceMs: 0,
+      llmMs: 0,
+      ttsWaitMs: 0,
+      drawMs: 0,
+      otherToolMs: 0,
+      toolCount: 0
+    }
+  };
+}
+var Metrics = class {
+  constructor({ host = "Claude", title = "Whiteboard", projectDir = null } = {}) {
+    this.sessionId = makeStamp();
+    this.startedAt = Date.now();
+    this.host = host;
+    this.title = title;
+    this.projectDir = projectDir;
+    this.logFile = null;
+    this.events = [];
+    this.turns = [emptyTurn(0, "startup", "(session start)", this.startedAt)];
+    this.lastToolEndAt = null;
+    this.lastToolName = null;
+    this.listenReturnedAt = null;
+  }
+  reset({ title, host, projectDir } = {}) {
+    this.sessionId = makeStamp();
+    this.startedAt = Date.now();
+    if (host) this.host = host;
+    if (title) this.title = title;
+    if (projectDir !== void 0) this.projectDir = projectDir;
+    this.logFile = null;
+    this.events = [];
+    this.turns = [emptyTurn(0, "startup", "(session start)", this.startedAt)];
+    this.lastToolEndAt = null;
+    this.lastToolName = null;
+    this.listenReturnedAt = null;
+    this.record({ type: "session_start", host: this.host, title: this.title });
+  }
+  setProjectDir(dir) {
+    if (dir) this.projectDir = dir;
+  }
+  _ensureLogFile() {
+    if (this.logFile) return this.logFile;
+    const primary = path3.join(this.projectDir || process.cwd(), "whiteboard", `metrics-${this.sessionId}.jsonl`);
+    try {
+      fs3.mkdirSync(path3.dirname(primary), { recursive: true });
+      fs3.appendFileSync(primary, "");
+      this.logFile = primary;
+      return this.logFile;
+    } catch {
+      const fallback = path3.join(os2.homedir(), ".config", "whiteboard", "metrics", `metrics-${this.sessionId}.jsonl`);
+      try {
+        fs3.mkdirSync(path3.dirname(fallback), { recursive: true });
+        fs3.appendFileSync(fallback, "");
+        this.logFile = fallback;
+        return this.logFile;
+      } catch {
+        return null;
+      }
+    }
+  }
+  record(ev) {
+    const entry = { at: Date.now(), sessionId: this.sessionId, ...ev };
+    this.events.push(entry);
+    if (this.events.length > 1e3) this.events.splice(0, this.events.length - 1e3);
+    const file = this._ensureLogFile();
+    if (file) {
+      try {
+        fs3.appendFileSync(file, JSON.stringify(entry) + "\n");
+      } catch {
+      }
+    }
+  }
+  currentTurn() {
+    if (!this.turns.length) {
+      this.turns.push(emptyTurn(0, "startup", "(session start)", Date.now()));
+    }
+    return this.turns[this.turns.length - 1];
+  }
+  _recomputeTotals(t) {
+    let sttMs = 0;
+    let coalesceMs = 0;
+    let llmMs = 0;
+    let ttsWaitMs = 0;
+    let drawMs = 0;
+    let otherToolMs = 0;
+    let toolCount = 0;
+    let lastStepEnd = t.startedAt;
+    for (const s of t.steps) {
+      if (typeof s.at === "number" && s.at > lastStepEnd) lastStepEnd = s.at;
+      if (s.kind === "stt") sttMs += s.ms || 0;
+      else if (s.kind === "listen_handoff") coalesceMs += s.ms || 0;
+      else if (s.kind === "llm_gap") llmMs += s.ms || 0;
+      else if (s.kind === "tool") {
+        toolCount++;
+        if (s.name === "say") ttsWaitMs += s.ms || 0;
+        else if (DRAW_TOOLS.has(s.name)) drawMs += s.ms || 0;
+        else otherToolMs += s.ms || 0;
+      }
+    }
+    const end = t.endedAt || (t.steps.length ? lastStepEnd : Date.now());
+    t.totals = {
+      totalMs: Math.max(0, Math.round(end - t.startedAt)),
+      sttMs: Math.round(sttMs),
+      coalesceMs: Math.round(coalesceMs),
+      llmMs: Math.round(llmMs),
+      ttsWaitMs: Math.round(ttsWaitMs),
+      drawMs: Math.round(drawMs),
+      otherToolMs: Math.round(otherToolMs),
+      toolCount
+    };
+  }
+  onUserMessage({ text, source = "typed", clientTiming = null }) {
+    const now = Date.now();
+    const rawInputMs = Number(clientTiming?.totalInputMs);
+    const clampedInputMs = Number.isFinite(rawInputMs) ? Math.min(12e4, Math.max(0, Math.round(rawInputMs))) : 0;
+    const startedAt = now - clampedInputMs;
+    const t = emptyTurn(this.turns.length, source, String(text || "").slice(0, 140), startedAt);
+    if (clientTiming && (clientTiming.tailMs !== void 0 || clientTiming.sttMs !== void 0)) {
+      if (clientTiming.tailMs !== void 0) t.tailMs = Math.round(Number(clientTiming.tailMs) || 0);
+      if (clientTiming.sttMs !== void 0) t.sttMs = Math.round(Number(clientTiming.sttMs) || 0);
+      t.steps.push({
+        kind: "stt",
+        name: clientTiming.mode || source,
+        ms: Math.round(Number(clientTiming.totalInputMs ?? clientTiming.sttMs ?? 0) || 0),
+        at: now,
+        offsetMs: Math.max(0, now - t.startedAt),
+        breakdown: clientTiming
+      });
+    }
+    this.turns.push(t);
+    this._recomputeTotals(t);
+    this.record({ type: "turn_start", turn: t.turn, source, userText: t.userText, clientTiming });
+  }
+  onApiMetric(ev) {
+    this.record({ type: ev.kind, ...ev });
+    if (ev.kind === "tts_api") {
+      const t = this.currentTurn();
+      const now = Date.now();
+      t.steps.push({
+        kind: "tts_api",
+        name: ev.provider || "tts",
+        ms: Math.round(ev.ms || 0),
+        detail: `${ev.textLen || 0} chars`,
+        at: now,
+        offsetMs: Math.max(0, now - t.startedAt),
+        breakdown: ev
+      });
+    }
+  }
+  onListenWaiting() {
+    const t = this.currentTurn();
+    if (t.turn > 0 && t.steps.some((s) => s.kind === "tool") && !t.endedAt) {
+      t.endedAt = Date.now();
+      this._recomputeTotals(t);
+      this.record({
+        type: "turn_summary",
+        turn: t.turn,
+        firstActionMs: t.firstActionMs,
+        llmFirstToolMs: t.llmFirstToolMs,
+        totals: t.totals
+      });
+    }
+  }
+  onListenReturned({ waitedMs, coalesceMs, hadUserMsg }) {
+    const now = Date.now();
+    this.listenReturnedAt = now;
+    this.lastToolEndAt = now;
+    this.lastToolName = "listen";
+    const t = this.currentTurn();
+    if (hadUserMsg) {
+      t.listenCoalesceMs = Math.round(coalesceMs || 0);
+      t.steps.push({
+        kind: "listen_handoff",
+        name: "listen_coalesce",
+        ms: t.listenCoalesceMs,
+        at: now,
+        offsetMs: Math.max(0, now - t.startedAt)
+      });
+      this._recomputeTotals(t);
+    }
+    this.record({
+      type: "listen_returned",
+      turn: t.turn,
+      waitedMs: Math.round(waitedMs || 0),
+      coalesceMs: Math.round(coalesceMs || 0),
+      hadUserMsg: !!hadUserMsg
+    });
+  }
+  onToolStart(name, detail = "") {
+    const startAt = Date.now();
+    const t = this.currentTurn();
+    if (name !== "listen" && name !== "get_metrics" && this.lastToolEndAt) {
+      const gapMs = Math.max(0, startAt - this.lastToolEndAt);
+      this.record({ type: "llm_gap", turn: t.turn, from: this.lastToolName, to: name, ms: gapMs });
+      t.steps.push({
+        kind: "llm_gap",
+        name: `${this.lastToolName} -> ${name}`,
+        ms: gapMs,
+        at: startAt,
+        offsetMs: Math.max(0, startAt - t.startedAt)
+      });
+      if (this.listenReturnedAt && t.llmFirstToolMs === null) {
+        t.llmFirstToolMs = Math.max(0, startAt - this.listenReturnedAt);
+      }
+    }
+    return { startAt, name, detail };
+  }
+  onToolEnd(handle, breakdown = null) {
+    const endAt = Date.now();
+    const ms = Math.max(0, endAt - handle.startAt);
+    const t = this.currentTurn();
+    this.lastToolEndAt = endAt;
+    this.lastToolName = handle.name;
+    if (handle.name !== "listen" && handle.name !== "get_metrics") {
+      t.steps.push({
+        kind: "tool",
+        name: handle.name,
+        ...handle.detail ? { detail: handle.detail } : {},
+        ms,
+        at: endAt,
+        offsetMs: Math.max(0, endAt - t.startedAt),
+        ...breakdown ? { breakdown } : {}
+      });
+      if (t.firstActionMs === null && (handle.name === "say" || DRAW_TOOLS.has(handle.name))) {
+        t.firstActionMs = Math.max(0, (handle.name === "say" ? endAt : handle.startAt) - t.startedAt);
+      }
+      this._recomputeTotals(t);
+    }
+    this.record({
+      type: "tool",
+      turn: t.turn,
+      name: handle.name,
+      ...handle.detail ? { detail: handle.detail } : {},
+      ms,
+      ...breakdown ? { breakdown } : {}
+    });
+  }
+  onSpeechDone({ textLen, ms, interrupted }) {
+    const t = this.currentTurn();
+    const rounded = Math.round(ms || 0);
+    this.record({ type: "speech_done", turn: t.turn, textLen, ms: rounded, interrupted: !!interrupted });
+    for (let i = t.steps.length - 1; i >= 0; i--) {
+      const s = t.steps[i];
+      if (s.kind === "tool" && s.name === "say" && s.breakdown?.spokenMs === void 0) {
+        s.breakdown = { ...s.breakdown || {}, spokenMs: rounded, interrupted: !!interrupted };
+        break;
+      }
+    }
+  }
+  snapshot() {
+    this._ensureLogFile();
+    return {
+      sessionId: this.sessionId,
+      startedAt: this.startedAt,
+      host: this.host,
+      title: this.title,
+      logFile: this.logFile,
+      turns: this.turns.slice(-25)
+    };
+  }
+  formatMarkdown() {
+    this._ensureLogFile();
+    const lines = [
+      `# Whiteboard timing metrics (${this.title})`,
+      `- **Session:** \`${this.sessionId}\` (${this.host})`,
+      `- **JSONL log:** ${this.logFile ? `\`${this.logFile}\`` : "(not written yet)"}`,
+      ""
+    ];
+    const visible = this.turns.filter((t) => t.turn > 0 || t.steps.length > 0);
+    if (!visible.length) {
+      lines.push("No turns recorded yet.");
+      return lines.join("\n");
+    }
+    for (const t of visible) {
+      const header = t.turn === 0 ? "Startup" : `Turn ${t.turn} (${t.source})`;
+      lines.push(`## ${header}: ${t.userText}`);
+      const summary = [
+        `Total: **${fmtMs(t.totals.totalMs)}**`,
+        t.firstActionMs !== null ? `TTFR: **${fmtMs(t.firstActionMs)}**` : null,
+        t.totals.sttMs ? `STT: ${fmtMs(t.totals.sttMs)}` : null,
+        t.totals.coalesceMs ? `Coalesce: ${fmtMs(t.totals.coalesceMs)}` : null,
+        t.totals.llmMs ? `LLM: ${fmtMs(t.totals.llmMs)}` : null,
+        t.totals.ttsWaitMs ? `TTS wait: ${fmtMs(t.totals.ttsWaitMs)}` : null,
+        t.totals.drawMs ? `Draw: ${fmtMs(t.totals.drawMs)}` : null,
+        t.totals.otherToolMs ? `Other: ${fmtMs(t.totals.otherToolMs)}` : null
+      ].filter(Boolean);
+      lines.push(summary.join(" \xB7 "));
+      lines.push("");
+      if (t.steps.length) {
+        lines.push("| +Offset | Kind | Step | Duration | Details |");
+        lines.push("|---:|---|---|---:|---|");
+        for (const s of t.steps) {
+          const label = s.detail ? `${s.name} (${s.detail})` : s.name;
+          const b = s.breakdown || {};
+          const notes = [
+            b.tailMs !== void 0 ? `tail ${fmtMs(b.tailMs)}` : null,
+            b.sttMs !== void 0 ? `stt ${fmtMs(b.sttMs)}` : null,
+            b.computeMs !== void 0 ? `compute ${fmtMs(b.computeMs)}` : null,
+            b.queueWaitMs !== void 0 ? `queue ${fmtMs(b.queueWaitMs)}` : null,
+            b.fontsMs !== void 0 ? `fonts ${fmtMs(b.fontsMs)}` : null,
+            b.animateMs !== void 0 ? `animate ${fmtMs(b.animateMs)}` : null,
+            b.waitPrevSpeechMs !== void 0 ? `prevSpeech ${fmtMs(b.waitPrevSpeechMs)}` : null,
+            b.ttsStartMs !== void 0 ? `ttsStart ${fmtMs(b.ttsStartMs)}` : null,
+            b.spokenMs !== void 0 ? `spoken ${fmtMs(b.spokenMs)}` : null,
+            b.error ? `error: ${b.error}` : null
+          ].filter(Boolean).join(", ");
+          lines.push(`| +${fmtMs(s.offsetMs)} | ${s.kind} | ${label.replace(/\|/g, "\\|")} | ${fmtMs(s.ms)} | ${notes} |`);
+        }
+        lines.push("");
+      }
+    }
+    return lines.join("\n");
+  }
+};
+
 // src/server/index.js
-var here = path3.dirname(fileURLToPath(import.meta.url));
-var webRoot = path3.resolve(process.env.WHITEBOARD_WEB_ROOT || path3.join(here, "web"));
+var here = path4.dirname(fileURLToPath(import.meta.url));
+var webRoot = path4.resolve(process.env.WHITEBOARD_WEB_ROOT || path4.join(here, "web"));
 var log = (...a) => console.error("[whiteboard]", ...a);
 function install(server, S2) {
+  const isAntigravity = /^antigravity$/i.test(process.env.WHITEBOARD_HOST || "") || process.env.__CFBundleIdentifier === "com.google.antigravity" || Boolean(process.env.ANTIGRAVITY_AGENT || process.env.ANTIGRAVITY_LS_ADDRESS);
+  const hostName = process.env.WHITEBOARD_HOST || (isAntigravity ? "Antigravity" : "Claude");
+  const hostProduct = isAntigravity ? "Antigravity" : "Claude Code";
+  const defaultListenTimeout = Math.min(
+    1800,
+    Math.max(5, Number(process.env.WHITEBOARD_LISTEN_TIMEOUT) || (isAntigravity ? 120 : 600))
+  );
+  const singleTool = process.env.WHITEBOARD_SINGLE_TOOL === "1" || process.env.WHITEBOARD_SINGLE_TOOL !== "0" && /^antigravity$/i.test(process.env.WHITEBOARD_HOST || "");
   const tools = [];
-  const reg = (...args) => {
-    const t = server.registerTool(...args);
-    tools.push(t);
-    return t;
-  };
+  const defs = /* @__PURE__ */ new Map();
   if (!S2.board) S2.board = new Board();
   else if (!(S2.board instanceof Board)) S2.board = Object.assign(new Board(), S2.board);
   const board = S2.board;
@@ -7637,6 +8016,12 @@ function install(server, S2) {
   S2.listening ??= false;
   S2.cutIn ??= false;
   S2.title ??= "Whiteboard";
+  S2.projectDir ??= null;
+  const resolveDir = (d) => path4.resolve(d.replace(/^~(?=\/|$)/, process.env.HOME || "~"));
+  const workDir = (override) => override ? resolveDir(override) : S2.projectDir || process.cwd();
+  if (!S2.metrics) S2.metrics = new Metrics({ host: hostName, title: S2.title, projectDir: workDir() });
+  else if (!(S2.metrics instanceof Metrics)) S2.metrics = Object.assign(new Metrics({ host: hostName, title: S2.title, projectDir: workDir() }), S2.metrics);
+  const metrics = S2.metrics;
   const inbox = S2.inbox;
   const transcript = S2.transcript;
   function pushInbox(item) {
@@ -7651,29 +8036,76 @@ function install(server, S2) {
     webRoot,
     log,
     getSnapshot: () => S2.handlers.getSnapshot(),
+    getMetrics: () => S2.handlers.getMetrics(),
+    onApiMetric: (ev) => S2.handlers.onApiMetric(ev),
     onMessage: (msg) => S2.handlers.onMessage(msg)
   });
   const hub = S2.hub;
+  hub.getMetrics = () => S2.handlers.getMetrics();
+  hub.onApiMetric = (ev) => S2.handlers.onApiMetric(ev);
+  const pushMetrics = () => hub.broadcast({ type: "metrics", metrics: metrics.snapshot() });
+  let currentBreakdown = null;
+  const toolDetail = (name, a = {}) => {
+    if (name === "say") return String(a.text || "").slice(0, 50);
+    if (name === "connect") return `${a.from || ""}->${a.to || ""}`;
+    if (name === "draw") return a.id ? `${a.type}:${a.id}` : a.type || "";
+    if (name === "open_board") return a.title || (a.fresh ? "fresh" : "");
+    if (name === "group") return a.label || a.id || "";
+    if (name === "annotate") return a.target || "";
+    if (name === "mark") return `${a.target || ""}:${a.mark || ""}`;
+    if (name === "style" || name === "highlight") return Array.isArray(a.ids) ? a.ids.join(",") : "";
+    if (name === "set_direction") return a.root ? `${a.direction || "TB"}:${a.root}` : a.direction || "";
+    return a.id || a.target || "";
+  };
+  const reg = (name, config, handler) => {
+    const timedHandler = async (args) => {
+      const handle = metrics.onToolStart(name, toolDetail(name, args));
+      currentBreakdown = null;
+      try {
+        return await handler(args);
+      } finally {
+        metrics.onToolEnd(handle, currentBreakdown);
+        currentBreakdown = null;
+        pushMetrics();
+      }
+    };
+    defs.set(name, { config, handler: timedHandler });
+  };
   S2.handlers = {
     getSnapshot: () => ({
       layout: board.layout(),
       userElements: board.userElements,
       transcript,
       listening: S2.listening,
-      title: S2.title
+      title: S2.title,
+      host: hostName,
+      hostProduct,
+      metrics: metrics.snapshot()
     }),
+    getMetrics: () => metrics.snapshot(),
+    onApiMetric(ev) {
+      metrics.onApiMetric(ev);
+      pushMetrics();
+    },
     onMessage(msg) {
       if (msg.type === "user_message" && typeof msg.text === "string" && msg.text.trim()) {
         const text2 = msg.text.trim();
         transcript.push({ who: "user", text: text2, at: Date.now() });
         hub.broadcast({ type: "transcript", entry: transcript.at(-1) });
+        metrics.onUserMessage({ text: text2, source: msg.source === "voice" ? "voice" : "typed", clientTiming: msg.timing || null });
+        pushMetrics();
         pushInbox({ text: text2, source: msg.source === "voice" ? "spoke" : "typed" });
       } else if (msg.type === "interrupt") {
         S2.cutIn = true;
       } else if (msg.type === "finish") {
         transcript.push({ who: "user", text: "(pressed Finish & send plan)", at: Date.now() });
         hub.broadcast({ type: "transcript", entry: transcript.at(-1) });
+        metrics.onUserMessage({ text: "(pressed Finish & send plan)", source: "button" });
+        pushMetrics();
         pushInbox({ text: "(pressed Finish & send plan)", source: "button", finish: true });
+      } else if (msg.type === "metric" && msg.kind === "speech_done") {
+        metrics.onSpeechDone(msg);
+        pushMetrics();
       } else if (msg.type === "user_board") {
         board.userElements = Array.isArray(msg.elements) ? msg.elements : [];
         board.userSummary = Array.isArray(msg.summary) ? msg.summary : [];
@@ -7683,7 +8115,7 @@ function install(server, S2) {
       }
     }
   };
-  function focusClaude() {
+  function focusHost() {
     if (process.env.WHITEBOARD_NO_OPEN || process.platform !== "darwin") return;
     const bundle = process.env.__CFBundleIdentifier;
     const app = { Apple_Terminal: "Terminal", "iTerm.app": "iTerm", vscode: "Visual Studio Code", WezTerm: "WezTerm", ghostty: "Ghostty" }[process.env.TERM_PROGRAM];
@@ -7716,9 +8148,20 @@ function install(server, S2) {
     return res.noPage ? ` (No board tab is open, so nothing was shown. Ask the user to open ${hub.url} or call open_board.)` : "";
   }
   const CUT_IN = " The user has started talking over you, so stop here and call listen() now to hear them.";
-  async function drawStep(note) {
+  async function drawStep(note, computeMs = 0) {
     await hub.start();
-    const res = await hub.request({ type: "step", layout: board.layout() }, 12e4);
+    const layoutT0 = Date.now();
+    const layout = board.layout();
+    const layoutMs = Date.now() - layoutT0;
+    const ackT0 = Date.now();
+    const res = await hub.request({ type: "step", layout }, 12e4);
+    const pageAckMs = Date.now() - ackT0;
+    currentBreakdown = {
+      computeMs: computeMs + layoutMs,
+      layoutMs,
+      pageAckMs,
+      ...res.timing || {}
+    };
     return text(`${note}${noPageHint(res)}${S2.cutIn ? CUT_IN : ""}`);
   }
   function guard(fn2) {
@@ -7771,9 +8214,9 @@ function install(server, S2) {
       mime = (res.headers.get("content-type") || "").split(";")[0];
       buf = Buffer.from(await res.arrayBuffer());
     } else {
-      const p = path3.resolve(process.cwd(), src.replace(/^~(?=\/)/, process.env.HOME || "~"));
-      buf = fs3.readFileSync(p);
-      const ext = path3.extname(p).toLowerCase();
+      const p = path4.resolve(workDir(), src.replace(/^~(?=\/)/, process.env.HOME || "~"));
+      buf = fs4.readFileSync(p);
+      const ext = path4.extname(p).toLowerCase();
       mime = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".svg": "image/svg+xml", ".webp": "image/webp" }[ext];
     }
     if (buf.length > 4 * 1024 * 1024) throw new Error("That image is over 4 MB; use a smaller one.");
@@ -7819,20 +8262,27 @@ function install(server, S2) {
       description: "Start the whiteboard and open it in the user's browser. Call this once at the start of a whiteboard session.",
       inputSchema: {
         title: z.string().optional().describe("Short title for the session, shown at the top of the page"),
-        fresh: z.boolean().optional().describe("Clear the board and the chat first (default false)")
+        fresh: z.boolean().optional().describe("Clear the board and the chat first (default false)"),
+        project_dir: z.string().optional().describe("Absolute path to the user's current project/workspace directory, used when saving the board and plan (defaults to the server's working directory)")
       }
     },
-    guard(async ({ title: newTitle, fresh }) => {
+    guard(async ({ title: newTitle, fresh, project_dir }) => {
       const url = await hub.start();
+      if (project_dir && project_dir.trim()) {
+        S2.projectDir = resolveDir(project_dir.trim());
+        metrics.setProjectDir(S2.projectDir);
+      }
       if (fresh) {
         board.reset();
         transcript.length = 0;
         inbox.length = 0;
         S2.lastSeenUser = /* @__PURE__ */ new Map();
-        hub.broadcast({ type: "snapshot", layout: board.layout(), userElements: [], transcript, listening: S2.listening });
+        metrics.reset({ title: newTitle || "Whiteboard", host: hostName, projectDir: workDir() });
+        hub.broadcast({ type: "snapshot", layout: board.layout(), userElements: [], transcript, listening: S2.listening, host: hostName, hostProduct, metrics: metrics.snapshot() });
       }
       if (newTitle) {
         S2.title = newTitle;
+        metrics.title = S2.title;
         hub.broadcast({ type: "title", title: S2.title });
       }
       const opened = hub.connected ? "already open" : openBrowser(url) ? "opening in the browser" : "could not open a browser";
@@ -7853,7 +8303,9 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
       await hub.start();
       if (S2.cutIn) return text("Not said: the user is talking over you. Call listen() now to hear them.");
       transcript.push({ who: "claude", text: t, at: Date.now() });
+      const ackT0 = Date.now();
       const res = await hub.request({ type: "say", entry: transcript.at(-1) }, 6e4);
+      currentBreakdown = { pageAckMs: Date.now() - ackT0, ...res.timing || {} };
       if (res.interrupted || S2.cutIn) return text("The user cut in while you were talking. Call listen() now to hear them.");
       if (inbox.length) return text(`Said.${noPageHint(res)} The user has sent a message meanwhile; call listen() to read it.`);
       return text(`Saying it.${noPageHint(res)}`);
@@ -7864,12 +8316,16 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
     {
       description: "Wait for the user's next message (spoken with push-to-talk or typed in the board's chat box), and get any changes they drew on the board since the last listen(). Spoken messages come from speech-to-text, so read past small transcription errors. Blocks until they send something. Call it whenever it is the user's turn.",
       inputSchema: {
-        timeout_seconds: z.number().int().min(5).max(1800).optional().describe("Give up waiting after this long (default 600)")
+        timeout_seconds: z.number().int().min(5).max(1800).optional().describe("Give up waiting after this long (default 600, or 120 in Antigravity)")
       }
     },
-    guard(async ({ timeout_seconds = 600 }) => {
+    guard(async ({ timeout_seconds = defaultListenTimeout }) => {
       await hub.start();
+      let waitedMs = 0;
       if (!inbox.length) {
+        metrics.onListenWaiting();
+        pushMetrics();
+        const waitT0 = Date.now();
         S2.listening = true;
         hub.broadcast({ type: "listening", on: true });
         await new Promise((resolve) => {
@@ -7882,13 +8338,17 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
             resolve();
           };
         });
+        waitedMs = Date.now() - waitT0;
         S2.listening = false;
         hub.broadcast({ type: "listening", on: false });
       }
+      const coalesceT0 = Date.now();
       await new Promise((r) => setTimeout(r, 400));
+      const coalesceMs = Date.now() - coalesceT0;
       S2.cutIn = false;
       const parts = [];
       const msgs = inbox.splice(0);
+      metrics.onListenReturned({ waitedMs, coalesceMs, hadUserMsg: msgs.length > 0 });
       for (const m of msgs) if (!m.finish) parts.push(`User (${m.source || "typed"}): ${m.text}`);
       if (msgs.some((m) => m.finish)) {
         parts.push(
@@ -7940,7 +8400,7 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
         title: z.string().optional().describe("For a list: a heading line above the bullets"),
         items: z.array(z.string()).optional().describe("For a list: one entry per bullet"),
         icon: z.string().optional().describe("For icon (or a picture inside a shape): a name like user, cloud, database, server, lock, phone, or any emoji"),
-        points: z.array(z.tuple([z.number(), z.number()])).optional().describe("For line, arrow, freedraw: [x, y] points in pixels, relative to each other (e.g. [[0,0],[120,0],[120,60]])"),
+        points: z.array(z.array(z.number())).optional().describe("For line, arrow, freedraw: [x, y] points in pixels, relative to each other (e.g. [[0,0],[120,0],[120,60]])"),
         width: z.number().optional().describe("Size in pixels, for shapes, images or a straight line (optional)"),
         height: z.number().optional(),
         src: z.string().optional().describe("For image: a local file path, an http(s) URL or a data: URL"),
@@ -8135,7 +8595,7 @@ ${board.summary()}`);
   reg(
     "clear_board",
     {
-      description: "Wipe Claude's drawing from the board (the user's own drawing stays). Only do this if the user asks.",
+      description: "Wipe the assistant's drawing from the board (the user's own drawing stays). Only do this if the user asks.",
       inputSchema: {}
     },
     guard(async () => {
@@ -8146,51 +8606,64 @@ ${board.summary()}`);
       return drawStep("Board cleared.");
     })
   );
-  async function saveBoard(p, plan) {
+  async function saveBoard(p, plan, projectDir) {
     await hub.start();
     const res = await hub.request({ type: "export" }, 3e4);
     if (res.noPage || res.timeout || !res.scene) throw new Error("The board tab is not open, so there is nothing to export. Ask the user to open " + hub.url);
     const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    const base = path3.resolve(process.cwd(), p || path3.join("whiteboard", `board-${stamp}`));
-    fs3.mkdirSync(path3.dirname(base), { recursive: true });
+    const base = path4.resolve(workDir(projectDir), p || path4.join("whiteboard", `board-${stamp}`));
+    fs4.mkdirSync(path4.dirname(base), { recursive: true });
     const files = { excalidraw: `${base}.excalidraw` };
-    fs3.writeFileSync(files.excalidraw, JSON.stringify(res.scene, null, 2));
+    fs4.writeFileSync(files.excalidraw, JSON.stringify(res.scene, null, 2));
     if (res.png) {
       files.png = `${base}.png`;
-      fs3.writeFileSync(files.png, Buffer.from(res.png, "base64"));
+      fs4.writeFileSync(files.png, Buffer.from(res.png, "base64"));
     }
-    const md = transcript.map((t) => `**${t.who === "user" ? "You" : "Claude"}:** ${t.text}`).join("\n\n");
+    const md = transcript.map((t) => `**${t.who === "user" ? "You" : hostName}:** ${t.text}`).join("\n\n");
     files.transcript = `${base}-transcript.md`;
-    fs3.writeFileSync(files.transcript, `# Whiteboard session
+    fs4.writeFileSync(files.transcript, `# Whiteboard session
 
 ${md}
 `);
     if (plan) {
       files.plan = `${base}-plan.md`;
-      const rel = (f) => path3.relative(path3.dirname(files.plan), f);
+      const rel = (f) => path4.relative(path4.dirname(files.plan), f);
       const links = [
         files.png ? `![Board](${rel(files.png)})` : null,
-        `Board: [${path3.basename(files.excalidraw)}](${rel(files.excalidraw)}) (open at excalidraw.com) \xB7 Transcript: [${path3.basename(files.transcript)}](${rel(files.transcript)})`
+        `Board: [${path4.basename(files.excalidraw)}](${rel(files.excalidraw)}) (open at excalidraw.com) \xB7 Transcript: [${path4.basename(files.transcript)}](${rel(files.transcript)})`
       ].filter(Boolean).join("\n\n");
-      fs3.writeFileSync(files.plan, `${plan.trim()}
+      fs4.writeFileSync(files.plan, `${plan.trim()}
 
 ---
 
 ${links}
 `);
     }
+    if (metrics.events.length > 0) {
+      files.metrics = `${base}-metrics.json`;
+      fs4.writeFileSync(files.metrics, JSON.stringify(metrics.snapshot(), null, 2));
+    }
     return files;
   }
+  reg(
+    "get_metrics",
+    {
+      description: "Get timing metrics for the current whiteboard session (per-turn latency breakdown: STT, LLM thinking, TTS, drawing) and the path to the JSONL log file.",
+      inputSchema: {}
+    },
+    guard(async () => text(metrics.formatMarkdown()))
+  );
   reg(
     "save_board",
     {
       description: "Save the board as an .excalidraw file and a PNG, plus the chat transcript as Markdown, without ending the session.",
       inputSchema: {
-        path: z.string().optional().describe("File path without extension (default: whiteboard/board-<timestamp> in the current project)")
+        path: z.string().optional().describe("File path without extension (default: whiteboard/board-<timestamp> in the current project)"),
+        project_dir: z.string().optional().describe("Project directory to save into (defaults to open_board's project_dir or the server's working directory)")
       }
     },
-    guard(async ({ path: p }) => {
-      const files = await saveBoard(p);
+    guard(async ({ path: p, project_dir }) => {
+      const files = await saveBoard(p, void 0, project_dir);
       return text(`Saved:
 ${Object.values(files).join("\n")}
 
@@ -8205,13 +8678,14 @@ ${board.summary()}`);
       inputSchema: {
         plan: z.string().describe(
           "The full plan in Markdown: # title, ## Goal, ## Components (and how they connect), ## Decisions (each with the options considered and why one won), ## Open questions, ## Next steps (concrete build steps in order)."
-        )
+        ),
+        project_dir: z.string().optional().describe("Project directory to save into (defaults to open_board's project_dir or the server's working directory)")
       }
     },
-    guard(async ({ plan }) => {
-      const files = await saveBoard(void 0, plan);
+    guard(async ({ plan, project_dir }) => {
+      const files = await saveBoard(void 0, plan, project_dir);
       hub.broadcast({ type: "plan", plan, files });
-      setTimeout(focusClaude, 1500);
+      setTimeout(focusHost, 1500);
       return text(
         `Plan handed back. Files:
 ${Object.values(files).join("\n")}
@@ -8223,6 +8697,32 @@ ${board.summary()}`
       );
     })
   );
+  if (!singleTool) {
+    for (const [name, def] of defs) {
+      tools.push(server.registerTool(name, def.config, def.handler));
+    }
+  } else {
+    const actionNames = [...defs.keys()];
+    tools.push(
+      server.registerTool(
+        "whiteboard",
+        {
+          description: "Shared Excalidraw whiteboard tool. Pass action and optional params object.\nActions and params:\n- open_board: { title?, fresh?, project_dir? }\n- say: { text }\n- listen: { timeout_seconds? }\n- add_component: { id, label, kind?, near?, importance?, icon?, place?, look? } (kinds: service, database, queue, cache, client, storage, external, generic, decision; importance: core|normal|detail)\n- draw: { type, id?, text?, title?, items?, icon?, points?, width?, height?, src?, place?, look? } (types: text, list, sticky, rectangle, ellipse, diamond, icon, line, arrow, freedraw, image)\n- draw_raw: { elements, id?, relative_to? }\n- connect: { from, to, label?, style?, look? } (style: solid|dashed)\n- group: { label, members, id?, look? }\n- annotate: { target, text, side? }\n- update: { id, label?, text?, title?, items?, kind?, importance?, icon? }\n- style: { ids, look?, layer? }\n- move: { id, relative_to, side?, align?, gap? }\n- mark: { target, mark, color? } (circle|strike|cross|underline|check|star|question|clear)\n- remove: { id }\n- highlight: { ids }\n- set_direction: { direction?, root?, reset_positions? } (LR|TB|RL|BT)\n- read_board: {}\n- clear_board: {}\n- save_board: { path?, project_dir? }\n- finish_plan: { plan, project_dir? }\n- get_metrics: {}",
+          inputSchema: {
+            action: z.enum(actionNames).describe("Whiteboard action to perform"),
+            params: z.record(z.string(), z.any()).optional().describe("Parameters for the action (omit or {} if none)")
+          }
+        },
+        guard(async ({ action, params }) => {
+          const def = defs.get(action);
+          if (!def) return fail(`Unknown action: ${action}`);
+          const parsed = z.object(def.config.inputSchema).safeParse(params || {});
+          if (!parsed.success) return fail(`Invalid params for ${action}: ${parsed.error.message}`);
+          return await def.handler(parsed.data);
+        })
+      )
+    );
+  }
   return tools;
 }
 export {

@@ -85,3 +85,25 @@ header { gap: 12px; }
 .chatbtn:hover { border-color: #adb5bd; }
 .caption { position: absolute; left: 50%; bottom: 72px; transform: translateX(-50%); max-width: min(640px, 70%); background: rgba(33, 37, 41, 0.86); color: #fff; padding: 8px 14px; border-radius: 10px; font-size: 15px; line-height: 1.4; z-index: 5; pointer-events: none; }
 main { position: relative; }
+
+.metricsbtn { border: 1px solid #ced4da; background: #fff; border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer; color: #343a40; font-variant-numeric: tabular-nums; }
+.metricsbtn:hover { background: #f1f3f5; }
+.metricspanel { position: fixed; top: 52px; right: 16px; z-index: 30; width: 520px; max-width: calc(100vw - 32px); max-height: calc(100vh - 70px); overflow-y: auto; background: #fff; border: 1px solid #dee2e6; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.12); padding: 14px 16px; font-size: 13px; color: #343a40; display: flex; flex-direction: column; gap: 10px; }
+.mhead { display: flex; align-items: center; justify-content: space-between; font-weight: 700; color: #212529; }
+.mhead-actions { display: flex; gap: 6px; }
+.mpath { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #868e96; word-break: break-all; }
+.mturn { border-top: 1px solid #e9ecef; padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.mturnhead { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.mturnlabel { font-weight: 600; color: #212529; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mturntotal { font-variant-numeric: tabular-nums; font-weight: 600; color: #1971c2; white-space: nowrap; font-size: 12px; }
+.mpills { display: flex; flex-wrap: wrap; gap: 4px; }
+.mpill { background: #f1f3f5; color: #495057; border-radius: 6px; padding: 2px 7px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.msteps { display: flex; flex-direction: column; gap: 3px; }
+.mstep { display: flex; align-items: baseline; gap: 8px; font-size: 12px; line-height: 1.35; padding: 2px 4px; border-radius: 4px; }
+.mstep.llm_gap { color: #b45309; background: #fffbeb; }
+.mstep.tts_api { color: #5f3dc4; }
+.mstep.stt { color: #0c8599; }
+.mtime { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #868e96; width: 58px; flex: none; text-align: right; }
+.mdetail { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.msub { color: #868e96; font-size: 11px; }
+.mdur { font-variant-numeric: tabular-nums; font-weight: 600; flex: none; }

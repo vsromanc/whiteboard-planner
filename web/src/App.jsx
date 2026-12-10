@@ -9,10 +9,13 @@ import { Speaker, Mic, voiceApi, browserVoices } from "./voice.js";
 const CLOUD = new Set(["elevenlabs", "openai", "deepgram"]);
 const NAMES = { elevenlabs: "ElevenLabs", openai: "OpenAI", deepgram: "Deepgram", browser: "Browser", off: "Off" };
 const ls = (k, d) => localStorage.getItem(k) ?? d;
+const fmtMs = (ms) => (ms === null || ms === undefined ? "—" : ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(2)}s`);
 
 export default function App() {
   const [api, setApi] = useState(null);
   const [title, setTitle] = useState("Whiteboard");
+  const [host, setHost] = useState("Claude");
+  const [hostProduct, setHostProduct] = useState("Claude Code");
   const [messages, setMessages] = useState([]); // {key, who, text, shown}
   const [listening, setListening] = useState(false);
   const [drawing, setDrawing] = useState(false);
@@ -27,6 +30,9 @@ export default function App() {
   const [vstatus, setVstatus] = useState(null); // what the server has keys for
   const [staleServer, setStaleServer] = useState(false); // page is newer than the board server
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [metrics, setMetrics] = useState(null);
+  const [metricsOpen, setMetricsOpen] = useState(false);
+  const [metricsCopied, setMetricsCopied] = useState(false);
   const [chatOpen, setChatOpen] = useState(() => localStorage.getItem("wb-chat") !== "0");
   const [elevenVoices, setElevenVoices] = useState([]);
   const [keyDraft, setKeyDraft] = useState({});
@@ -167,10 +173,13 @@ export default function App() {
       const shown = Math.round(frac * text.length);
       setMessages((m) => m.map((x) => (x.key === key && x.shown !== shown ? { ...x, shown } : x)));
     });
+    let tStart = performance.now();
+    started.then(() => { tStart = performance.now(); });
     speechEndRef.current = ended.then((r) => {
       setMessages((m) => m.map((x) => (x.key === key ? { ...x, shown: text.length } : x)));
       speakingRef.current = false;
       setSpeaking(false);
+      send({ type: "metric", kind: "speech_done", textLen: text.length, ms: Math.round(performance.now() - tStart), interrupted: !!r?.interrupted });
       return r;
     });
     return started;
@@ -196,6 +205,9 @@ export default function App() {
     switch (msg.type) {
       case "snapshot": {
         setListening(!!msg.listening);
+        if (msg.host) setHost(msg.host);
+        if (msg.hostProduct) setHostProduct(msg.hostProduct);
+        if (msg.metrics) setMetrics(msg.metrics);
         if (!msg.transcript.length) setPlanSent(false);
         if (msg.title) { setTitle(msg.title); document.title = `${msg.title} · Whiteboard`; }
         setMessages(msg.transcript.map((t) => ({ key: ++msgKey.current, who: t.who, text: t.text, shown: t.text.length })));
@@ -218,18 +230,27 @@ export default function App() {
         });
         break;
       }
-      case "step":
+      case "step": {
+        const enqAt = performance.now();
         enqueue(async () => {
+          const queueWaitMs = Math.round(performance.now() - enqAt);
+          let fontsMs = 0;
+          let animateMs = 0;
           if (anim) {
+            const f0 = performance.now();
             await fontsFor(msg.layout);
+            fontsMs = Math.round(performance.now() - f0);
             const els = finalElements(msg.layout);
+            const a0 = performance.now();
             // After a cut-in, catch the board up at once instead of animating.
             if (cutActiveRef.current) { anim.instant(els); await anim.ensureVisible(els); }
             else await anim.step(els);
+            animateMs = Math.round(performance.now() - a0);
           }
-          send({ type: "ack", seq: msg.seq });
+          send({ type: "ack", seq: msg.seq, timing: { queueWaitMs, fontsMs, animateMs } });
         });
         break;
+      }
       case "say": {
         const gen = genRef.current;
         const text = msg.entry.text;
@@ -237,19 +258,26 @@ export default function App() {
         // Fetch the audio now, while earlier speech and drawing still play.
         const h = gen === genRef.current ? speakerRef.current.prepare(text) : null;
         lastSayRef.current = text;
+        const enqAt = performance.now();
         enqueue(async () => {
           await speechEndRef.current; // one sentence at a time
+          const waitPrevSpeechMs = Math.round(performance.now() - enqAt);
           pendingSaysRef.current--;
           if (gen !== genRef.current) {
             setMessages((m) => [...m, { key: ++msgKey.current, who: "claude", text, shown: text.length }]);
             send({ type: "ack", seq: msg.seq, interrupted: true });
             return;
           }
+          const s0 = performance.now();
           await startSpeech(text, h);
-          send({ type: "ack", seq: msg.seq, started: true });
+          const ttsStartMs = Math.round(performance.now() - s0);
+          send({ type: "ack", seq: msg.seq, started: true, timing: { waitPrevSpeechMs, ttsStartMs, ttsProvider: speakerRef.current.settings.tts } });
         });
         break;
       }
+      case "metrics":
+        setMetrics(msg.metrics);
+        break;
       case "reload":
         // The page was rebuilt: load the new version. The board and chat come
         // back from the server.
@@ -388,16 +416,17 @@ export default function App() {
       if (recRef.current === state) recRef.current = null;
       setRecording(false);
       const text = (b.finalText + " " + b.interim).trim();
-      if (b.stopMode === "send" && text) userSaid(text, "voice");
+      const sttMs = b.releasedAt ? Date.now() - b.releasedAt : 0;
+      if (b.stopMode === "send" && text) userSaid(text, "voice", { mode: "browser", sttMs, totalInputMs: sttMs });
       else if (b.stopMode === "cancel") setDraft("");
     };
     try { rec.start(); } catch { return null; }
     return b;
   };
 
-  const userSaid = (text, source) => {
+  const userSaid = (text, source, timing = null) => {
     cutActiveRef.current = false;
-    send({ type: "user_message", text, ...(source ? { source } : {}) });
+    send({ type: "user_message", text, ...(source ? { source } : {}), ...(timing ? { timing } : {}) });
     setDraft("");
   };
 
@@ -440,6 +469,7 @@ export default function App() {
     if (!st) return;
     if (!st.cloud) {
       st.b.stopMode = mode;
+      st.b.releasedAt = Date.now();
       // Give the recognizer a moment to finalize the last words.
       setTimeout(() => { try { st.b.rec.stop(); } catch { /* already stopped */ } }, 350);
       return;
@@ -447,8 +477,10 @@ export default function App() {
     if (st.opening) { st.stopMode = mode; return; }
     if (st.stopping) return;
     st.stopping = true;
+    const releasedAt = Date.now();
     // Keep recording a moment so the last word isn't cut off.
     setTimeout(async () => {
+      const tailMs = Date.now() - releasedAt;
       const rec = micRef.current.stop();
       if (st.preview) { st.preview.stopMode = "cancel"; try { st.preview.rec.stop(); } catch { /* ignore */ } }
       const preview = st.preview ? (st.preview.finalText + " " + st.preview.interim).trim() : "";
@@ -456,6 +488,7 @@ export default function App() {
       setRecording(false);
       if (mode !== "send" || !rec || rec.seconds < 0.5) { setDraft(""); return; }
       setTranscribing(true);
+      const sttT0 = Date.now();
       try {
         const meta = JSON.stringify({ hints: boardHints(), title, lang: navigator.language });
         const { text } = await voiceApi(`/api/stt?provider=${st.provider}&meta=${encodeURIComponent(meta)}`, {
@@ -463,12 +496,31 @@ export default function App() {
           headers: { "content-type": "audio/wav" },
           body: rec.wav,
         });
-        if (text) userSaid(text, "voice");
-        else if (!st.auto && preview) userSaid(preview, "voice");
+        const sttMs = Date.now() - sttT0;
+        const timing = {
+          mode: st.provider,
+          tailMs,
+          sttMs,
+          totalInputMs: Date.now() - releasedAt,
+          audioSeconds: Number(rec.seconds.toFixed(2)),
+          audioBytes: rec.wav?.byteLength || 0,
+        };
+        if (text) userSaid(text, "voice", timing);
+        else if (!st.auto && preview) userSaid(preview, "voice", timing);
         else setDraft("");
       } catch (err) {
+        const sttMs = Date.now() - sttT0;
+        const timing = {
+          mode: st.provider,
+          tailMs,
+          sttMs,
+          totalInputMs: Date.now() - releasedAt,
+          audioSeconds: Number(rec.seconds.toFixed(2)),
+          audioBytes: rec.wav?.byteLength || 0,
+          fallback: "browser",
+        };
         if (preview) {
-          userSaid(preview, "voice");
+          userSaid(preview, "voice", timing);
           setMicError(`${NAMES[st.provider]} didn't answer (${String(err.message).slice(0, 80)}), so I used the browser's transcription.`);
         } else {
           setDraft("");
@@ -578,22 +630,22 @@ export default function App() {
   };
 
   const status = !connected
-    ? { text: "Reconnecting to Claude…", cls: "off" }
+    ? { text: `Reconnecting to ${host}…`, cls: "off" }
     : finishing
-      ? { text: "Claude is writing up the plan…", cls: "busy" }
+      ? { text: `${host} is writing up the plan…`, cls: "busy" }
     : planSent && !listening
-      ? { text: "Plan sent to Claude", cls: "you" }
+      ? { text: `Plan sent to ${host}`, cls: "you" }
     : recording
       ? { text: "Listening to you…", cls: "rec" }
     : transcribing
       ? { text: "Got it…", cls: "busy" }
     : drawing
-      ? { text: speaking ? "Claude is drawing and talking…" : "Claude is drawing…", cls: "busy" }
+      ? { text: speaking ? `${host} is drawing and talking…` : `${host} is drawing…`, cls: "busy" }
     : speaking
-      ? { text: "Claude is talking…", cls: "busy" }
+      ? { text: `${host} is talking…`, cls: "busy" }
     : listening
       ? { text: handsFree && cloudStt ? "Your turn, just talk" : "Your turn", cls: "you" }
-      : { text: "Claude is thinking…", cls: "think" };
+      : { text: `${host} is thinking…`, cls: "think" };
 
   const voiceLabel = tts === "off" ? "🔇 Voice off" : `🔊 ${NAMES[tts]}`;
   const bVoices = settingsOpen ? browserVoices() : [];
@@ -602,6 +654,15 @@ export default function App() {
     : "Hold Space or the 🎤 to talk · Enter sends typed text";
 
   const lastClaude = [...messages].reverse().find((m) => m.who === "claude");
+  const metricTurns = (metrics?.turns || []).filter((t) => t.turn > 0 || t.steps?.length > 0);
+  const lastUserTurn = [...metricTurns].reverse().find((t) => t.turn > 0);
+  const copyMetricsJson = () => {
+    if (!metrics) return;
+    navigator.clipboard?.writeText(JSON.stringify(metrics, null, 2)).then(() => {
+      setMetricsCopied(true);
+      setTimeout(() => setMetricsCopied(false), 1500);
+    }).catch(() => {});
+  };
 
   // Showing or hiding the chat changes the board's width: refit the drawing.
   useEffect(() => {
@@ -629,27 +690,113 @@ export default function App() {
         <button className="chatbtn" onClick={() => setChatOpen((o) => !o)} title={chatOpen ? "Hide the chat to give the board more room" : "Show the chat"}>
           {chatOpen ? "Hide chat" : "Show chat"}
         </button>
-        <button className={`voicebtn ${staleServer ? "warn" : ""}`} onClick={() => { setSettingsOpen((o) => !o); loadVoiceStatus(); }} title="Voice settings">{voiceLabel}{staleServer ? " ⚠" : ""} ▾</button>
+        <button
+          className="metricsbtn"
+          onClick={() => { setMetricsOpen((o) => !o); setSettingsOpen(false); }}
+          title="Step-by-step timing metrics for debugging"
+        >
+          ⏱{lastUserTurn?.totals?.totalMs ? ` ${(lastUserTurn.totals.totalMs / 1000).toFixed(1)}s` : ""}
+        </button>
+        <button className={`voicebtn ${staleServer ? "warn" : ""}`} onClick={() => { setSettingsOpen((o) => !o); setMetricsOpen(false); loadVoiceStatus(); }} title="Voice settings">{voiceLabel}{staleServer ? " ⚠" : ""} ▾</button>
         <button
           className="finish"
           onClick={finish}
           disabled={!connected || finishing}
-          title="End the session: Claude writes up the plan and hands it back to your Claude Code conversation"
+          title={`End the session: ${host} writes up the plan and hands it back to your ${hostProduct} conversation`}
         >
           {finishing ? "Writing plan…" : planSent ? "✓ Plan sent" : "✓ Finish & send plan"}
         </button>
       </header>
+      {metricsOpen && (
+        <div className="metricspanel" role="dialog" aria-label="Timing metrics">
+          <div className="mhead">
+            <span>Timing metrics</span>
+            <div className="mhead-actions">
+              <button className="small" onClick={copyMetricsJson} disabled={!metrics}>{metricsCopied ? "Copied ✓" : "Copy JSON"}</button>
+              <button className="small" onClick={() => setMetricsOpen(false)}>Done</button>
+            </div>
+          </div>
+          {metrics?.logFile && <div className="mpath" title={metrics.logFile}>Log: {metrics.logFile}</div>}
+          {metricTurns.length === 0 ? (
+            <div className="vnote">No steps recorded yet.</div>
+          ) : (
+            [...metricTurns].reverse().map((t) => {
+              const tot = t.totals || {};
+              const pills = [
+                tot.sttMs ? `STT ${fmtMs(tot.sttMs)}` : null,
+                tot.coalesceMs ? `Coalesce ${fmtMs(tot.coalesceMs)}` : null,
+                tot.llmMs ? `LLM ${fmtMs(tot.llmMs)}` : null,
+                tot.ttsWaitMs ? `TTS ${fmtMs(tot.ttsWaitMs)}` : null,
+                tot.drawMs ? `Draw ${fmtMs(tot.drawMs)}` : null,
+                tot.otherToolMs ? `Other ${fmtMs(tot.otherToolMs)}` : null,
+              ].filter(Boolean);
+              return (
+                <div className="mturn" key={t.turn}>
+                  <div className="mturnhead">
+                    <span className="mturnlabel">#{t.turn} {t.userText}</span>
+                    <span className="mturntotal">
+                      {t.firstActionMs !== null && t.firstActionMs !== undefined ? `TTFR ${fmtMs(t.firstActionMs)} · ` : ""}
+                      {fmtMs(tot.totalMs)}
+                    </span>
+                  </div>
+                  {pills.length > 0 && (
+                    <div className="mpills">
+                      {pills.map((p) => <span className="mpill" key={p}>{p}</span>)}
+                    </div>
+                  )}
+                  <div className="msteps">
+                    {(t.steps || []).map((s, idx) => {
+                      const b = s.breakdown || {};
+                      const sub = [
+                        b.tailMs !== undefined ? `tail ${fmtMs(b.tailMs)}` : null,
+                        b.sttMs !== undefined ? `stt ${fmtMs(b.sttMs)}` : null,
+                        b.computeMs !== undefined ? `compute ${fmtMs(b.computeMs)}` : null,
+                        b.queueWaitMs !== undefined ? `queue ${fmtMs(b.queueWaitMs)}` : null,
+                        b.fontsMs !== undefined ? `fonts ${fmtMs(b.fontsMs)}` : null,
+                        b.animateMs !== undefined ? `anim ${fmtMs(b.animateMs)}` : null,
+                        b.waitPrevSpeechMs !== undefined ? `prevSpeech ${fmtMs(b.waitPrevSpeechMs)}` : null,
+                        b.ttsStartMs !== undefined ? `ttsStart ${fmtMs(b.ttsStartMs)}` : null,
+                        b.spokenMs !== undefined ? `spoken ${fmtMs(b.spokenMs)}` : null,
+                      ].filter(Boolean).join(" · ");
+                      return (
+                        <div className={`mstep ${s.kind}`} key={idx}>
+                          <span className="mtime">+{fmtMs(s.offsetMs)}</span>
+                          <span className="mdetail">
+                            <strong>{s.name}</strong>{s.detail ? ` (${s.detail})` : ""}
+                            {sub ? <span className="msub"> — {sub}</span> : null}
+                          </span>
+                          <span className="mdur">{fmtMs(s.ms)}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
       {settingsOpen && (
         <div className="voicepanel" role="dialog" aria-label="Voice settings">
           {staleServer && (
             <div className="vstale">
-              This board is still run by an older copy of the whiteboard plugin, from before voice was added, so ElevenLabs
-              and keys aren't available here. In Claude Code, run <b>/reload-plugins</b> (or <b>/mcp</b> and reconnect
-              whiteboard), then ask Claude to open the board again and use the new tab.
+              {host === "Antigravity" ? (
+                <>
+                  This board is still run by an older copy of the whiteboard plugin, from before voice was added, so ElevenLabs
+                  and keys aren't available here. Disable and re-enable the whiteboard plugin in Customizations (or reload Antigravity),
+                  then ask {host} to open the board again and use the new tab.
+                </>
+              ) : (
+                <>
+                  This board is still run by an older copy of the whiteboard plugin, from before voice was added, so ElevenLabs
+                  and keys aren't available here. In Claude Code, run <b>/reload-plugins</b> (or <b>/mcp</b> and reconnect
+                  whiteboard), then ask Claude to open the board again and use the new tab.
+                </>
+              )}
             </div>
           )}
           <div className="vrow">
-            <label>Claude's voice</label>
+            <label>{host}'s voice</label>
             <select value={ttsPick} onChange={(e) => setTtsPick(e.target.value)}>
               <option value="auto">Best available ({NAMES[vstatus?.tts || "browser"]})</option>
               <option value="elevenlabs" disabled={!keys.elevenlabs}>ElevenLabs{keys.elevenlabs ? "" : " (add a key below)"}</option>
@@ -697,7 +844,7 @@ export default function App() {
           </div>
           <label className="vcheck" title={cloudStt ? "" : "Needs a speech key"}>
             <input type="checkbox" checked={handsFree && cloudStt} disabled={!cloudStt} onChange={(e) => setHandsFree(e.target.checked)} />
-            Hands-free: no Space needed, a pause ends your turn, and talking cuts Claude off. Best with headphones.
+            Hands-free: no Space needed, a pause ends your turn, and talking cuts {host} off. Best with headphones.
           </label>
           <div className="vkeys">
             <div className="vhead">API keys</div>
@@ -731,15 +878,15 @@ export default function App() {
       )}
       {needsTap && tts !== "off" && (
         <button className="tapbanner" onClick={() => { setNeedsTap(false); if (lastSayRef.current) { const h = speakerRef.current.prepare(lastSayRef.current); speakerRef.current.play(h, () => {}); } }}>
-          🔊 Click to hear Claude (your browser blocks sound until you click the page)
+          🔊 Click to hear {host} (your browser blocks sound until you click the page)
         </button>
       )}
       {plan && (
         <div className="donewrap">
           <div className="done">
             <div className="donecheck">✓</div>
-            <div className="donetitle">Plan sent to Claude</div>
-            <div className="donesub">It's waiting in your Claude Code conversation. You can close this tab.</div>
+            <div className="donetitle">Plan sent to {host}</div>
+            <div className="donesub">It's waiting in your {hostProduct} conversation. You can close this tab.</div>
             <button className="doneback" onClick={() => setPlan(null)}>Back to the board</button>
           </div>
         </div>
@@ -759,10 +906,10 @@ export default function App() {
         )}
         <aside className={`chat ${chatOpen ? "" : "closed"}`}>
           <div className="messages">
-            {messages.length === 0 && <div className="empty">Claude will say hello here. You can type at any time.</div>}
+            {messages.length === 0 && <div className="empty">{host} will say hello here. You can type at any time.</div>}
             {messages.map((m) => (
               <div key={m.key} className={`msg ${m.who}`}>
-                <div className="who">{m.who === "user" ? "You" : "Claude"}</div>
+                <div className="who">{m.who === "user" ? "You" : host}</div>
                 <div className="text">{m.text.slice(0, m.shown)}{m.shown < m.text.length && <span className="caret">▍</span>}</div>
               </div>
             ))}

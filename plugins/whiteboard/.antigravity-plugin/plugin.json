@@ -1,0 +1,13 @@
+{
+  "name": "whiteboard",
+  "displayName": "Whiteboard Planner",
+  "version": "0.7.0",
+  "description": "Plan architecture and designs on a live, shared Excalidraw whiteboard. Talks through ideas and draws step by step by voice or chat, then hands back a structured plan.",
+  "author": { "name": "vsromanc" },
+  "repository": "https://github.com/vsromanc/whiteboard-planner",
+  "suggestedPrompts": [
+    "/whiteboard",
+    "/whiteboard a URL shortener",
+    "Let's design this system together on the whiteboard"
+  ]
+}
