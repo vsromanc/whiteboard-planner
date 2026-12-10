@@ -3781,16 +3781,356 @@ var require_websocket_server = __commonJS({
 });
 
 // src/server/index.ts
-import fs4 from "node:fs";
-import path4 from "node:path";
-import { spawn } from "node:child_process";
+import path8 from "node:path";
 import { fileURLToPath } from "node:url";
 
-// src/server/zod.ts
-var z = globalThis.__wbZod;
+// src/server/host.ts
+import path from "node:path";
+import { spawn } from "node:child_process";
+function detectHostEnv() {
+  const isAntigravity = /^antigravity$/i.test(process.env.WHITEBOARD_HOST || "") || process.env.__CFBundleIdentifier === "com.google.antigravity" || Boolean(process.env.ANTIGRAVITY_AGENT || process.env.ANTIGRAVITY_LS_ADDRESS);
+  const hostName = process.env.WHITEBOARD_HOST || (isAntigravity ? "Antigravity" : "Claude");
+  const hostProduct = isAntigravity ? "Antigravity" : "Claude Code";
+  const defaultListenTimeout = Math.min(
+    1800,
+    Math.max(5, Number(process.env.WHITEBOARD_LISTEN_TIMEOUT) || (isAntigravity ? 120 : 600))
+  );
+  const rawCloseGrace = process.env.WHITEBOARD_CLOSE_GRACE_MS;
+  const parsedCloseGrace = rawCloseGrace !== void 0 && rawCloseGrace !== "" ? Number(rawCloseGrace) : NaN;
+  const closeGraceMs = Number.isFinite(parsedCloseGrace) && parsedCloseGrace >= 0 ? parsedCloseGrace : 2500;
+  const singleTool = process.env.WHITEBOARD_SINGLE_TOOL === "1" || process.env.WHITEBOARD_SINGLE_TOOL !== "0" && /^antigravity$/i.test(process.env.WHITEBOARD_HOST || "");
+  return { isAntigravity, hostName, hostProduct, defaultListenTimeout, closeGraceMs, singleTool };
+}
+function resolveDir(d) {
+  return path.resolve(d.replace(/^~(?=\/|$)/, process.env.HOME || "~"));
+}
+function focusHost() {
+  if (process.env.WHITEBOARD_NO_OPEN || process.platform !== "darwin") return;
+  const bundle = process.env.__CFBundleIdentifier;
+  const termProgram = process.env.TERM_PROGRAM || "";
+  const appMap = {
+    Apple_Terminal: "Terminal",
+    "iTerm.app": "iTerm",
+    vscode: "Visual Studio Code",
+    WezTerm: "WezTerm",
+    ghostty: "Ghostty"
+  };
+  const app = appMap[termProgram];
+  const args = bundle ? ["-b", bundle] : app ? ["-a", app] : null;
+  if (!args) return;
+  try {
+    const child = spawn("open", args, { stdio: "ignore", detached: true });
+    child.on("error", () => {
+    });
+    child.unref();
+  } catch {
+  }
+}
+function openBrowser(url) {
+  if (process.env.WHITEBOARD_NO_OPEN) return false;
+  const [cmd, args] = process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]];
+  try {
+    const child = spawn(cmd, args, { stdio: "ignore", detached: true });
+    child.on("error", () => {
+    });
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
 
-// src/server/index.ts
-import crypto3 from "node:crypto";
+// src/server/session.ts
+import path6 from "node:path";
+
+// src/server/board/catalog.ts
+var KIND_NAMES = [
+  "service",
+  "database",
+  "queue",
+  "cache",
+  "client",
+  "storage",
+  "external",
+  "generic",
+  "decision"
+];
+var KINDS = {
+  service: { shape: "rectangle", bg: "#d0ebff", stroke: "#1971c2" },
+  database: { shape: "ellipse", bg: "#d3f9d8", stroke: "#2f9e44" },
+  queue: { shape: "rectangle", bg: "#fff3bf", stroke: "#f08c00" },
+  cache: { shape: "rectangle", bg: "#ffe3e3", stroke: "#e03131" },
+  client: { shape: "rectangle", bg: "#f1f3f5", stroke: "#495057" },
+  storage: { shape: "ellipse", bg: "#e5dbff", stroke: "#6741d9" },
+  external: { shape: "rectangle", bg: "transparent", stroke: "#495057", dashed: true },
+  generic: { shape: "rectangle", bg: "transparent", stroke: "#1e1e1e" },
+  decision: { shape: "diamond", bg: "#fff9db", stroke: "#f08c00" }
+};
+var COLORS = {
+  black: { stroke: "#1e1e1e", bg: "#e9ecef" },
+  gray: { stroke: "#495057", bg: "#e9ecef" },
+  red: { stroke: "#e03131", bg: "#ffc9c9" },
+  pink: { stroke: "#c2255c", bg: "#fcc2d7" },
+  purple: { stroke: "#6741d9", bg: "#d0bfff" },
+  blue: { stroke: "#1971c2", bg: "#a5d8ff" },
+  cyan: { stroke: "#0c8599", bg: "#99e9f2" },
+  teal: { stroke: "#099268", bg: "#96f2d7" },
+  green: { stroke: "#2f9e44", bg: "#b2f2bb" },
+  yellow: { stroke: "#f08c00", bg: "#ffec99" },
+  orange: { stroke: "#e8590c", bg: "#ffd8a8" },
+  white: { stroke: "#ffffff", bg: "#ffffff" }
+};
+var ICONS = {
+  user: "\u{1F464}",
+  person: "\u{1F464}",
+  users: "\u{1F465}",
+  team: "\u{1F465}",
+  cloud: "\u2601\uFE0F",
+  database: "\u{1F6E2}\uFE0F",
+  db: "\u{1F6E2}\uFE0F",
+  queue: "\u{1F4E8}",
+  message: "\u2709\uFE0F",
+  mail: "\u{1F4E7}",
+  email: "\u{1F4E7}",
+  browser: "\u{1F310}",
+  web: "\u{1F310}",
+  globe: "\u{1F30D}",
+  phone: "\u{1F4F1}",
+  mobile: "\u{1F4F1}",
+  laptop: "\u{1F4BB}",
+  desktop: "\u{1F5A5}\uFE0F",
+  server: "\u{1F5A5}\uFE0F",
+  lock: "\u{1F512}",
+  key: "\u{1F511}",
+  shield: "\u{1F6E1}\uFE0F",
+  file: "\u{1F4C4}",
+  document: "\u{1F4C4}",
+  folder: "\u{1F4C1}",
+  gear: "\u2699\uFE0F",
+  settings: "\u2699\uFE0F",
+  clock: "\u23F0",
+  timer: "\u23F1\uFE0F",
+  bolt: "\u26A1",
+  fast: "\u26A1",
+  fire: "\u{1F525}",
+  warning: "\u26A0\uFE0F",
+  money: "\u{1F4B0}",
+  payment: "\u{1F4B3}",
+  card: "\u{1F4B3}",
+  chart: "\u{1F4CA}",
+  metrics: "\u{1F4C8}",
+  search: "\u{1F50D}",
+  bell: "\u{1F514}",
+  robot: "\u{1F916}",
+  ai: "\u{1F916}",
+  star: "\u2B50",
+  check: "\u2705",
+  cross: "\u274C",
+  question: "\u2753",
+  idea: "\u{1F4A1}",
+  bug: "\u{1F41E}",
+  puzzle: "\u{1F9E9}",
+  package: "\u{1F4E6}",
+  box: "\u{1F4E6}",
+  link: "\u{1F517}",
+  camera: "\u{1F4F7}",
+  image: "\u{1F5BC}\uFE0F",
+  clipboard: "\u{1F4CB}",
+  upload: "\u2B06\uFE0F",
+  download: "\u2B07\uFE0F",
+  home: "\u{1F3E0}",
+  cart: "\u{1F6D2}",
+  eye: "\u{1F441}\uFE0F",
+  trash: "\u{1F5D1}\uFE0F",
+  calendar: "\u{1F4C5}",
+  pin: "\u{1F4CC}",
+  flag: "\u{1F6A9}",
+  rocket: "\u{1F680}",
+  tools: "\u{1F6E0}\uFE0F",
+  api: "\u{1F50C}",
+  plug: "\u{1F50C}",
+  cache: "\u26A1",
+  log: "\u{1F4DC}"
+};
+function iconFor(icon) {
+  if (!icon) return "";
+  const k = String(icon).trim();
+  return ICONS[k.toLowerCase()] || (/[^\x00-\x7f]/.test(k) && k.length <= 8 ? k : "");
+}
+var FONT_SIZES = { small: 16, medium: 20, large: 28, xl: 36 };
+var SIDES = ["below", "above", "left", "right", "inside", "over"];
+var ITEM_TYPES = [
+  "text",
+  "list",
+  "sticky",
+  "rectangle",
+  "ellipse",
+  "diamond",
+  "icon",
+  "line",
+  "arrow",
+  "freedraw",
+  "image"
+];
+function resolveFontSize(v, fallback) {
+  if (typeof v === "number") return v;
+  if (v && v in FONT_SIZES) return FONT_SIZES[v];
+  return fallback;
+}
+function slug(s) {
+  return String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "item";
+}
+function cleanText(t) {
+  return String(t ?? "").replace(/\\n/g, "\n").split("\n").map((l) => l.trim().replace(/^[-*]\s+/, "\u2022 ")).filter((l, i, a) => l || i > 0 && i < a.length - 1).join("\n");
+}
+function formatEdgeLabel(label) {
+  if (!label) return void 0;
+  const cleaned = cleanText(label).trim();
+  return cleaned ? wrap(cleaned, 14) : void 0;
+}
+function wrap(text, max) {
+  const out = [];
+  for (const para of String(text).split("\n")) {
+    const bullet = para.startsWith("\u2022 ");
+    const words = para.split(/\s+/).filter(Boolean);
+    let line = "";
+    for (const w of words) {
+      if (line && (line + " " + w).length > max) {
+        out.push(line);
+        line = (bullet ? "  " : "") + w;
+      } else line = line ? `${line} ${w}` : w;
+    }
+    out.push(line);
+  }
+  return out.join("\n");
+}
+var CHAR_W = 13.4;
+var LINE_H = 25;
+var EDGE_FONT_W = 10.8;
+var IMPORTANCE = {
+  core: { scale: 1.3, font: 26, stroke: 3 },
+  normal: { scale: 1, font: 20, stroke: 2 },
+  detail: { scale: 0.85, font: 16, stroke: 1.5 }
+};
+var SHAPE_KIND = {
+  rectangle: "generic",
+  ellipse: "database",
+  diamond: "decision"
+};
+var SIZE_IMPORTANCE = {
+  small: "detail",
+  medium: "normal",
+  large: "core",
+  xl: "core"
+};
+function sizeFor(label, kind, importance = "normal") {
+  const imp = IMPORTANCE[importance] || IMPORTANCE.normal;
+  const k = imp.font / 20;
+  const lines = String(label).split("\n");
+  const longest = Math.max(...lines.map((l) => l.length));
+  const tw = longest * CHAR_W * k;
+  const th = lines.length * LINE_H * k;
+  const s = imp.scale;
+  const shape = (KINDS[kind] || KINDS.generic).shape;
+  if (shape === "diamond") return { w: Math.round(Math.max(190 * s, tw * 2 + 40)), h: Math.round(Math.max(110 * s, th * 2 + 40)) };
+  if (shape === "ellipse") return { w: Math.round(Math.max(170 * s, tw * 1.45 + 40)), h: Math.round(Math.max(86 * s, th * 1.45 + 34)) };
+  return { w: Math.round(Math.max(140 * s, tw + 48 * s)), h: Math.round(Math.max(64 * s, th + 36 * s)) };
+}
+function noteSize(text) {
+  const lines = String(text).split("\n");
+  const longest = Math.max(...lines.map((l) => l.length));
+  return { w: Math.round(Math.max(160, longest * 10.8 + 36)), h: Math.round(lines.length * 21 + 32) };
+}
+function edgeLabelSize(label) {
+  if (!label) return { w: 0, h: 0 };
+  const lines = String(label).split("\n");
+  return { w: Math.round(Math.max(...lines.map((l) => l.length)) * EDGE_FONT_W + 16), h: lines.length * 20 + 8 };
+}
+function textSize(text, f) {
+  const lines = String(text).split("\n");
+  const longest = Math.max(1, ...lines.map((l) => [...l].length));
+  return { w: Math.round(longest * f * 0.68 + 12), h: Math.round(lines.length * f * 1.25 + 8) };
+}
+function componentLabel(c) {
+  return c.icon ? `${c.icon}
+${c.label}` : c.label;
+}
+function componentSize(c) {
+  return sizeFor(componentLabel(c), c.kind, c.importance);
+}
+function itemText(it2) {
+  const f = resolveFontSize(it2.look?.font_size, it2.look?.font_size_px || 20);
+  switch (it2.type) {
+    case "text":
+      return wrap(it2.text || "", f >= 28 ? 28 : 40);
+    case "list": {
+      const lines = (it2.items || []).map((x) => wrap(`\u2022 ${x}`, 36));
+      return [it2.title ? wrap(it2.title, 36) : null, ...lines].filter((x) => x != null).join("\n");
+    }
+    case "sticky":
+      return wrap(it2.text || "", 26);
+    case "icon":
+      return it2.text ? `${it2.icon || ""}
+${wrap(it2.text, 14)}` : it2.icon || "";
+    case "rectangle":
+    case "ellipse":
+    case "diamond": {
+      const label = wrap(it2.text || "", it2.type === "rectangle" ? 18 : 14);
+      return it2.icon ? `${it2.icon}
+${label}` : label;
+    }
+    default:
+      return it2.text || "";
+  }
+}
+function itemSize(it2) {
+  const f = resolveFontSize(it2.look?.font_size, 20);
+  const t = itemText(it2);
+  switch (it2.type) {
+    case "text":
+    case "list":
+      return textSize(t, f);
+    case "icon": {
+      const s = it2.text ? textSize(t, f) : { w: 0, h: 0 };
+      return { w: Math.max(56, s.w), h: Math.max(56, s.h + 30) };
+    }
+    case "sticky": {
+      const s = textSize(t, resolveFontSize(it2.look?.font_size, 16));
+      return { w: Math.max(150, s.w + 24), h: s.h + 24 };
+    }
+    case "rectangle":
+    case "ellipse":
+    case "diamond": {
+      const fsKey = typeof it2.look?.font_size === "string" ? it2.look.font_size : void 0;
+      const imp = fsKey && fsKey in SIZE_IMPORTANCE ? SIZE_IMPORTANCE[fsKey] : "normal";
+      const s = sizeFor(t || " ", SHAPE_KIND[it2.type], imp);
+      return { w: it2.width || s.w, h: it2.height || s.h };
+    }
+    case "line":
+    case "arrow":
+    case "freedraw": {
+      const pts = it2.points || [[0, 0]];
+      const xs = pts.map((p) => p[0]);
+      const ys = pts.map((p) => p[1]);
+      return { w: Math.max(1, Math.max(...xs) - Math.min(...xs)), h: Math.max(1, Math.max(...ys) - Math.min(...ys)) };
+    }
+    case "image": {
+      const aspect = it2.aspect || 1;
+      const w = it2.width || (it2.height ? it2.height * aspect : 220);
+      return { w: Math.round(w), h: Math.round(it2.height || w / aspect) };
+    }
+    case "raw": {
+      let x2 = 1;
+      let y2 = 1;
+      for (const e of it2.elements || []) {
+        x2 = Math.max(x2, (e.x || 0) + (e.width || 100));
+        y2 = Math.max(y2, (e.y || 0) + (e.height || 30));
+      }
+      return { w: x2, h: y2 };
+    }
+  }
+  return { w: 100, h: 40 };
+}
 
 // node_modules/@dagrejs/dagre/dist/dagre.esm.js
 var Te = Object.defineProperty;
@@ -3939,7 +4279,7 @@ var Q = class {
   setEdge(e, n, t, r) {
     let o, i, s, a, l = false;
     typeof e == "object" && e !== null && "v" in e ? (o = e.v, i = e.w, s = e.name, arguments.length === 2 && (a = n, l = true)) : (o = e, i = n, s = r, arguments.length > 2 && (a = t, l = true)), o = "" + o, i = "" + i, s !== void 0 && (s = "" + s);
-    let u = z2(this._isDirected, o, i, s);
+    let u = z(this._isDirected, o, i, s);
     if (u in this._edgeLabels) return l && (this._edgeLabels[u] = a), this;
     if (s !== void 0 && !this._isMultigraph) throw new Error("Cannot set a named edge when isMultigraph = false");
     this.setNode(o), this.setNode(i), this._edgeLabels[u] = l ? a : this._defaultEdgeLabelFn(o, i, s);
@@ -3947,7 +4287,7 @@ var Q = class {
     return o = d.v, i = d.w, Object.freeze(d), this._edgeObjs[u] = d, Re(this._preds[i], o), Re(this._sucs[o], i), this._in[i][u] = d, this._out[o][u] = d, this._edgeCount++, this;
   }
   edge(e, n, t) {
-    let r = arguments.length === 1 ? oe(this._isDirected, e) : z2(this._isDirected, e, n, t);
+    let r = arguments.length === 1 ? oe(this._isDirected, e) : z(this._isDirected, e, n, t);
     return this._edgeLabels[r];
   }
   edgeAsObj(e, n, t) {
@@ -3955,10 +4295,10 @@ var Q = class {
     return typeof r != "object" || r === null ? { label: r } : r;
   }
   hasEdge(e, n, t) {
-    return (arguments.length === 1 ? oe(this._isDirected, e) : z2(this._isDirected, e, n, t)) in this._edgeLabels;
+    return (arguments.length === 1 ? oe(this._isDirected, e) : z(this._isDirected, e, n, t)) in this._edgeLabels;
   }
   removeEdge(e, n, t) {
-    let r = arguments.length === 1 ? oe(this._isDirected, e) : z2(this._isDirected, e, n, t), o = this._edgeObjs[r];
+    let r = arguments.length === 1 ? oe(this._isDirected, e) : z(this._isDirected, e, n, t), o = this._edgeObjs[r];
     if (o) {
       let i = o.v, s = o.w;
       delete this._edgeLabels[r], delete this._edgeObjs[r], Ie(this._preds[s], i), Ie(this._sucs[i], s), delete this._in[s][r], delete this._out[i][r], this._edgeCount--;
@@ -3989,7 +4329,7 @@ function Re(e, n) {
 function Ie(e, n) {
   e[n] !== void 0 && !--e[n] && delete e[n];
 }
-function z2(e, n, t, r) {
+function z(e, n, t, r) {
   let o = "" + n, i = "" + t;
   if (!e && o > i) {
     let s = o;
@@ -4007,7 +4347,7 @@ function Fn(e, n, t, r) {
   return r && (s.name = r), s;
 }
 function oe(e, n) {
-  return z2(e, n.v, n.w, n.name);
+  return z(e, n.v, n.w, n.name);
 }
 var Dn = {};
 Se(Dn, { read: () => Bn, write: () => An });
@@ -5704,199 +6044,32 @@ function Ce(e) {
 var kr = { graphlib: ie, version: ue, layout: Oe, debug: Ce, util: { time: le, notime: q } };
 var $o = kr;
 
-// src/server/board.ts
-var KIND_NAMES = [
-  "service",
-  "database",
-  "queue",
-  "cache",
-  "client",
-  "storage",
-  "external",
-  "generic",
-  "decision"
-];
-var KINDS = {
-  service: { shape: "rectangle", bg: "#d0ebff", stroke: "#1971c2" },
-  database: { shape: "ellipse", bg: "#d3f9d8", stroke: "#2f9e44" },
-  queue: { shape: "rectangle", bg: "#fff3bf", stroke: "#f08c00" },
-  cache: { shape: "rectangle", bg: "#ffe3e3", stroke: "#e03131" },
-  client: { shape: "rectangle", bg: "#f1f3f5", stroke: "#495057" },
-  storage: { shape: "ellipse", bg: "#e5dbff", stroke: "#6741d9" },
-  external: { shape: "rectangle", bg: "transparent", stroke: "#495057", dashed: true },
-  generic: { shape: "rectangle", bg: "transparent", stroke: "#1e1e1e" },
-  decision: { shape: "diamond", bg: "#fff9db", stroke: "#f08c00" }
-};
-var COLORS = {
-  black: { stroke: "#1e1e1e", bg: "#e9ecef" },
-  gray: { stroke: "#495057", bg: "#e9ecef" },
-  red: { stroke: "#e03131", bg: "#ffc9c9" },
-  pink: { stroke: "#c2255c", bg: "#fcc2d7" },
-  purple: { stroke: "#6741d9", bg: "#d0bfff" },
-  blue: { stroke: "#1971c2", bg: "#a5d8ff" },
-  cyan: { stroke: "#0c8599", bg: "#99e9f2" },
-  teal: { stroke: "#099268", bg: "#96f2d7" },
-  green: { stroke: "#2f9e44", bg: "#b2f2bb" },
-  yellow: { stroke: "#f08c00", bg: "#ffec99" },
-  orange: { stroke: "#e8590c", bg: "#ffd8a8" },
-  white: { stroke: "#ffffff", bg: "#ffffff" }
-};
-var ICONS = {
-  user: "\u{1F464}",
-  person: "\u{1F464}",
-  users: "\u{1F465}",
-  team: "\u{1F465}",
-  cloud: "\u2601\uFE0F",
-  database: "\u{1F6E2}\uFE0F",
-  db: "\u{1F6E2}\uFE0F",
-  queue: "\u{1F4E8}",
-  message: "\u2709\uFE0F",
-  mail: "\u{1F4E7}",
-  email: "\u{1F4E7}",
-  browser: "\u{1F310}",
-  web: "\u{1F310}",
-  globe: "\u{1F30D}",
-  phone: "\u{1F4F1}",
-  mobile: "\u{1F4F1}",
-  laptop: "\u{1F4BB}",
-  desktop: "\u{1F5A5}\uFE0F",
-  server: "\u{1F5A5}\uFE0F",
-  lock: "\u{1F512}",
-  key: "\u{1F511}",
-  shield: "\u{1F6E1}\uFE0F",
-  file: "\u{1F4C4}",
-  document: "\u{1F4C4}",
-  folder: "\u{1F4C1}",
-  gear: "\u2699\uFE0F",
-  settings: "\u2699\uFE0F",
-  clock: "\u23F0",
-  timer: "\u23F1\uFE0F",
-  bolt: "\u26A1",
-  fast: "\u26A1",
-  fire: "\u{1F525}",
-  warning: "\u26A0\uFE0F",
-  money: "\u{1F4B0}",
-  payment: "\u{1F4B3}",
-  card: "\u{1F4B3}",
-  chart: "\u{1F4CA}",
-  metrics: "\u{1F4C8}",
-  search: "\u{1F50D}",
-  bell: "\u{1F514}",
-  robot: "\u{1F916}",
-  ai: "\u{1F916}",
-  star: "\u2B50",
-  check: "\u2705",
-  cross: "\u274C",
-  question: "\u2753",
-  idea: "\u{1F4A1}",
-  bug: "\u{1F41E}",
-  puzzle: "\u{1F9E9}",
-  package: "\u{1F4E6}",
-  box: "\u{1F4E6}",
-  link: "\u{1F517}",
-  camera: "\u{1F4F7}",
-  image: "\u{1F5BC}\uFE0F",
-  clipboard: "\u{1F4CB}",
-  upload: "\u2B06\uFE0F",
-  download: "\u2B07\uFE0F",
-  home: "\u{1F3E0}",
-  cart: "\u{1F6D2}",
-  eye: "\u{1F441}\uFE0F",
-  trash: "\u{1F5D1}\uFE0F",
-  calendar: "\u{1F4C5}",
-  pin: "\u{1F4CC}",
-  flag: "\u{1F6A9}",
-  rocket: "\u{1F680}",
-  tools: "\u{1F6E0}\uFE0F",
-  api: "\u{1F50C}",
-  plug: "\u{1F50C}",
-  cache: "\u26A1",
-  log: "\u{1F4DC}"
-};
-function iconFor(icon) {
-  if (!icon) return "";
-  const k = String(icon).trim();
-  return ICONS[k.toLowerCase()] || (/[^\x00-\x7f]/.test(k) && k.length <= 8 ? k : "");
-}
-var FONT_SIZES = { small: 16, medium: 20, large: 28, xl: 36 };
-var SIDES = ["below", "above", "left", "right", "inside", "over"];
-var ITEM_TYPES = [
-  "text",
-  "list",
-  "sticky",
-  "rectangle",
-  "ellipse",
-  "diamond",
-  "icon",
-  "line",
-  "arrow",
-  "freedraw",
-  "image"
-];
-function resolveFontSize(v, fallback) {
-  if (typeof v === "number") return v;
-  if (v && v in FONT_SIZES) return FONT_SIZES[v];
-  return fallback;
-}
-function slug(s) {
-  return String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "item";
-}
-function cleanText(t) {
-  return String(t ?? "").replace(/\\n/g, "\n").split("\n").map((l) => l.trim().replace(/^[-*]\s+/, "\u2022 ")).filter((l, i, a) => l || i > 0 && i < a.length - 1).join("\n");
-}
-function formatEdgeLabel(label) {
-  if (!label) return void 0;
-  const cleaned = cleanText(label).trim();
-  return cleaned ? wrap(cleaned, 14) : void 0;
-}
-function wrap(text, max) {
-  const out = [];
-  for (const para of String(text).split("\n")) {
-    const bullet = para.startsWith("\u2022 ");
-    const words = para.split(/\s+/).filter(Boolean);
-    let line = "";
-    for (const w of words) {
-      if (line && (line + " " + w).length > max) {
-        out.push(line);
-        line = (bullet ? "  " : "") + w;
-      } else line = line ? `${line} ${w}` : w;
-    }
-    out.push(line);
-  }
-  return out.join("\n");
-}
-var CHAR_W = 13.4;
-var LINE_H = 25;
-var IMPORTANCE = {
-  core: { scale: 1.3, font: 26, stroke: 3 },
-  normal: { scale: 1, font: 20, stroke: 2 },
-  detail: { scale: 0.85, font: 16, stroke: 1.5 }
-};
-function sizeFor(label, kind, importance = "normal") {
-  const imp = IMPORTANCE[importance] || IMPORTANCE.normal;
-  const k = imp.font / 20;
-  const lines = String(label).split("\n");
-  const longest = Math.max(...lines.map((l) => l.length));
-  const tw = longest * CHAR_W * k;
-  const th = lines.length * LINE_H * k;
-  const s = imp.scale;
-  const shape = (KINDS[kind] || KINDS.generic).shape;
-  if (shape === "diamond") return { w: Math.round(Math.max(190 * s, tw * 2 + 40)), h: Math.round(Math.max(110 * s, th * 2 + 40)) };
-  if (shape === "ellipse") return { w: Math.round(Math.max(170 * s, tw * 1.45 + 40)), h: Math.round(Math.max(86 * s, th * 1.45 + 34)) };
-  return { w: Math.round(Math.max(140 * s, tw + 48 * s)), h: Math.round(Math.max(64 * s, th + 36 * s)) };
-}
-function noteSize(text) {
-  const lines = String(text).split("\n");
-  const longest = Math.max(...lines.map((l) => l.length));
-  return { w: Math.round(Math.max(160, longest * 10.8 + 36)), h: Math.round(lines.length * 21 + 32) };
-}
-var EDGE_FONT_W = 10.8;
-function edgeLabelSize(label) {
-  if (!label) return { w: 0, h: 0 };
-  const lines = String(label).split("\n");
-  return { w: Math.round(Math.max(...lines.map((l) => l.length)) * EDGE_FONT_W + 16), h: lines.length * 20 + 8 };
-}
+// src/server/board/geometry.ts
+var pairKey = (a, b) => a < b ? `${a}|${b}` : `${b}|${a}`;
 var overlaps = (a, b, pad = 0) => a.x < b.x + b.w + pad && b.x < a.x + a.w + pad && a.y < b.y + b.h + pad && b.y < a.y + a.h + pad;
+function boundsOf(rects) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const r of rects) {
+    if (!Number.isFinite(r.x) || !Number.isFinite(r.y) || !Number.isFinite(r.w) || !Number.isFinite(r.h)) continue;
+    minX = Math.min(minX, r.x);
+    minY = Math.min(minY, r.y);
+    maxX = Math.max(maxX, r.x + r.w);
+    maxY = Math.max(maxY, r.y + r.h);
+  }
+  if (!Number.isFinite(minX)) return null;
+  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+}
+function paddedRect(r, pad) {
+  return {
+    x: r.x - pad.left,
+    y: r.y - pad.top,
+    w: r.w + pad.left + pad.right,
+    h: r.h + pad.top + pad.bottom
+  };
+}
 function segHitsRect([x1, y1], [x2, y2], r) {
   let t0 = 0;
   let t1 = 1;
@@ -5999,22 +6172,1249 @@ function clipRect(r, p) {
   const k = Math.min(sx, sy, 1);
   return [Math.round(cx + dx * k), Math.round(cy + dy * k)];
 }
-var textSize = (text, f) => {
-  const lines = String(text).split("\n");
-  const longest = Math.max(1, ...lines.map((l) => [...l].length));
-  return { w: Math.round(longest * f * 0.68 + 12), h: Math.round(lines.length * f * 1.25 + 8) };
-};
-var shapeKind = {
-  rectangle: "generic",
-  ellipse: "database",
-  diamond: "decision"
-};
-var sizeImportance = {
-  small: "detail",
-  medium: "normal",
-  large: "core",
-  xl: "core"
-};
+
+// src/server/board/layout-fold.ts
+function groupIntoColumns(g, nodes, dir) {
+  const sorted = [...nodes].sort((a, b) => dir === "RL" ? g.node(b).x - g.node(a).x : g.node(a).x - g.node(b).x);
+  const cols = [];
+  for (const id of sorted) {
+    const n = g.node(id);
+    const nx1 = n.x - n.width / 2;
+    const nx2 = n.x + n.width / 2;
+    const ny1 = n.y - n.height / 2;
+    const ny2 = n.y + n.height / 2;
+    const last = cols[cols.length - 1];
+    if (last && nx1 <= last.maxX + 8 && nx2 >= last.minX - 8) {
+      last.nodes.push(id);
+      last.minX = Math.min(last.minX, nx1);
+      last.maxX = Math.max(last.maxX, nx2);
+      last.minY = Math.min(last.minY, ny1);
+      last.maxY = Math.max(last.maxY, ny2);
+      last.cx = (last.minX + last.maxX) / 2;
+    } else {
+      cols.push({ nodes: [id], minX: nx1, maxX: nx2, minY: ny1, maxY: ny2, cx: (nx1 + nx2) / 2 });
+    }
+  }
+  return cols;
+}
+function partitionRows(cols, maxRowW, drawingGroups, routed, nodeSet) {
+  const colOf = /* @__PURE__ */ new Map();
+  cols.forEach((col, ci) => {
+    for (const id of col.nodes) colOf.set(id, ci);
+  });
+  const validCut = (k) => {
+    for (const grp of drawingGroups) {
+      const ms = grp.members.filter((m) => colOf.has(m));
+      if (ms.length < 2) continue;
+      if (ms.some((m) => colOf.get(m) < k) && ms.some((m) => colOf.get(m) >= k)) return false;
+    }
+    const pairs = /* @__PURE__ */ new Set();
+    for (const [u, v] of routed.values()) {
+      if (!nodeSet.has(u) || !nodeSet.has(v)) continue;
+      const cu = colOf.get(u);
+      const cv = colOf.get(v);
+      if (cu === void 0 || cv === void 0) continue;
+      if (Math.min(cu, cv) < k && Math.max(cu, cv) >= k) {
+        if (Math.abs(cu - cv) !== 1) return false;
+        pairs.add(pairKey(u, v));
+      }
+    }
+    return pairs.size <= 2;
+  };
+  const rows = [];
+  let start = 0;
+  while (start < cols.length) {
+    if (rows.length >= 3) {
+      const last = [];
+      for (let i = start; i < cols.length; i++) last.push(i);
+      rows.push(last);
+      break;
+    }
+    let end = start;
+    let spanMinX = cols[start].minX;
+    let spanMaxX = cols[start].maxX;
+    let splitAt = null;
+    while (end + 1 < cols.length) {
+      const nextCol = cols[end + 1];
+      const nextMinX = Math.min(spanMinX, nextCol.minX);
+      const nextMaxX = Math.max(spanMaxX, nextCol.maxX);
+      if (nextMaxX - nextMinX > maxRowW) {
+        for (let k = end + 1; k >= start + 1 && splitAt === null; k--) {
+          if (validCut(k)) splitAt = k;
+        }
+        for (let k = end + 2; k < cols.length && splitAt === null; k++) {
+          if (validCut(k)) splitAt = k;
+        }
+        break;
+      }
+      end++;
+      spanMinX = nextMinX;
+      spanMaxX = nextMaxX;
+    }
+    if (splitAt === null) {
+      const rest = [];
+      for (let i = start; i < cols.length; i++) rest.push(i);
+      rows.push(rest);
+      break;
+    }
+    const row = [];
+    for (let i = start; i < splitAt; i++) row.push(i);
+    rows.push(row);
+    start = splitAt;
+  }
+  return rows;
+}
+function routeTurnEdges(g, turnGroups, rowOf, edgeById) {
+  for (const group of turnGroups.values()) {
+    const count = group.length;
+    group.forEach(({ eid, v, w }, idx) => {
+      const ge2 = g.edge({ v, w, name: eid });
+      if (!ge2) return;
+      const rv = rowOf.get(v);
+      const rw = rowOf.get(w);
+      const topNode = rv < rw ? v : w;
+      const botNode = topNode === v ? w : v;
+      const tN = g.node(topNode);
+      const bN = g.node(botNode);
+      const offset = (idx - (count - 1) / 2) * 36;
+      const tBottom = tN.y + tN.height / 2;
+      const bTop = bN.y - bN.height / 2;
+      const midY = (tBottom + bTop) / 2;
+      const tx = tN.x + offset;
+      const bx = bN.x + offset;
+      const rawPts = Math.abs(tx - bx) <= 2 ? [{ x: tx, y: tBottom }, { x: tx, y: midY }, { x: bx, y: bTop }] : [{ x: tx, y: tBottom }, { x: tx, y: midY }, { x: (tx + bx) / 2, y: midY }, { x: bx, y: midY }, { x: bx, y: bTop }];
+      const pts = rawPts.filter((p, i, arr) => i === 0 || Math.hypot(p.x - arr[i - 1].x, p.y - arr[i - 1].y) > 1);
+      if (pts.length < 2) pts.push({ x: bx, y: bTop });
+      ge2.points = pts;
+      ge2.elbow = true;
+      const lbl = formatEdgeLabel(edgeById.get(eid)?.label);
+      if (lbl) {
+        ge2.x = (tx + bx) / 2;
+        ge2.y = midY;
+      } else {
+        delete ge2.x;
+        delete ge2.y;
+      }
+    });
+  }
+}
+function foldHorizontalLayout(g, { dir, drawingEdges, drawingGroups, routed, viewport }) {
+  const nodes = g.nodes().filter((n) => !n.startsWith("grp:"));
+  if (nodes.length < 4) return;
+  const initialBounds = boundsOf(
+    nodes.map((id) => {
+      const n = g.node(id);
+      return { x: n.x - n.width / 2, y: n.y - n.height / 2, w: n.width, h: n.height };
+    })
+  );
+  if (!initialBounds) return;
+  const usableW = Math.max(420, viewport.width - 120);
+  const usableH = Math.max(280, viewport.height - 140);
+  const maxRowW = Math.round(usableW / 0.82);
+  const unfoldedFit = Math.min(1, usableW / Math.max(1, initialBounds.w), usableH / Math.max(1, initialBounds.h));
+  if (initialBounds.w <= maxRowW * 1.04 || initialBounds.w / Math.max(1, initialBounds.h) < 1.65) return;
+  const cols = groupIntoColumns(g, nodes, dir);
+  if (cols.length < 4) return;
+  const nodeSet = new Set(nodes);
+  const rows = partitionRows(cols, maxRowW, drawingGroups, routed, nodeSet);
+  if (rows.length < 2) return;
+  const edgeById = new Map(drawingEdges.map((e) => [e.id, e]));
+  const rowOf = /* @__PURE__ */ new Map();
+  rows.forEach((rowCols, r) => {
+    for (const ci of rowCols) {
+      for (const id of cols[ci].nodes) rowOf.set(id, r);
+    }
+  });
+  const rowTransforms = [];
+  const tentative = /* @__PURE__ */ new Map();
+  let cursorY = 0;
+  let prevExitX = null;
+  for (let r = 0; r < rows.length; r++) {
+    const rowCols = rows[r];
+    const origMinX = Math.min(...rowCols.map((ci) => cols[ci].minX));
+    const origMaxX = Math.max(...rowCols.map((ci) => cols[ci].maxX));
+    const origMinY = Math.min(...rowCols.map((ci) => cols[ci].minY));
+    const origMaxY = Math.max(...rowCols.map((ci) => cols[ci].maxY));
+    const rowH = origMaxY - origMinY;
+    const mirror = r % 2 === 1;
+    const rawX = (x) => mirror ? origMinX + origMaxX - x : x;
+    const shiftX = r === 0 ? -origMinX : prevExitX - rawX(cols[rowCols[0]].cx);
+    const mapX = (x) => rawX(x) + shiftX;
+    const mapY = (y) => y - origMinY + cursorY;
+    prevExitX = mapX(cols[rowCols[rowCols.length - 1]].cx);
+    rowTransforms.push({ mapX, mapY });
+    const rowNodeIds = /* @__PURE__ */ new Set();
+    for (const ci of rowCols) {
+      for (const id of cols[ci].nodes) {
+        rowNodeIds.add(id);
+        const gn2 = g.node(id);
+        tentative.set(id, { x: mapX(gn2.x), y: mapY(gn2.y), w: gn2.width, h: gn2.height });
+      }
+    }
+    if (r < rows.length - 1) {
+      const nextRowNodeIds = /* @__PURE__ */ new Set();
+      for (const ci of rows[r + 1]) {
+        for (const id of cols[ci].nodes) nextRowNodeIds.add(id);
+      }
+      let hasLabel = false;
+      let maxLabelH = 0;
+      for (const [eid, [u, v]] of routed) {
+        const inCurrAndNext = rowNodeIds.has(u) && nextRowNodeIds.has(v) || rowNodeIds.has(v) && nextRowNodeIds.has(u);
+        if (!inCurrAndNext) continue;
+        const lbl = formatEdgeLabel(edgeById.get(eid)?.label);
+        if (lbl) {
+          hasLabel = true;
+          maxLabelH = Math.max(maxLabelH, edgeLabelSize(lbl).h);
+        }
+      }
+      const hasGroup = drawingGroups.some(
+        (grp) => grp.members.some((m) => rowNodeIds.has(m) || nextRowNodeIds.has(m))
+      );
+      const rowGap = (hasLabel ? Math.max(108, maxLabelH + 74) : 78) + (hasGroup ? 36 : 0);
+      cursorY += rowH + rowGap;
+    }
+  }
+  const foldedBounds = boundsOf(
+    [...tentative.values()].map((rect) => ({ x: rect.x - rect.w / 2, y: rect.y - rect.h / 2, w: rect.w, h: rect.h }))
+  );
+  if (!foldedBounds) return;
+  const foldedFit = Math.min(1, usableW / Math.max(1, foldedBounds.w), usableH / Math.max(1, foldedBounds.h));
+  if (foldedFit <= unfoldedFit + 0.05) return;
+  for (const [id, pos] of tentative) {
+    const gn2 = g.node(id);
+    gn2.x = pos.x;
+    gn2.y = pos.y;
+  }
+  const turnGroups = /* @__PURE__ */ new Map();
+  for (const [eid, [v, w]] of routed) {
+    const rv = rowOf.get(v);
+    const rw = rowOf.get(w);
+    if (rv === void 0 || rw === void 0) continue;
+    const ge2 = g.edge({ v, w, name: eid });
+    if (!ge2) continue;
+    if (rv === rw) {
+      const { mapX, mapY } = rowTransforms[rv];
+      if (ge2.points) ge2.points = ge2.points.map((p) => ({ x: mapX(p.x), y: mapY(p.y) }));
+      if (ge2.x != null && ge2.y != null) {
+        ge2.x = mapX(ge2.x);
+        ge2.y = mapY(ge2.y);
+      }
+    } else {
+      const key = pairKey(v, w);
+      if (!turnGroups.has(key)) turnGroups.set(key, []);
+      turnGroups.get(key).push({ eid, v, w });
+    }
+  }
+  routeTurnEdges(g, turnGroups, rowOf, edgeById);
+}
+
+// src/server/board/layout-tree.ts
+function applyTreeLayout(g, { direction, root, links, reversed, blocks, sizes, routed, nodeOf: nodeOfEnd, edges }) {
+  const vertical = direction === "TB" || direction === "BT";
+  const nodes = g.nodes().filter((n) => !n.startsWith("grp:"));
+  const dims = (n) => {
+    const b = blocks.get(n);
+    const s = sizes.get(n);
+    const bw = b ? b.w : s.w;
+    const bh = b ? b.h : s.h;
+    const ax = b ? b.ox + s.w / 2 : bw / 2;
+    const ay = b ? b.oy + s.h / 2 : bh / 2;
+    return vertical ? { cross: bw, flow: bh, a: ax, boxStart: b ? b.oy : 0, boxEnd: b ? b.oy + s.h : bh } : { cross: bh, flow: bw, a: ay, boxStart: b ? b.ox : 0, boxEnd: b ? b.ox + s.w : bw };
+  };
+  const kids = new Map(nodes.map((n) => [n, []]));
+  const parent = /* @__PURE__ */ new Map();
+  const treeEdges = /* @__PURE__ */ new Set();
+  const seen = /* @__PURE__ */ new Set();
+  const bfsTree = (start) => {
+    seen.add(start);
+    const q2 = [start];
+    while (q2.length) {
+      const x = q2.shift();
+      for (const [a, b] of links) {
+        const [v, w] = reversed(a, b) ? [b, a] : [a, b];
+        if (v === x && !seen.has(w) && kids.has(w)) {
+          seen.add(w);
+          parent.set(w, x);
+          kids.get(x).push(w);
+          q2.push(w);
+          treeEdges.add(`${v}>${w}`);
+        }
+      }
+    }
+  };
+  bfsTree(root);
+  const roots = [root];
+  const pointedAt = new Set(links.map(([a, b]) => reversed(a, b) ? a : b));
+  for (let unseen = nodes.filter((n) => !seen.has(n)); unseen.length > 0; unseen = nodes.filter((n) => !seen.has(n))) {
+    const r = unseen.find((n) => !pointedAt.has(n)) || unseen[0];
+    roots.push(r);
+    bfsTree(r);
+  }
+  const depth = /* @__PURE__ */ new Map();
+  const setDepth = (n, d) => {
+    depth.set(n, d);
+    for (const k of kids.get(n) || []) setDepth(k, d + 1);
+  };
+  for (const r of roots) setDepth(r, 0);
+  const labelled = /* @__PURE__ */ new Set();
+  for (const e of edges) {
+    if (e.label) {
+      labelled.add(`${e.from}|${e.to}`);
+      labelled.add(`${e.to}|${e.from}`);
+    }
+  }
+  const rowFlow = [];
+  for (const n of nodes) {
+    const d = depth.get(n) || 0;
+    rowFlow[d] = Math.max(rowFlow[d] || 0, dims(n).flow);
+  }
+  const gapAfter = (d) => {
+    const hasLabel = nodes.some((n) => depth.get(n) === d + 1 && parent.has(n) && labelled.has(`${parent.get(n)}|${n}`));
+    return hasLabel ? 150 : 110;
+  };
+  const rowStart = [0];
+  for (let d = 1; d < rowFlow.length; d++) rowStart[d] = rowStart[d - 1] + (rowFlow[d - 1] || 0) + gapAfter(d - 1);
+  const sep = 90;
+  const gapBetween = (a, b) => {
+    let gGap = sep;
+    for (const e of edges) {
+      const ends = [nodeOfEnd(e.from), nodeOfEnd(e.to)];
+      const fl = formatEdgeLabel(e.label);
+      if (fl && ends.includes(a) && ends.includes(b)) gGap = Math.max(gGap, edgeLabelSize(fl).w + 70);
+    }
+    return gGap;
+  };
+  const ext = /* @__PURE__ */ new Map();
+  const measure = (n) => {
+    const dm = dims(n);
+    const ks = kids.get(n) || [];
+    const offs = /* @__PURE__ */ new Map();
+    let L = dm.a;
+    let R = dm.cross - dm.a;
+    if (ks.length) {
+      ks.forEach(measure);
+      let pos = 0;
+      const centres = [];
+      ks.forEach((k, i) => {
+        if (i > 0) pos += ext.get(ks[i - 1]).R + gapBetween(ks[i - 1], k) + ext.get(k).L;
+        centres.push(pos);
+      });
+      const mid = (centres[0] + centres[centres.length - 1]) / 2;
+      ks.forEach((k, i) => {
+        const o = centres[i] - mid;
+        offs.set(k, o);
+        L = Math.max(L, -o + ext.get(k).L);
+        R = Math.max(R, o + ext.get(k).R);
+      });
+    }
+    ext.set(n, { L, R, offs });
+  };
+  const centre = /* @__PURE__ */ new Map();
+  const assign = (n, c) => {
+    centre.set(n, c);
+    for (const [k, o] of ext.get(n).offs) assign(k, c + o);
+  };
+  let cursor = 0;
+  for (const r of roots) {
+    measure(r);
+    const e = ext.get(r);
+    assign(r, cursor + e.L);
+    cursor += e.L + e.R + sep * 2;
+  }
+  const sign = direction === "BT" || direction === "RL" ? -1 : 1;
+  const toXY = (cross, flow) => vertical ? { x: cross, y: sign * flow } : { x: sign * flow, y: cross };
+  for (const n of nodes) {
+    const dm = dims(n);
+    const d = depth.get(n) || 0;
+    const crossStart = centre.get(n) - dm.a;
+    const flowStart = sign > 0 ? rowStart[d] : rowStart[d] + dm.flow;
+    const c = toXY(crossStart + dm.cross / 2, sign > 0 ? flowStart + dm.flow / 2 : flowStart - dm.flow / 2);
+    const node = g.node(n);
+    node.x = c.x;
+    node.y = c.y;
+  }
+  const edgeById = new Map(edges.map((ed) => [ed.id, ed]));
+  routed.clear();
+  for (const e of g.edges()) {
+    const v = e.v;
+    const w = e.w;
+    if (!treeEdges.has(`${v}>${w}`) || e.name?.startsWith("near-") || !e.name) continue;
+    const dv = dims(v);
+    const dw = dims(w);
+    const dvDepth = depth.get(v) || 0;
+    const dwDepth = depth.get(w) || 0;
+    const pv = rowStart[dvDepth] + dv.boxEnd;
+    const cw = rowStart[dwDepth] + dw.boxStart;
+    const mid = rowStart[dwDepth] - gapAfter(dvDepth) / 2;
+    const a = centre.get(v);
+    const b = centre.get(w);
+    const label = formatEdgeLabel(edgeById.get(e.name)?.label);
+    const lp = toXY(b, label ? (mid + cw) / 2 + 6 : (mid + cw) / 2);
+    const pts = [toXY(a, pv), toXY(a, mid), toXY(b, mid), lp, toXY(b, cw)].filter((p, i, arr) => i === 0 || Math.hypot(p.x - arr[i - 1].x, p.y - arr[i - 1].y) > 1);
+    const ge2 = g.edge(e);
+    ge2.points = pts;
+    ge2.elbow = true;
+    if (label) {
+      ge2.x = lp.x;
+      ge2.y = lp.y;
+    } else {
+      delete ge2.x;
+      delete ge2.y;
+    }
+    routed.set(e.name, [v, w]);
+  }
+}
+
+// src/server/board/layout.ts
+var GROUP_PAD = { top: 52, right: 32, bottom: 32, left: 32 };
+function effectiveViewport(viewport) {
+  if (viewport && Number.isFinite(viewport.width) && Number.isFinite(viewport.height) && viewport.width >= 300 && viewport.height >= 200) {
+    return {
+      width: Math.round(viewport.width),
+      height: Math.round(viewport.height),
+      zoom: Number.isFinite(viewport.zoom) ? viewport.zoom : null,
+      known: true
+    };
+  }
+  return { width: 1100, height: 720, zoom: null, known: false };
+}
+function computeViewportReport(board, drawingId) {
+  const L = board.lastLayout || board.layout();
+  const targetId = drawingId || board.activeDrawing;
+  const d = L.drawings.find((x) => x.id === targetId) || L.drawings[0];
+  if (!d || d.elementCount === 0) return null;
+  const vp = effectiveViewport(board.viewport);
+  const usableW = Math.max(320, vp.width - 72);
+  const usableH = Math.max(240, vp.height - 124);
+  const fitZoom = Math.min(1, usableW / Math.max(1, d.w), usableH / Math.max(1, d.h));
+  const crowded = fitZoom < 0.78;
+  const tooWide = d.w > usableW / 0.78 && d.w > d.h * 1.6;
+  const tooTall = d.h > usableH / 0.78 && d.h >= d.w * 0.9;
+  return {
+    drawingId: d.id,
+    drawingW: Math.round(d.w),
+    drawingH: Math.round(d.h),
+    viewportW: vp.width,
+    viewportH: vp.height,
+    viewportKnown: vp.known,
+    currentZoom: vp.zoom,
+    fitZoom,
+    crowded,
+    tooWide,
+    tooTall,
+    elementCount: d.elementCount
+  };
+}
+function coreIds(comps, edges) {
+  const compIds = new Set(comps.map((c) => c.id));
+  const explicit = comps.filter((c) => c.importance === "core").map((c) => c.id);
+  if (explicit.length) return explicit;
+  const deg = /* @__PURE__ */ new Map();
+  for (const e of edges) {
+    if (!compIds.has(e.from) || !compIds.has(e.to)) continue;
+    for (const n of [e.from, e.to]) deg.set(n, (deg.get(n) || 0) + 1);
+  }
+  const ranked = [...deg].sort((a, b) => b[1] - a[1]);
+  if (ranked.length && ranked[0][1] >= 3 && (ranked.length < 2 || ranked[0][1] > ranked[1][1])) return [ranked[0][0]];
+  return [];
+}
+function computeHubFlips(links, cores, sides) {
+  const flips = /* @__PURE__ */ new Set();
+  const nbrs = /* @__PURE__ */ new Map();
+  for (const [a, b] of links) {
+    if (a === b) continue;
+    if (!nbrs.has(a)) nbrs.set(a, /* @__PURE__ */ new Set());
+    if (!nbrs.has(b)) nbrs.set(b, /* @__PURE__ */ new Set());
+    nbrs.get(a).add(b);
+    nbrs.get(b).add(a);
+  }
+  for (const c of cores) {
+    const around = [...nbrs.get(c) || []];
+    const natural = (n) => {
+      let out = 0;
+      let inn = 0;
+      for (const [a, b] of links) {
+        if (a === c && b === n) out++;
+        if (a === n && b === c) inn++;
+      }
+      return out >= inn ? "out" : "in";
+    };
+    const sideOf = (n) => {
+      const s = natural(n);
+      return sides.get(`${c}|${n}`) === "flip" ? s === "out" ? "in" : "out" : s;
+    };
+    for (const n of around) {
+      const key = `${c}|${n}`;
+      if (sides.has(key) || (nbrs.get(n)?.size ?? 0) !== 1) continue;
+      let out = 0;
+      let inn = 0;
+      for (const m of around) {
+        if (m === n) continue;
+        const counted = sides.has(`${c}|${m}`) || (nbrs.get(m)?.size ?? 0) > 1;
+        if (counted) sideOf(m) === "out" ? out++ : inn++;
+      }
+      const s = natural(n);
+      const same = s === "out" ? out : inn;
+      const other = s === "out" ? inn : out;
+      sides.set(key, same - other >= 3 ? "flip" : "keep");
+    }
+    for (const n of around) {
+      if (sides.get(`${c}|${n}`) !== "flip") continue;
+      const branch = /* @__PURE__ */ new Set([n]);
+      const queue = [n];
+      let tied = false;
+      while (queue.length && !tied) {
+        const x = queue.shift();
+        for (const y of nbrs.get(x) || []) {
+          if (y === c) {
+            if (x !== n) tied = true;
+            continue;
+          }
+          if (!branch.has(y)) {
+            branch.add(y);
+            queue.push(y);
+          }
+        }
+      }
+      if (tied || branch.size > 12) continue;
+      flips.add(pairKey(c, n));
+      for (const [a, b] of links) if (branch.has(a) && branch.has(b)) flips.add(pairKey(a, b));
+    }
+  }
+  return flips;
+}
+function placeNotes(board, {
+  direction,
+  drawingNotes,
+  rects,
+  edges,
+  frames,
+  groupOf,
+  anchorRect
+}) {
+  const placed = [];
+  const boxes = [...rects.values()];
+  const labels = edges.filter((e) => Boolean(e.labelBox)).map((e) => e.labelBox);
+  const segs = [];
+  for (const e of edges) {
+    if (!e.points) continue;
+    for (let i = 1; i < e.points.length; i++) segs.push([e.points[i - 1], e.points[i]]);
+  }
+  const gap = 30;
+  const preferBelow = !(direction === "TB" || direction === "BT");
+  const out = [];
+  for (const n of drawingNotes) {
+    const { w, h } = noteSize(n.text);
+    const t = rects.get(n.target) || frames.get(n.target) || anchorRect(n.target);
+    if (!t) continue;
+    if (n.place) {
+      const ar2 = anchorRect(n.place.anchor) || t;
+      const r = placeRel(ar2, n.place, w, h, [...boxes, ...placed]);
+      const spot2 = { x: Math.round(r.x), y: Math.round(r.y), w, h };
+      placed.push(spot2);
+      boxes.push(spot2);
+      out.push({ ...n, ...spot2 });
+      continue;
+    }
+    const ownGroup = board.components.has(n.target) || board.items.has(n.target) ? groupOf(n.target) : n.target;
+    const own = ownGroup ? frames.get(ownGroup) : void 0;
+    const members = new Set(ownGroup ? board.groups.get(ownGroup)?.members || [] : []);
+    const stretchHits = (r) => {
+      if (!own) return false;
+      const x1 = Math.min(own.x, r.x - 16);
+      const y1 = Math.min(own.y, r.y - 16);
+      const f = { x: x1, y: y1, w: Math.max(own.x + own.w, r.x + r.w + 16) - x1, h: Math.max(own.y + own.h, r.y + r.h + 16) - y1 };
+      return [...rects].some(([id, c]) => !members.has(id) && overlaps(f, c, 8) && !overlaps(own, c, 0)) || [...frames].some(([gid, g]) => gid !== ownGroup && overlaps(f, g, 8));
+    };
+    const blocked = (r) => boxes.some((b) => overlaps(r, b, 22)) || labels.some((b) => overlaps(r, b, 6)) || placed.some((b) => overlaps(r, b, 12)) || [...frames].some(([gid, f]) => gid !== ownGroup && overlaps(r, f, 10)) || segs.some(([p, q2]) => segHitsRect(p, q2, { x: r.x - 6, y: r.y - 6, w: r.w + 12, h: r.h + 12 })) || stretchHits(r);
+    const cx = t.x + t.w / 2;
+    const cy = t.y + t.h / 2;
+    const spots = (d) => {
+      const below = [[cx - w / 2, t.y + t.h + d], [t.x, t.y + t.h + d], [t.x + t.w - w, t.y + t.h + d]];
+      const above = [[cx - w / 2, t.y - h - d], [t.x, t.y - h - d], [t.x + t.w - w, t.y - h - d]];
+      const right = [[t.x + t.w + d, cy - h / 2], [t.x + t.w + d, t.y], [t.x + t.w + d, t.y + t.h - h]];
+      const left = [[t.x - w - d, cy - h / 2], [t.x - w - d, t.y], [t.x - w - d, t.y + t.h - h]];
+      return preferBelow ? [...below, ...above, ...right, ...left] : [...right, ...left, ...below, ...above];
+    };
+    let spot = null;
+    for (let k = 0; k < 8 && !spot; k++) {
+      for (const [x, y] of spots(gap + k * 36)) {
+        const r = { x: Math.round(x), y: Math.round(y), w, h };
+        if (!blocked(r)) {
+          spot = r;
+          break;
+        }
+      }
+    }
+    if (!spot) spot = { x: Math.round(cx - w / 2), y: Math.round(t.y + t.h + gap), w, h };
+    placed.push(spot);
+    boxes.push(spot);
+    out.push({ ...n, ...spot });
+  }
+  return out;
+}
+function layoutDrawing(board, {
+  drawing,
+  comps,
+  items,
+  edges: drawingEdges,
+  groups: drawingGroups,
+  notes: drawingNotes
+}) {
+  const dir = drawing.direction || "LR";
+  const attachSides = /* @__PURE__ */ new Set(["below", "above", "left", "right"]);
+  const compIds = new Set(comps.map((c) => c.id));
+  const itemIds = new Set(items.map((it2) => it2.id));
+  const groupIds = new Set(drawingGroups.map((g2) => g2.id));
+  const noteIds = new Set(drawingNotes.map((n) => n.id));
+  const edgeById = new Map(drawingEdges.map((e) => [e.id, e]));
+  const inDrawing = (id) => compIds.has(id) || itemIds.has(id) || groupIds.has(id) || noteIds.has(id) || edgeById.has(id);
+  const attachedTo = (it2) => it2.type !== "raw" && it2.place && attachSides.has(it2.place.side) && compIds.has(it2.place.anchor) && !board.pinned.has(it2.id) ? it2.place.anchor : null;
+  const freeItem = (it2) => it2.type !== "raw" && !board.pinned.has(it2.id) && (!it2.place || it2.place.side === "inside" && groupIds.has(it2.place.anchor));
+  const movedComp = (c) => Boolean(c.place && inDrawing(c.place.anchor) && c.place.anchor !== c.id);
+  const sizes = /* @__PURE__ */ new Map();
+  for (const c of comps) sizes.set(c.id, componentSize(c));
+  for (const it2 of items) sizes.set(it2.id, itemSize(it2));
+  const nodeOf = (id) => {
+    if (compIds.has(id)) return movedComp(board.components.get(id)) ? null : id;
+    const it2 = board.items.get(id);
+    if (!it2 || !itemIds.has(id)) return null;
+    if (freeItem(it2)) return id;
+    const a = attachedTo(it2);
+    if (a && !movedComp(board.components.get(a))) return a;
+    return null;
+  };
+  const cores = new Set(coreIds(comps, drawingEdges));
+  const links = [];
+  for (const e of drawingEdges) {
+    const a = nodeOf(e.from);
+    const b = nodeOf(e.to);
+    if (!a || !b || a === b) continue;
+    links.push([a, b]);
+  }
+  const depth = /* @__PURE__ */ new Map();
+  const root = drawing.root ? nodeOf(drawing.root) : null;
+  if (root) {
+    depth.set(root, 0);
+    const queue = [root];
+    while (queue.length) {
+      const x = queue.shift();
+      for (const [a, b] of links) {
+        const y = a === x ? b : b === x ? a : null;
+        if (y && !depth.has(y)) {
+          depth.set(y, depth.get(x) + 1);
+          queue.push(y);
+        }
+      }
+    }
+  }
+  const flowMode = !root && (dir === "LR" || dir === "RL");
+  const flips = flowMode ? computeHubFlips(links, cores, board.sides) : /* @__PURE__ */ new Set();
+  const reversed = (a, b) => root && depth.has(a) && depth.has(b) ? depth.get(a) > depth.get(b) : flips.has(pairKey(a, b));
+  const busy = /* @__PURE__ */ new Map();
+  for (const [a, b] of links) {
+    const [v, w] = reversed(a, b) ? [b, a] : [a, b];
+    if (!busy.has(v)) busy.set(v, /* @__PURE__ */ new Set());
+    if (!busy.has(w)) busy.set(w, /* @__PURE__ */ new Set());
+    busy.get(v).add("out");
+    busy.get(w).add("in");
+  }
+  const vertical = dir === "TB" || dir === "BT";
+  const flowSide = {
+    LR: { in: "left", out: "right" },
+    RL: { in: "right", out: "left" },
+    TB: { in: "above", out: "below" },
+    BT: { in: "below", out: "above" }
+  };
+  const crossSide = vertical ? "right" : "below";
+  const sideFor = (compId, side) => {
+    const b = busy.get(compId);
+    const fs6 = flowSide[dir];
+    if (b && (side === fs6.in && b.has("in") || side === fs6.out && b.has("out"))) return crossSide;
+    return side;
+  };
+  const blocks = /* @__PURE__ */ new Map();
+  for (const c of comps) {
+    const { w, h } = sizes.get(c.id);
+    const parts = /* @__PURE__ */ new Map();
+    let minX = 0;
+    let minY = 0;
+    let maxX = w;
+    let maxY = h;
+    const stack = { below: h, above: 0, right: w, left: 0 };
+    for (const it2 of items) {
+      if (attachedTo(it2) !== c.id || !it2.place) continue;
+      const s = sizes.get(it2.id);
+      const gap = it2.place.gap ?? 24;
+      const al = it2.place.align;
+      const side = sideFor(c.id, it2.place.side);
+      const alongX = al === "start" ? 0 : al === "end" ? w - s.w : (w - s.w) / 2;
+      const alongY = al === "start" ? 0 : al === "end" ? h - s.h : (h - s.h) / 2;
+      let rx;
+      let ry;
+      if (side === "below") {
+        rx = alongX;
+        ry = stack.below + gap;
+        stack.below = ry + s.h;
+      } else if (side === "above") {
+        rx = alongX;
+        ry = stack.above - gap - s.h;
+        stack.above = ry;
+      } else if (side === "right") {
+        rx = stack.right + gap;
+        ry = vertical ? 0 : alongY;
+        stack.right = rx + s.w;
+      } else {
+        rx = stack.left - gap - s.w;
+        ry = vertical ? 0 : alongY;
+        stack.left = rx;
+      }
+      parts.set(it2.id, { rx: Math.round(rx), ry: Math.round(ry) });
+      minX = Math.min(minX, rx);
+      minY = Math.min(minY, ry);
+      maxX = Math.max(maxX, rx + s.w);
+      maxY = Math.max(maxY, ry + s.h);
+    }
+    if (!root && vertical) {
+      const e = Math.max(-minX, maxX - w);
+      minX = -e;
+      maxX = w + e;
+    } else if (!root) {
+      const e = Math.max(-minY, maxY - h);
+      minY = -e;
+      maxY = h + e;
+    }
+    blocks.set(c.id, { w: maxX - minX, h: maxY - minY, ox: -minX, oy: -minY, parts });
+  }
+  const g = new $o.graphlib.Graph({ compound: true, multigraph: true });
+  g.setGraph({ rankdir: dir, nodesep: 68, edgesep: 32, ranksep: 72, marginx: 24, marginy: 24 });
+  g.setDefaultEdgeLabel(() => ({}));
+  for (const c of comps) if (!movedComp(c)) g.setNode(c.id, { width: blocks.get(c.id).w, height: blocks.get(c.id).h });
+  for (const it2 of items) if (freeItem(it2)) g.setNode(it2.id, { width: sizes.get(it2.id).w, height: sizes.get(it2.id).h });
+  for (const grp of drawingGroups) {
+    const ms = grp.members.filter((m) => g.hasNode(m));
+    if (!ms.length) continue;
+    g.setNode(`grp:${grp.id}`, { label: grp.label, paddingTop: 56, paddingLeft: 36, paddingRight: 36, paddingBottom: 36 });
+    for (const m of ms) g.setParent(m, `grp:${grp.id}`);
+  }
+  for (const it2 of items) {
+    if (freeItem(it2) && it2.place?.side === "inside" && g.hasNode(`grp:${it2.place.anchor}`)) g.setParent(it2.id, `grp:${it2.place.anchor}`);
+  }
+  const routed = /* @__PURE__ */ new Map();
+  for (const e of drawingEdges) {
+    const a = nodeOf(e.from);
+    const b = nodeOf(e.to);
+    if (!a || !b || a === b) continue;
+    const rev = reversed(a, b);
+    const { w, h } = edgeLabelSize(formatEdgeLabel(e.label));
+    const weight = cores.has(a) || cores.has(b) ? 3 : 2;
+    const [v, wv] = rev ? [b, a] : [a, b];
+    g.setEdge(v, wv, { weight, minlen: 1, width: w, height: h, labelpos: "c" }, e.id);
+    routed.set(e.id, [v, wv]);
+  }
+  const connected = /* @__PURE__ */ new Set();
+  for (const [a, b] of links) {
+    connected.add(a);
+    connected.add(b);
+  }
+  for (const x of [...comps, ...items]) {
+    if (!g.hasNode(x.id) || connected.has(x.id) || !x.near) continue;
+    const n = nodeOf(x.near);
+    if (n && n !== x.id && g.hasNode(n)) g.setEdge(n, x.id, { weight: 1, minlen: 1 }, `near-${x.id}`);
+  }
+  if (root) applyTreeLayout(g, { direction: dir, root, links, reversed, blocks, sizes, routed, nodeOf, edges: drawingEdges });
+  else if (g.nodeCount() > 0) {
+    $o.layout(g);
+    const hasCustomPlaced = comps.some((c) => movedComp(c) || board.pinned.has(c.id)) || items.some((it2) => freeItem(it2) && board.pinned.has(it2.id));
+    if (!hasCustomPlaced && (dir === "LR" || dir === "RL")) {
+      foldHorizontalLayout(g, { dir, drawingEdges, drawingGroups, routed, viewport: effectiveViewport(board.viewport) });
+    }
+  }
+  const rects = /* @__PURE__ */ new Map();
+  const blockRects = /* @__PURE__ */ new Map();
+  const placeBlock = (c, bx, by) => {
+    const b = blocks.get(c.id);
+    const { w, h } = sizes.get(c.id);
+    const cx = bx + b.ox;
+    const cy = by + b.oy;
+    rects.set(c.id, { x: Math.round(cx), y: Math.round(cy), w, h });
+    blockRects.set(c.id, { x: Math.round(bx), y: Math.round(by), w: b.w, h: b.h });
+    for (const [iid, p] of b.parts) {
+      const s = sizes.get(iid);
+      rects.set(iid, { x: Math.round(cx + p.rx), y: Math.round(cy + p.ry), w: s.w, h: s.h });
+    }
+  };
+  for (const c of comps) {
+    if (!g.hasNode(c.id)) continue;
+    const n = g.node(c.id);
+    placeBlock(c, n.x - n.width / 2, n.y - n.height / 2);
+  }
+  for (const it2 of items) {
+    if (!g.hasNode(it2.id)) continue;
+    const n = g.node(it2.id);
+    rects.set(it2.id, { x: Math.round(n.x - n.width / 2), y: Math.round(n.y - n.height / 2), w: Math.round(n.width), h: Math.round(n.height) });
+  }
+  for (const c of comps) {
+    const pin = board.pinned.get(c.id);
+    const r = rects.get(c.id);
+    if (!pin || !r) continue;
+    const b = blockRects.get(c.id);
+    placeBlock(c, b.x + pin.x - r.x, b.y + pin.y - r.y);
+  }
+  const edgeRoutes = /* @__PURE__ */ new Map();
+  for (const e of drawingEdges) {
+    const r = routed.get(e.id);
+    if (!r || board.pinned.has(e.from) || board.pinned.has(e.to)) continue;
+    const ge2 = g.edge({ v: r[0], w: r[1], name: e.id });
+    if (!ge2?.points) continue;
+    let pts = ge2.points.map((p) => [Math.round(p.x), Math.round(p.y)]);
+    const na = g.node(nodeOf(e.from));
+    const d0 = Math.hypot(pts[0][0] - na.x, pts[0][1] - na.y);
+    const d1 = Math.hypot(pts[pts.length - 1][0] - na.x, pts[pts.length - 1][1] - na.y);
+    if (d1 < d0) pts.reverse();
+    const formattedLbl = formatEdgeLabel(e.label);
+    const label = formattedLbl && ge2.x != null && ge2.y != null ? { x: Math.round(ge2.x), y: Math.round(ge2.y) } : null;
+    pts = centerOn(pts, label);
+    edgeRoutes.set(e.id, { pts, label, elbow: !!ge2.elbow });
+  }
+  const obstacles = (self) => [...rects].filter(([id]) => id !== self).map(([, r]) => r);
+  const pending = [];
+  for (const c of comps) if (movedComp(c)) pending.push({ kind: "comp", x: c });
+  for (const it2 of items) if (!rects.has(it2.id) && it2.type !== "raw") pending.push({ kind: "item", x: it2 });
+  const frameRect = (gid) => {
+    const grp = board.groups.get(gid);
+    if (!grp || !groupIds.has(gid)) return null;
+    const b = boundsOf(grp.members.map((m) => blockRects.get(m) || rects.get(m)).filter((m) => Boolean(m)));
+    return b ? paddedRect(b, GROUP_PAD) : null;
+  };
+  const noteRects = /* @__PURE__ */ new Map();
+  const edgeLabelRect = (id) => {
+    const r = edgeRoutes.get(id);
+    if (r?.label) {
+      const s = edgeLabelSize(formatEdgeLabel(edgeById.get(id)?.label));
+      return { x: r.label.x - s.w / 2, y: r.label.y - s.h / 2, w: s.w, h: s.h };
+    }
+    const e = edgeById.get(id);
+    if (!e) return null;
+    const a = rects.get(e.from);
+    const b = rects.get(e.to);
+    if (!a || !b) return null;
+    return { x: (a.x + a.w / 2 + b.x + b.w / 2) / 2 - 10, y: (a.y + a.h / 2 + b.y + b.h / 2) / 2 - 10, w: 20, h: 20 };
+  };
+  const anchorRect = (id) => rects.get(id) || (groupIds.has(id) ? frameRect(id) : null) || noteRects.get(id) || edgeLabelRect(id);
+  for (let pass = 0; pass < 6 && pending.length; pass++) {
+    for (let i = 0; i < pending.length; i++) {
+      const p = pending[i];
+      if (p.kind === "item" && rects.has(p.x.id)) {
+        pending.splice(i--, 1);
+        continue;
+      }
+      const pin = board.pinned.get(p.x.id);
+      const place = p.x.place;
+      const ar2 = place ? anchorRect(place.anchor) : null;
+      if (place && !ar2 && !pin) continue;
+      if (p.kind === "comp") {
+        const b = blocks.get(p.x.id);
+        const own = /* @__PURE__ */ new Set([p.x.id, ...b.parts.keys()]);
+        const r = pin ? { x: pin.x - b.ox, y: pin.y - b.oy } : placeRel(ar2, place, b.w, b.h, [...rects].filter(([id]) => !own.has(id)).map(([, v]) => v));
+        placeBlock(p.x, r.x, r.y);
+      } else {
+        const s = sizes.get(p.x.id);
+        let r;
+        if (pin) r = { x: pin.x, y: pin.y };
+        else if (ar2 && place) r = placeRel(ar2, place, s.w, s.h, obstacles(p.x.id));
+        else {
+          const all = obstacles();
+          const maxX = all.length ? Math.max(...all.map((o) => o.x + o.w)) : 40;
+          const minY = all.length ? Math.min(...all.map((o) => o.y)) : 40;
+          r = { x: maxX + 60, y: minY };
+        }
+        rects.set(p.x.id, { x: Math.round(r.x), y: Math.round(r.y), w: s.w, h: s.h });
+      }
+      pending.splice(i--, 1);
+    }
+  }
+  for (const it2 of items) {
+    if (it2.type !== "raw") continue;
+    const s = sizes.get(it2.id);
+    const ar2 = it2.anchor ? anchorRect(it2.anchor) : null;
+    const pin = board.pinned.get(it2.id);
+    rects.set(it2.id, { x: pin ? pin.x : ar2 ? ar2.x : 0, y: pin ? pin.y : ar2 ? ar2.y : 0, w: s.w, h: s.h });
+  }
+  const components = comps.filter((c) => rects.has(c.id)).map((c) => {
+    const imp = IMPORTANCE[c.importance] || IMPORTANCE.normal;
+    return {
+      ...c,
+      ...rects.get(c.id),
+      drawing: drawing.id,
+      label: componentLabel(c),
+      core: cores.has(c.id),
+      fontSize: imp.font,
+      strokeWidth: imp.stroke,
+      style: KINDS[c.kind],
+      highlight: board.highlights.has(c.id)
+    };
+  });
+  const edges = drawingEdges.map((e) => {
+    const route = edgeRoutes.get(e.id);
+    const a = rects.get(e.from);
+    const b = rects.get(e.to);
+    if (!route || !a || !b) return { ...e };
+    const pts = route.pts.map((p) => [p[0], p[1]]);
+    if (pts.length >= 2) {
+      pts[0] = clipRect(a, pts[1]);
+      pts[pts.length - 1] = clipRect(b, pts[pts.length - 2]);
+    }
+    const label = route.label;
+    const formattedLbl = formatEdgeLabel(e.label);
+    return {
+      ...e,
+      ...formattedLbl !== void 0 ? { label: formattedLbl } : {},
+      points: pts,
+      elbow: route.elbow,
+      labelBox: label ? (({ w, h }) => ({ x: label.x - w / 2, y: label.y - h / 2, w, h }))(edgeLabelSize(formattedLbl)) : null
+    };
+  });
+  const liveGroups = drawingGroups.filter((grp) => grp.members.some((m) => rects.has(m)));
+  const groupOfAny = (id) => drawingGroups.some((gItem) => gItem.members.includes(id));
+  const tagAlong = (gid) => {
+    const inside = new Set(board.groups.get(gid).members);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const it2 of items) {
+        if (inside.has(it2.id) || !it2.place || it2.place.side === "inside" && it2.place.anchor === gid) continue;
+        if (inside.has(it2.place.anchor) && !groupOfAny(it2.id)) {
+          inside.add(it2.id);
+          grew = true;
+        }
+      }
+    }
+    return inside;
+  };
+  const frames = new Map(
+    liveGroups.map((grp) => {
+      const ms = [...tagAlong(grp.id)].map((m) => blockRects.get(m) || rects.get(m)).filter((m) => Boolean(m));
+      for (const it2 of items) if (it2.place?.side === "inside" && it2.place.anchor === grp.id && rects.has(it2.id)) ms.push(rects.get(it2.id));
+      return [grp.id, paddedRect(boundsOf(ms), GROUP_PAD)];
+    })
+  );
+  const groupOf = (id) => liveGroups.find((grp) => grp.members.includes(id))?.id;
+  const notes = placeNotes(board, { direction: dir, drawingNotes, rects, edges, frames, groupOf, anchorRect });
+  for (const n of notes) noteRects.set(n.id, n);
+  for (const grp of liveGroups) {
+    const f = frames.get(grp.id);
+    for (const n of notes) {
+      if (!grp.members.includes(n.target)) continue;
+      const x2 = Math.max(f.x + f.w, n.x + n.w + 16);
+      const y2 = Math.max(f.y + f.h, n.y + n.h + 16);
+      f.x = Math.min(f.x, n.x - 16);
+      f.y = Math.min(f.y, n.y - 16);
+      f.w = x2 - f.x;
+      f.h = y2 - f.y;
+    }
+  }
+  const groups = liveGroups.map((grp) => ({ ...grp, ...frames.get(grp.id), drawing: drawing.id, highlight: board.highlights.has(grp.id) }));
+  const outItems = items.filter((it2) => rects.has(it2.id)).map((it2) => ({
+    ...it2,
+    ...rects.get(it2.id),
+    drawing: drawing.id,
+    content: itemText(it2),
+    highlight: board.highlights.has(it2.id)
+  }));
+  return { components, edges, groups, notes, items: outItems, rects, frames, noteRects };
+}
+function computeBoardLayout(board) {
+  board.ensureMigrated();
+  const prevWorldCompPos = /* @__PURE__ */ new Map();
+  for (const c of board.lastLayout?.components || []) {
+    prevWorldCompPos.set(c.id, { x: c.x, y: c.y });
+  }
+  board.drawingOrigins.clear();
+  if (board.drawings.size === 0 && board.components.size === 0 && board.items.size === 0) {
+    board.lastLayout = {
+      rev: ++board.rev,
+      direction: board.direction,
+      root: board.root,
+      activeDrawing: board.activeDrawing,
+      drawings: [],
+      components: [],
+      edges: [],
+      groups: [],
+      notes: [],
+      items: [],
+      marks: [],
+      order: Object.fromEntries(board.order),
+      files: [...board.files.values()]
+    };
+    return board.lastLayout;
+  }
+  const drawingsList = [...board.drawings.values()];
+  if (!drawingsList.some((d) => d.id === board.activeDrawing) && drawingsList.length > 0) {
+    board.activeDrawing = drawingsList[0].id;
+  }
+  const showFrames = drawingsList.length > 1 || drawingsList.some((d) => d.explicit);
+  const DRAWING_GAP = 140;
+  const PAD_X = 32;
+  const PAD_TOP = 36;
+  const PAD_BOTTOM = 32;
+  const allComponents = [];
+  const allEdges = [];
+  const allGroups = [];
+  const allNotes = [];
+  const allItems = [];
+  const layoutDrawings = [];
+  const worldRects = /* @__PURE__ */ new Map();
+  const worldFrames = /* @__PURE__ */ new Map();
+  const worldNoteRects = /* @__PURE__ */ new Map();
+  const crossEdges = [];
+  for (const e of board.edges.values()) {
+    const df = board.drawingOf(e.from);
+    const dt2 = board.drawingOf(e.to);
+    if (df && dt2 && df !== dt2) crossEdges.push(e);
+  }
+  let cursorX = 0;
+  for (const d of drawingsList) {
+    const comps = [...board.components.values()].filter((c) => (c.drawing || board.activeDrawing) === d.id);
+    const items = [...board.items.values()].filter((it2) => (it2.drawing || board.activeDrawing) === d.id);
+    const itemAndCompIds = /* @__PURE__ */ new Set([...comps.map((c) => c.id), ...items.map((i) => i.id)]);
+    const drawingNotes = [...board.notes.values()].filter((n) => board.drawingOf(n.target) === d.id);
+    const noteIds = new Set(drawingNotes.map((n) => n.id));
+    const drawingGroups = [...board.groups.values()].filter((g) => g.members.some((m) => itemAndCompIds.has(m)));
+    const drawingEdges = [...board.edges.values()].filter((e) => {
+      const df = board.drawingOf(e.from);
+      const dt2 = board.drawingOf(e.to);
+      return df === d.id && dt2 === d.id || (itemAndCompIds.has(e.from) || noteIds.has(e.from)) && (itemAndCompIds.has(e.to) || noteIds.has(e.to));
+    });
+    const local = layoutDrawing(board, { drawing: d, comps, items, edges: drawingEdges, groups: drawingGroups, notes: drawingNotes });
+    const boundsList = [
+      ...local.components.map((c) => ({ x: c.x, y: c.y, w: c.w, h: c.h })),
+      ...local.items.map((i) => ({ x: i.x, y: i.y, w: i.w, h: i.h })),
+      ...local.groups.map((g) => ({ x: g.x, y: g.y, w: g.w, h: g.h })),
+      ...local.notes.map((n) => ({ x: n.x, y: n.y, w: n.w, h: n.h }))
+    ];
+    for (const e of local.edges) {
+      if (e.labelBox) boundsList.push(e.labelBox);
+      for (const [px, py] of e.points || []) boundsList.push({ x: px, y: py, w: 1, h: 1 });
+    }
+    const contentBounds = boundsOf(boundsList);
+    let dx = 0;
+    let dy = 0;
+    let frame;
+    if (!showFrames) {
+      if (contentBounds) {
+        const hasPinned = comps.some((c) => board.pinned.has(c.id)) || items.some((it2) => board.pinned.has(it2.id));
+        if (!hasPinned) {
+          const anchor = local.components.find((c) => c.core && prevWorldCompPos.has(c.id)) || local.components.find((c) => prevWorldCompPos.has(c.id));
+          if (anchor) {
+            const prevPos = prevWorldCompPos.get(anchor.id);
+            dx = Math.round(prevPos.x - anchor.x);
+            dy = Math.round(prevPos.y - anchor.y);
+          }
+        }
+        frame = {
+          x: contentBounds.x - PAD_X + dx,
+          y: contentBounds.y - PAD_TOP + dy,
+          w: contentBounds.w + PAD_X * 2,
+          h: contentBounds.h + PAD_TOP + PAD_BOTTOM
+        };
+      } else {
+        frame = { x: 0, y: 0, w: 460, h: 300 };
+      }
+    } else if (contentBounds) {
+      const frameW = Math.max(360, Math.round(contentBounds.w + PAD_X * 2));
+      const frameH = Math.max(240, Math.round(contentBounds.h + PAD_TOP + PAD_BOTTOM));
+      dx = Math.round(cursorX + PAD_X - contentBounds.x);
+      dy = Math.round(PAD_TOP - contentBounds.y);
+      frame = { x: cursorX, y: 0, w: frameW, h: frameH };
+      cursorX += frameW + DRAWING_GAP;
+    } else {
+      const frameW = 460;
+      const frameH = 300;
+      dx = cursorX + PAD_X;
+      dy = PAD_TOP;
+      frame = { x: cursorX, y: 0, w: frameW, h: frameH };
+      cursorX += frameW + DRAWING_GAP;
+    }
+    board.drawingOrigins.set(d.id, { x: dx, y: dy });
+    for (const c of local.components) {
+      const shifted = { ...c, x: c.x + dx, y: c.y + dy };
+      allComponents.push(shifted);
+      worldRects.set(shifted.id, { x: shifted.x, y: shifted.y, w: shifted.w, h: shifted.h });
+    }
+    for (const it2 of local.items) {
+      const shifted = { ...it2, x: it2.x + dx, y: it2.y + dy };
+      allItems.push(shifted);
+      worldRects.set(shifted.id, { x: shifted.x, y: shifted.y, w: shifted.w, h: shifted.h });
+    }
+    for (const g of local.groups) {
+      const shifted = { ...g, x: g.x + dx, y: g.y + dy };
+      allGroups.push(shifted);
+      worldFrames.set(shifted.id, { x: shifted.x, y: shifted.y, w: shifted.w, h: shifted.h });
+    }
+    for (const n of local.notes) {
+      const shifted = { ...n, x: n.x + dx, y: n.y + dy };
+      allNotes.push(shifted);
+      worldNoteRects.set(shifted.id, { x: shifted.x, y: shifted.y, w: shifted.w, h: shifted.h });
+    }
+    for (const e of local.edges) {
+      allEdges.push({
+        ...e,
+        ...e.points ? { points: e.points.map(([px, py]) => [px + dx, py + dy]) } : {},
+        ...e.labelBox ? { labelBox: { ...e.labelBox, x: e.labelBox.x + dx, y: e.labelBox.y + dy } } : {}
+      });
+    }
+    const linkedTo = /* @__PURE__ */ new Set();
+    for (const x of [...comps, ...items, ...drawingGroups, ...drawingEdges]) {
+      const link = x.look?.link?.trim();
+      const m = link ? /^#drawing:([a-z0-9-]+)$/i.exec(link) : null;
+      if (m) {
+        const target = board.resolveDrawing(m[1]);
+        if (target && target.id !== d.id) linkedTo.add(target.id);
+      }
+    }
+    layoutDrawings.push({
+      id: d.id,
+      title: d.title,
+      direction: d.direction,
+      root: d.root,
+      x: frame.x,
+      y: frame.y,
+      w: frame.w,
+      h: frame.h,
+      elementCount: comps.length + items.length,
+      active: d.id === board.activeDrawing,
+      explicit: d.explicit,
+      ...linkedTo.size ? { linkedTo: [...linkedTo] } : {}
+    });
+  }
+  for (const e of crossEdges) allEdges.push({ ...e });
+  const worldAnchorRect = (id) => worldRects.get(id) || worldFrames.get(id) || worldNoteRects.get(id) || null;
+  const marks = [...board.marks.values()].map((m) => {
+    const r = worldAnchorRect(m.target);
+    return r ? { ...m, x: r.x, y: r.y, w: r.w, h: r.h } : null;
+  }).filter((m) => Boolean(m));
+  const activeD = board.drawings.get(board.activeDrawing);
+  if (activeD) {
+    board.direction = activeD.direction;
+    board.root = activeD.root;
+  }
+  board.lastLayout = {
+    rev: ++board.rev,
+    direction: board.direction,
+    root: board.root,
+    activeDrawing: board.activeDrawing,
+    drawings: layoutDrawings,
+    components: allComponents,
+    edges: allEdges,
+    groups: allGroups,
+    notes: allNotes,
+    items: allItems,
+    marks,
+    order: Object.fromEntries(board.order),
+    files: [...board.files.values()]
+  };
+  return board.lastLayout;
+}
+
+// src/server/board/summary.ts
+function formatBoardSummary(board, viewedDrawing) {
+  board.ensureMigrated();
+  const lines = [];
+  if (board.viewport && Number.isFinite(board.viewport.width) && Number.isFinite(board.viewport.height)) {
+    lines.push(`Viewport: ${Math.round(board.viewport.width)}\xD7${Math.round(board.viewport.height)} px (zoom ${Math.round((board.viewport.zoom || 1) * 100)}%).`);
+  }
+  const multi = board.drawings.size > 1 || [...board.drawings.values()].some((d) => d.explicit);
+  if (!board.components.size && !board.items.size && !board.userSummary.length && !multi) {
+    lines.push("The board is empty.");
+    return lines.join("\n");
+  }
+  const L = board.layout();
+  const rep = computeViewportReport(board);
+  if (rep) {
+    const fitPct = Math.round(rep.fitZoom * 100);
+    const status = rep.crowded ? " (crowded \u2014 text shrinks below comfortable reading size if zoomed to fit)" : "";
+    lines.push(`Active drawing size: ${rep.drawingW}\xD7${rep.drawingH} px (fits viewport at ${fitPct}%)${status}.`);
+  }
+  if (L.drawings.length > 1 || L.drawings.some((d) => d.explicit)) {
+    lines.push("Drawings (side-by-side, left to right):");
+    for (const d of L.drawings) {
+      const linksStr = d.linkedTo?.length ? ` [links to: ${d.linkedTo.join(", ")}]` : "";
+      lines.push(`- ${d.id}: "${d.title}"${d.active ? " (active)" : ""} (${d.direction}${d.root ? ` tree from ${d.root}` : ""}, ${d.elementCount} items)${linksStr}`);
+    }
+    if (viewedDrawing && viewedDrawing !== board.activeDrawing && board.drawings.has(viewedDrawing)) {
+      const vd = board.drawings.get(viewedDrawing);
+      lines.push(`User is currently viewing drawing: ${vd.id} ("${vd.title}").`);
+    }
+  }
+  const lookStr = (l) => {
+    const keys = Object.entries(l || {}).filter(([k]) => k !== "layer");
+    return keys.length ? ` {${keys.map(([k, v]) => `${k}: ${String(v)}`).join(", ")}}` : "";
+  };
+  const placeStr = (p) => p ? ` ${p.side} ${p.anchor}` : "";
+  const drawingTag = (dId) => board.drawings.size > 1 && dId ? ` [drawing ${dId}]` : "";
+  const groupOf = (id) => [...board.groups.values()].find((g) => g.members.includes(id));
+  if (board.components.size) {
+    lines.push("Components:");
+    for (const c of board.components.values()) {
+      const grp = groupOf(c.id);
+      lines.push(`- ${c.id}: "${c.label}" (${c.kind}${c.importance && c.importance !== "normal" ? `, ${c.importance}` : ""})${c.icon ? ` icon ${c.icon}` : ""}${grp ? ` in group ${grp.id}` : ""}${placeStr(c.place)}${lookStr(c.look)}${drawingTag(c.drawing)}${board.pinned.has(c.id) ? " [moved by user]" : ""}`);
+    }
+  }
+  if (board.items.size) {
+    lines.push("Drawn items:");
+    for (const it2 of board.items.values()) {
+      const what = it2.type === "raw" ? `${(it2.elements || []).length} raw elements` : it2.type === "image" ? "image" : `"${itemText(it2).replace(/\n/g, " / ")}"`;
+      const grp = groupOf(it2.id);
+      lines.push(`- ${it2.id}: ${it2.type} ${what}${placeStr(it2.place)}${it2.anchor ? ` relative to ${it2.anchor}` : ""}${grp ? ` in group ${grp.id}` : ""}${lookStr(it2.look)}${drawingTag(it2.drawing)}`);
+    }
+  }
+  if (board.edges.size) {
+    lines.push("Connections:");
+    for (const e of board.edges.values()) lines.push(`- ${e.id}: ${e.from} -> ${e.to}${e.label ? ` "${e.label}"` : ""}${e.style === "dashed" ? " (dashed)" : ""}${lookStr(e.look)}`);
+  }
+  if (board.groups.size) {
+    lines.push("Groups:");
+    for (const g of board.groups.values()) lines.push(`- ${g.id}: "${g.label}" = [${g.members.join(", ")}]${lookStr(g.look)}`);
+  }
+  if (board.notes.size) {
+    lines.push("Notes:");
+    for (const n of board.notes.values()) lines.push(`- ${n.id} on ${n.target}: "${n.text}"`);
+  }
+  if (board.marks.size) {
+    lines.push("Marks:");
+    for (const m of board.marks.values()) lines.push(`- ${m.mark} on ${m.target}`);
+  }
+  const placed = [
+    ...L.components.map((c) => ({ id: c.id, x: c.x, y: c.y, w: c.w, h: c.h })),
+    ...L.items.map((i) => ({ id: i.id, x: i.x, y: i.y, w: i.w, h: i.h })),
+    ...L.notes.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: n.h }))
+  ].filter((r) => [r.x, r.y, r.w, r.h].every(Number.isFinite));
+  const placedBounds = boundsOf(placed);
+  if (placedBounds) {
+    const x1 = placedBounds.x;
+    const x2 = x1 + placedBounds.w;
+    const y1 = placedBounds.y;
+    const y2 = y1 + placedBounds.h;
+    const third = (v, a, b, names) => b - a < 1 ? names[1] : names[Math.min(2, Math.floor((v - a) / (b - a) * 3))];
+    const mode = board.root ? `a tree hanging ${{ TB: "down", BT: "up", LR: "right", RL: "left" }[board.direction]} from ${board.root}` : `flowing ${{ LR: "left to right", RL: "right to left", TB: "top to bottom", BT: "bottom to top" }[board.direction]}`;
+    lines.push(`Where things are, as drawn (layout: ${mode}; x grows right, y grows down):`);
+    for (const r of placed) {
+      const cx = r.x + r.w / 2;
+      const cy = r.y + r.h / 2;
+      const row = third(cy, y1, y2, ["top", "middle", "bottom"]);
+      const col = third(cx, x1, x2, ["left", "centre", "right"]);
+      lines.push(`- ${r.id}: ${row === "middle" && col === "centre" ? "centre" : `${row} ${col}`} (x ${Math.round(r.x - x1)}, y ${Math.round(r.y - y1)}, ${Math.round(r.w)}x${Math.round(r.h)})`);
+    }
+  }
+  if (board.userSummary.length) {
+    lines.push("Drawn by the user:");
+    for (const u of board.userSummary) lines.push(`- ${u.desc}`);
+  }
+  return lines.join("\n");
+}
+
+// src/server/board.ts
 var Board = class {
   drawings;
   activeDrawing;
@@ -6092,6 +7492,16 @@ var Board = class {
     const fallback = this.activeDrawing || "main";
     for (const c of this.components.values()) if (!c.drawing) c.drawing = fallback;
     for (const it2 of this.items.values()) if (!it2.drawing) it2.drawing = fallback;
+  }
+  syncActiveDrawingMeta() {
+    const activeD = this.drawings.get(this.activeDrawing);
+    if (activeD) {
+      this.direction = activeD.direction;
+      this.root = activeD.root;
+    } else {
+      this.direction = "LR";
+      this.root = null;
+    }
   }
   // ---- lookups -----------------------------------------------------------
   has(id) {
@@ -6198,6 +7608,24 @@ var Board = class {
     }
     return out;
   }
+  resolveTargetDrawing(drawing, anchorRef) {
+    if (drawing) return this.ensureDrawing(drawing);
+    const anchorId = anchorRef ? this.resolve(anchorRef, this.activeDrawing) : null;
+    const anchorDrawing = anchorId ? this.drawingOf(anchorId) : null;
+    return anchorDrawing ? this.ensureDrawing(anchorDrawing) : this.ensureDrawing(void 0);
+  }
+  scopeIdForDrawing(id, collection, targetDrawingId) {
+    const existing = collection.get(id);
+    if (!existing) return { id };
+    const existingDrawing = existing.drawing || this.activeDrawing || "main";
+    if (existingDrawing === targetDrawingId) return { id };
+    const scoped = `${targetDrawingId}-${id}`;
+    const scopedEntry = collection.get(scoped);
+    if (scopedEntry && (scopedEntry.drawing || this.activeDrawing) === targetDrawingId) {
+      return { id: scoped };
+    }
+    return { id: this.newId(scoped), renamedFrom: id };
+  }
   // ---- drawings & mutations --------------------------------------------
   newDrawing({ id: rawId, title, direction, link_from }, defaultMainTitle = this.defaultDrawingTitle || "Overview") {
     this.ensureMigrated(defaultMainTitle);
@@ -6224,8 +7652,7 @@ var Board = class {
     };
     this.drawings.set(id, d);
     this.activeDrawing = id;
-    this.direction = d.direction;
-    this.root = d.root;
+    this.syncActiveDrawingMeta();
     let linkedFrom;
     if (link_from) {
       const fromId = this.must(link_from, "the element to link from");
@@ -6242,8 +7669,7 @@ var Board = class {
       throw new Error(`Unknown drawing "${rawId}". Existing drawings: ${list}.`);
     }
     this.activeDrawing = d.id;
-    this.direction = d.direction;
-    this.root = d.root;
+    this.syncActiveDrawingMeta();
     if (title && title.trim()) {
       d.title = cleanText(title).trim();
       d.explicit = true;
@@ -6254,9 +7680,7 @@ var Board = class {
     const ids = /* @__PURE__ */ new Set();
     for (const [cid, c] of this.components) if ((c.drawing || this.activeDrawing) === drawingId) ids.add(cid);
     for (const [iid, it2] of this.items) if ((it2.drawing || this.activeDrawing) === drawingId) ids.add(iid);
-    for (const id of [...ids]) {
-      if (this.has(id)) this.remove(id);
-    }
+    for (const id of ids) if (this.has(id)) this.remove(id);
     for (const [gid, g] of [...this.groups]) {
       if (g.members.length === 0) this.groups.delete(gid);
     }
@@ -6273,8 +7697,7 @@ var Board = class {
     if (this.activeDrawing === drawingId) {
       const first = [...this.drawings.values()][0];
       this.activeDrawing = first ? first.id : "main";
-      this.direction = first ? first.direction : "LR";
-      this.root = first ? first.root : null;
+      this.syncActiveDrawingMeta();
     }
   }
   pin(id, worldX, worldY) {
@@ -6284,50 +7707,20 @@ var Board = class {
     this.pinned.set(id, { x: Math.round(worldX - origin.x), y: Math.round(worldY - origin.y) });
   }
   addComponent({ id: rawId, label, kind = "service", near, importance, icon, look, place, drawing, connections }) {
-    const placeAnchorId = place?.relative_to ? this.resolve(place.relative_to, this.activeDrawing) : null;
-    const placeAnchorDrawing = placeAnchorId ? this.drawingOf(placeAnchorId) : null;
-    const targetDrawing = drawing ? this.ensureDrawing(drawing) : placeAnchorDrawing ? this.ensureDrawing(placeAnchorDrawing) : this.ensureDrawing(void 0);
+    const targetDrawing = this.resolveTargetDrawing(drawing, place?.relative_to);
     let id = rawId ? slug(rawId) : slug(label);
-    let renamedFrom;
     if (this.items.has(id) || this.groups.has(id)) {
       if (!rawId) id = this.newId(id);
       else throw new Error(`"${id}" is already used by something else on the board; pick another id.`);
     }
-    if (this.components.has(id)) {
-      const existing = this.components.get(id);
-      const existingDrawing = existing.drawing || this.activeDrawing || "main";
-      if (existingDrawing !== targetDrawing.id) {
-        const scoped = `${targetDrawing.id}-${id}`;
-        if (this.components.has(scoped) && (this.components.get(scoped).drawing || this.activeDrawing) === targetDrawing.id) {
-          id = scoped;
-        } else {
-          renamedFrom = id;
-          id = this.newId(scoped);
-        }
-      }
-    }
+    const scoped = this.scopeIdForDrawing(id, this.components, targetDrawing.id);
+    id = scoped.id;
+    const renamedFrom = scoped.renamedFrom;
     if (!KINDS[kind]) kind = "generic";
     const wrappedLabel = wrap(cleanText(label), KINDS[kind].shape === "rectangle" ? 16 : 14);
     const existed = this.components.has(id);
     const old = existed ? this.components.get(id) ?? {} : {};
-    const prev = targetDrawing.lastAdded && targetDrawing.lastAdded !== id && this.drawingOf(targetDrawing.lastAdded) === targetDrawing.id ? targetDrawing.lastAdded : void 0;
-    let resolvedNear;
-    if (near) {
-      const nr2 = this.resolve(near, targetDrawing.id);
-      if (nr2 && this.drawingOf(nr2) === targetDrawing.id) resolvedNear = nr2;
-    } else {
-      const oldNear = old.near && this.drawingOf(old.near) === targetDrawing.id ? old.near : void 0;
-      if (oldNear) {
-        resolvedNear = oldNear;
-      } else if (prev) {
-        const prevComp = this.components.get(prev);
-        const prevConnected = [...this.edges.values()].some((e) => e.from === prev || e.to === prev);
-        const coreInDrawing = [...this.components.values()].find(
-          (c) => c.id !== id && (c.drawing || this.activeDrawing) === targetDrawing.id && c.importance === "core"
-        );
-        resolvedNear = prevComp && prevComp.importance !== "core" && prevConnected && coreInDrawing ? coreInDrawing.id : prev;
-      }
-    }
+    const resolvedNear = this.resolveComponentNear(id, near, old.near, targetDrawing);
     const resolvedImp = importance && IMPORTANCE[importance] ? importance : old.importance || "normal";
     this.components.set(id, {
       id,
@@ -6341,16 +7734,13 @@ var Board = class {
       drawing: targetDrawing.id
     });
     const connectedEdges = [];
-    if (connections?.length) {
-      for (const conn of connections) {
-        const from = conn.from || id;
-        const to = conn.to || id;
-        if (from === to) {
-          throw new Error("Each connection on add_component must specify either 'from' or 'to' pointing to another existing item on the board.");
-        }
-        const res = this.connect({ from, to, label: conn.label, style: conn.style, look: conn.look });
-        connectedEdges.push(res.id);
+    for (const conn of connections || []) {
+      const from = conn.from || id;
+      const to = conn.to || id;
+      if (from === to) {
+        throw new Error("Each connection on add_component must specify either 'from' or 'to' pointing to another existing item on the board.");
       }
+      connectedEdges.push(this.connect({ from, to, label: conn.label, style: conn.style, look: conn.look }).id);
     }
     if (!existed) {
       this.lastAdded = id;
@@ -6364,34 +7754,39 @@ var Board = class {
       ...connectedEdges.length ? { connectedEdges } : {}
     };
   }
+  resolveComponentNear(id, near, oldNear, targetDrawing) {
+    if (near) {
+      const nr2 = this.resolve(near, targetDrawing.id);
+      return nr2 && this.drawingOf(nr2) === targetDrawing.id ? nr2 : void 0;
+    }
+    if (oldNear && this.drawingOf(oldNear) === targetDrawing.id) return oldNear;
+    const prev = targetDrawing.lastAdded && targetDrawing.lastAdded !== id && this.drawingOf(targetDrawing.lastAdded) === targetDrawing.id ? targetDrawing.lastAdded : void 0;
+    if (!prev) return void 0;
+    const prevComp = this.components.get(prev);
+    const prevConnected = [...this.edges.values()].some((e) => e.from === prev || e.to === prev);
+    const coreInDrawing = [...this.components.values()].find(
+      (c) => c.id !== id && (c.drawing || this.activeDrawing) === targetDrawing.id && c.importance === "core"
+    );
+    return prevComp && prevComp.importance !== "core" && prevConnected && coreInDrawing ? coreInDrawing.id : prev;
+  }
   // Anything else you can draw on a whiteboard: text, a list, a sticky note,
   // a plain shape, an icon, a line, a freehand stroke or an image.
   drawItem({ id: rawId, type = "text", text, title, items, icon, points, width, height, src, place, look, drawing }, fileLoader) {
     if (!ITEM_TYPES.includes(type)) throw new Error(`Unknown type "${type}". Use one of: ${ITEM_TYPES.join(", ")}.`);
-    const placeAnchorId = place?.relative_to ? this.resolve(place.relative_to, this.activeDrawing) : null;
-    const placeAnchorDrawing = placeAnchorId ? this.drawingOf(placeAnchorId) : null;
-    const targetDrawing = drawing ? this.ensureDrawing(drawing) : placeAnchorDrawing ? this.ensureDrawing(placeAnchorDrawing) : this.ensureDrawing(void 0);
+    const targetDrawing = this.resolveTargetDrawing(drawing, place?.relative_to);
     const base = rawId || title || text || items && items[0] || type;
     let id = rawId ? slug(rawId) : this.newId(base);
     let renamedFrom;
-    if (rawId && this.items.has(id) && (this.items.get(id).drawing || this.activeDrawing || "main") !== targetDrawing.id) {
-      const scoped = `${targetDrawing.id}-${id}`;
-      if (this.items.has(scoped) && (this.items.get(scoped).drawing || this.activeDrawing) === targetDrawing.id) {
-        id = scoped;
-      } else {
-        renamedFrom = id;
-        id = this.newId(scoped);
-      }
+    if (rawId) {
+      const scoped = this.scopeIdForDrawing(id, this.items, targetDrawing.id);
+      id = scoped.id;
+      renamedFrom = scoped.renamedFrom;
     }
     const existed = Boolean(rawId && this.items.has(id));
     if (!existed && this.has(id)) {
-      if (rawId) {
-        const scoped = `${targetDrawing.id}-${id}`;
-        renamedFrom = id;
-        id = this.newId(scoped);
-      } else {
-        throw new Error(`"${id}" is already on the board; use update/style/move to change it, or pick another id.`);
-      }
+      if (!rawId) throw new Error(`"${id}" is already on the board; use update/style/move to change it, or pick another id.`);
+      renamedFrom = id;
+      id = this.newId(`${targetDrawing.id}-${id}`);
     }
     const old = existed ? this.items.get(id) ?? {} : {};
     const it2 = { ...old, id, type, drawing: targetDrawing.id, look: this.normalizeLook({ ...old.look || {}, ...look || {} }) };
@@ -6430,9 +7825,7 @@ var Board = class {
   // Raw Excalidraw elements, for anything the other tools don't cover.
   // Coordinates are relative to the top-left of relative_to, or absolute.
   drawRaw({ id: rawId, elements, relative_to, drawing }) {
-    const anchorCandidate = relative_to ? this.resolve(relative_to, this.activeDrawing) : null;
-    const anchorDrawing = anchorCandidate ? this.drawingOf(anchorCandidate) : null;
-    const targetDrawing = drawing ? this.ensureDrawing(drawing) : anchorDrawing ? this.ensureDrawing(anchorDrawing) : this.ensureDrawing(void 0);
+    const targetDrawing = this.resolveTargetDrawing(drawing, relative_to);
     const id = rawId ? this.newId(rawId) : this.newId("sketch");
     const anchor = relative_to ? this.must(relative_to, "the anchor", targetDrawing.id) : void 0;
     const allowed = /* @__PURE__ */ new Set(["rectangle", "ellipse", "diamond", "text", "arrow", "line", "freedraw", "frame"]);
@@ -6531,14 +7924,12 @@ var Board = class {
     const id = this.resolve(rawId, this.activeDrawing);
     if (!id) {
       const d = this.resolveDrawing(rawId);
-      if (d) {
-        if (title || label) {
-          d.title = cleanText(title || label);
-          d.explicit = true;
-        }
-        return;
+      if (!d) throw new Error(`Nothing on the board has id "${rawId}" (looking for anything). Call read_board to see the ids.`);
+      if (title || label) {
+        d.title = cleanText(title || label);
+        d.explicit = true;
       }
-      throw new Error(`Nothing on the board has id "${rawId}" (looking for anything). Call read_board to see the ids.`);
+      return;
     }
     if (this.components.has(id)) {
       const c = this.components.get(id);
@@ -6569,6 +7960,34 @@ var Board = class {
       return;
     }
   }
+  dropReferences(x) {
+    for (const [eid, e] of this.edges) if (e.from === x || e.to === x) this.edges.delete(eid);
+    for (const [nid, n] of this.notes) if (n.target === x) this.notes.delete(nid);
+    for (const [mid, m] of this.marks) if (m.target === x) this.marks.delete(mid);
+    for (const g of this.groups.values()) g.members = g.members.filter((m) => m !== x);
+    for (const [iid, it2] of [...this.items]) {
+      if (it2.place?.anchor !== x && it2.anchor !== x) continue;
+      if (it2.type === "sticky" && it2.place?.anchor === x) {
+        this.items.delete(iid);
+        this.dropReferences(iid);
+      } else {
+        delete it2.place;
+        delete it2.anchor;
+      }
+    }
+    for (const c of this.components.values()) {
+      if (c.near === x) c.near = void 0;
+      if (c.place?.anchor === x) c.place = void 0;
+    }
+    this.pinned.delete(x);
+    if (this.root === x) this.root = null;
+    for (const d of this.drawings.values()) {
+      if (d.root === x) d.root = null;
+      if (d.lastAdded === x) d.lastAdded = null;
+    }
+    this.order.delete(x);
+    this.highlights.delete(x);
+  }
   remove(id) {
     const sid = this.resolve(id, this.activeDrawing);
     if (!sid) {
@@ -6579,45 +7998,16 @@ var Board = class {
       }
       throw new Error(`Nothing on the board has id "${id}" (looking for the thing to erase). Call read_board to see the ids.`);
     }
-    const dropRefs = (x) => {
-      for (const [eid, e] of this.edges) if (e.from === x || e.to === x) this.edges.delete(eid);
-      for (const [nid, n] of this.notes) if (n.target === x) this.notes.delete(nid);
-      for (const [mid, m] of this.marks) if (m.target === x) this.marks.delete(mid);
-      for (const g of this.groups.values()) g.members = g.members.filter((m) => m !== x);
-      for (const [iid, it2] of [...this.items]) {
-        if (it2.place?.anchor === x || it2.anchor === x) {
-          if (it2.type === "sticky" && it2.place?.anchor === x) {
-            this.items.delete(iid);
-            dropRefs(iid);
-          } else {
-            delete it2.place;
-            delete it2.anchor;
-          }
-        }
-      }
-      for (const c of this.components.values()) {
-        if (c.near === x) c.near = void 0;
-        if (c.place?.anchor === x) c.place = void 0;
-      }
-      this.pinned.delete(x);
-      if (this.root === x) this.root = null;
-      for (const d of this.drawings.values()) {
-        if (d.root === x) d.root = null;
-        if (d.lastAdded === x) d.lastAdded = null;
-      }
-      this.order.delete(x);
-      this.highlights.delete(x);
-    };
     if (this.components.has(sid)) {
       this.components.delete(sid);
       if (this.lastAdded === sid) this.lastAdded = null;
       for (const k of [...this.sides.keys()]) if (k.split("|").includes(sid)) this.sides.delete(k);
-      dropRefs(sid);
+      this.dropReferences(sid);
       return;
     }
     if (this.items.has(sid)) {
       this.items.delete(sid);
-      dropRefs(sid);
+      this.dropReferences(sid);
       return;
     }
     if (this.groups.has(sid)) {
@@ -6628,7 +8018,7 @@ var Board = class {
     }
     if (this.notes.has(sid)) {
       this.notes.delete(sid);
-      dropRefs(sid);
+      this.dropReferences(sid);
       return;
     }
     if (this.edges.has(sid)) {
@@ -6637,7 +8027,6 @@ var Board = class {
     }
     if (this.marks.has(sid)) {
       this.marks.delete(sid);
-      return;
     }
   }
   setLayout({ direction, root, reset_positions, drawing }) {
@@ -6656,1413 +8045,40 @@ var Board = class {
         if ((it2.drawing || this.activeDrawing) === d.id) this.pinned.delete(it2.id);
       }
     }
-    if (d.id === this.activeDrawing) {
-      this.direction = d.direction;
-      this.root = d.root;
-    }
+    if (d.id === this.activeDrawing) this.syncActiveDrawingMeta();
   }
-  // ---- sizes ---------------------------------------------------------------
+  // ---- delegators to pure layout / summary modules ------------------------
   componentLabel(c) {
-    return c.icon ? `${c.icon}
-${c.label}` : c.label;
+    return componentLabel(c);
   }
   componentSize(c) {
-    return sizeFor(this.componentLabel(c), c.kind, c.importance);
+    return componentSize(c);
   }
   itemText(it2) {
-    const f = resolveFontSize(it2.look?.font_size, it2.look?.font_size_px || 20);
-    switch (it2.type) {
-      case "text":
-        return wrap(it2.text || "", f >= 28 ? 28 : 40);
-      case "list": {
-        const lines = (it2.items || []).map((x) => wrap(`\u2022 ${x}`, 36));
-        return [it2.title ? wrap(it2.title, 36) : null, ...lines].filter((x) => x != null).join("\n");
-      }
-      case "sticky":
-        return wrap(it2.text || "", 26);
-      case "icon":
-        return it2.text ? `${it2.icon || ""}
-${wrap(it2.text, 14)}` : it2.icon || "";
-      case "rectangle":
-      case "ellipse":
-      case "diamond": {
-        const label = wrap(it2.text || "", it2.type === "rectangle" ? 18 : 14);
-        return it2.icon ? `${it2.icon}
-${label}` : label;
-      }
-      default:
-        return it2.text || "";
-    }
+    return itemText(it2);
   }
   itemSize(it2) {
-    const f = resolveFontSize(it2.look?.font_size, 20);
-    const t = this.itemText(it2);
-    switch (it2.type) {
-      case "text":
-      case "list":
-        return textSize(t, f);
-      case "icon": {
-        const s = it2.text ? textSize(t, f) : { w: 0, h: 0 };
-        return { w: Math.max(56, s.w), h: Math.max(56, s.h + 30) };
-      }
-      case "sticky": {
-        const s = textSize(t, resolveFontSize(it2.look?.font_size, 16));
-        return { w: Math.max(150, s.w + 24), h: s.h + 24 };
-      }
-      case "rectangle":
-      case "ellipse":
-      case "diamond": {
-        const fsKey = typeof it2.look?.font_size === "string" ? it2.look.font_size : void 0;
-        const imp = fsKey && fsKey in sizeImportance ? sizeImportance[fsKey] : "normal";
-        const s = sizeFor(t || " ", shapeKind[it2.type], imp);
-        return { w: it2.width || s.w, h: it2.height || s.h };
-      }
-      case "line":
-      case "arrow":
-      case "freedraw": {
-        const pts = it2.points || [[0, 0]];
-        const xs = pts.map((p) => p[0]);
-        const ys = pts.map((p) => p[1]);
-        return { w: Math.max(1, Math.max(...xs) - Math.min(...xs)), h: Math.max(1, Math.max(...ys) - Math.min(...ys)) };
-      }
-      case "image": {
-        const aspect = it2.aspect || 1;
-        const w = it2.width || (it2.height ? it2.height * aspect : 220);
-        return { w: Math.round(w), h: Math.round(it2.height || w / aspect) };
-      }
-      case "raw": {
-        let x2 = 1;
-        let y2 = 1;
-        for (const e of it2.elements || []) {
-          x2 = Math.max(x2, (e.x || 0) + (e.width || 100));
-          y2 = Math.max(y2, (e.y || 0) + (e.height || 30));
-        }
-        return { w: x2, h: y2 };
-      }
-    }
-    return { w: 100, h: 40 };
+    return itemSize(it2);
   }
-  // ---- layout ------------------------------------------------------------
-  // The hub of the drawing: boxes marked core, or else the one box clearly
-  // more connected than any other.
   coreIds(comps = [...this.components.values()], edges = [...this.edges.values()]) {
-    const compIds = new Set(comps.map((c) => c.id));
-    const explicit = comps.filter((c) => c.importance === "core").map((c) => c.id);
-    if (explicit.length) return explicit;
-    const deg = /* @__PURE__ */ new Map();
-    for (const e of edges) {
-      if (!compIds.has(e.from) || !compIds.has(e.to)) continue;
-      for (const n of [e.from, e.to]) deg.set(n, (deg.get(n) || 0) + 1);
-    }
-    const ranked = [...deg].sort((a, b) => b[1] - a[1]);
-    if (ranked.length && ranked[0][1] >= 3 && (ranked.length < 2 || ranked[0][1] > ranked[1][1])) return [ranked[0][0]];
-    return [];
+    return coreIds(comps, edges);
   }
-  // Decide, once and for all, which side of each hub its leaf boxes sit on,
-  // so the hub ends up in the middle with its helpers around it instead of at
-  // one end of a long row. Decisions stick, so the drawing stays put as it
-  // grows. `links` are the layout edges as [from, to] node ids.
   hubFlips(links, cores) {
-    const flips = /* @__PURE__ */ new Set();
-    const nbrs = /* @__PURE__ */ new Map();
-    for (const [a, b] of links) {
-      if (a === b) continue;
-      if (!nbrs.has(a)) nbrs.set(a, /* @__PURE__ */ new Set());
-      if (!nbrs.has(b)) nbrs.set(b, /* @__PURE__ */ new Set());
-      nbrs.get(a).add(b);
-      nbrs.get(b).add(a);
-    }
-    const pair = (a, b) => a < b ? `${a}|${b}` : `${b}|${a}`;
-    for (const c of cores) {
-      const around = [...nbrs.get(c) || []];
-      const natural = (n) => {
-        let out = 0;
-        let inn = 0;
-        for (const [a, b] of links) {
-          if (a === c && b === n) out++;
-          if (a === n && b === c) inn++;
-        }
-        return out >= inn ? "out" : "in";
-      };
-      const sideOf = (n) => {
-        const s = natural(n);
-        return this.sides.get(`${c}|${n}`) === "flip" ? s === "out" ? "in" : "out" : s;
-      };
-      for (const n of around) {
-        const key = `${c}|${n}`;
-        if (this.sides.has(key)) continue;
-        if ((nbrs.get(n)?.size ?? 0) !== 1) continue;
-        let out = 0;
-        let inn = 0;
-        for (const m of around) {
-          if (m === n) continue;
-          const counted = this.sides.has(`${c}|${m}`) || (nbrs.get(m)?.size ?? 0) > 1;
-          if (counted) sideOf(m) === "out" ? out++ : inn++;
-        }
-        const s = natural(n);
-        const same = s === "out" ? out : inn;
-        const other = s === "out" ? inn : out;
-        this.sides.set(key, same - other >= 3 ? "flip" : "keep");
-      }
-      for (const n of around) {
-        if (this.sides.get(`${c}|${n}`) !== "flip") continue;
-        const branch = /* @__PURE__ */ new Set([n]);
-        const queue = [n];
-        let tied = false;
-        while (queue.length && !tied) {
-          const x = queue.shift();
-          for (const y of nbrs.get(x) || []) {
-            if (y === c) {
-              if (x !== n) tied = true;
-              continue;
-            }
-            if (!branch.has(y)) {
-              branch.add(y);
-              queue.push(y);
-            }
-          }
-        }
-        if (tied || branch.size > 12) continue;
-        flips.add(pair(c, n));
-        for (const [a, b] of links) if (branch.has(a) && branch.has(b)) flips.add(pair(a, b));
-      }
-    }
-    return flips;
-  }
-  // A tidy tree: each parent centred over its children, every level on its
-  // own row, children evenly spaced, elbow connectors between levels. Works
-  // in all four directions. Fills in the graph's node positions and edge
-  // routes the same way dagre would.
-  treeLayout(g, {
-    direction,
-    root,
-    links,
-    reversed,
-    blocks,
-    sizes,
-    routed,
-    nodeOf: nodeOfEnd,
-    edges
-  }) {
-    const vertical = direction === "TB" || direction === "BT";
-    const nodes = g.nodes().filter((n) => !n.startsWith("grp:"));
-    const dims = (n) => {
-      const b = blocks.get(n);
-      const s = sizes.get(n);
-      const bw = b ? b.w : s.w;
-      const bh = b ? b.h : s.h;
-      const ax = b ? b.ox + s.w / 2 : bw / 2;
-      const ay = b ? b.oy + s.h / 2 : bh / 2;
-      return vertical ? { cross: bw, flow: bh, a: ax, boxStart: b ? b.oy : 0, boxEnd: b ? b.oy + s.h : bh } : { cross: bh, flow: bw, a: ay, boxStart: b ? b.ox : 0, boxEnd: b ? b.ox + s.w : bw };
-    };
-    const kids = new Map(nodes.map((n) => [n, []]));
-    const parent = /* @__PURE__ */ new Map();
-    const treeEdges = /* @__PURE__ */ new Set();
-    const seen = /* @__PURE__ */ new Set([root]);
-    const queue = [root];
-    while (queue.length) {
-      const x = queue.shift();
-      for (const [a, b] of links) {
-        const [v, w] = reversed(a, b) ? [b, a] : [a, b];
-        if (v === x && !seen.has(w) && kids.has(w)) {
-          seen.add(w);
-          parent.set(w, x);
-          kids.get(x).push(w);
-          queue.push(w);
-          treeEdges.add(`${v}>${w}`);
-        }
-      }
-    }
-    const roots = [root];
-    const pointedAt = new Set(links.map(([a, b]) => reversed(a, b) ? a : b));
-    const unseen = () => nodes.filter((n) => !seen.has(n));
-    while (unseen().length) {
-      const r = unseen().find((n) => !pointedAt.has(n)) || unseen()[0];
-      roots.push(r);
-      const q2 = [r];
-      seen.add(r);
-      while (q2.length) {
-        const x = q2.shift();
-        for (const [a, b] of links) {
-          const [v, w] = reversed(a, b) ? [b, a] : [a, b];
-          if (v === x && !seen.has(w) && kids.has(w)) {
-            seen.add(w);
-            parent.set(w, x);
-            kids.get(x).push(w);
-            q2.push(w);
-            treeEdges.add(`${v}>${w}`);
-          }
-        }
-      }
-    }
-    const depth = /* @__PURE__ */ new Map();
-    const setDepth = (n, d) => {
-      depth.set(n, d);
-      for (const k of kids.get(n) || []) setDepth(k, d + 1);
-    };
-    for (const r of roots) setDepth(r, 0);
-    const labelled = /* @__PURE__ */ new Set();
-    for (const e of edges) {
-      if (e.label) {
-        labelled.add(`${e.from}|${e.to}`);
-        labelled.add(`${e.to}|${e.from}`);
-      }
-    }
-    const rowFlow = [];
-    for (const n of nodes) {
-      const d = depth.get(n) || 0;
-      rowFlow[d] = Math.max(rowFlow[d] || 0, dims(n).flow);
-    }
-    const gapAfter = (d) => {
-      const hasLabel = nodes.some((n) => depth.get(n) === d + 1 && parent.has(n) && labelled.has(`${parent.get(n)}|${n}`));
-      return hasLabel ? 150 : 110;
-    };
-    const rowStart = [0];
-    for (let d = 1; d < rowFlow.length; d++) rowStart[d] = rowStart[d - 1] + (rowFlow[d - 1] || 0) + gapAfter(d - 1);
-    const sep = 90;
-    const gapBetween = (a, b) => {
-      let gGap = sep;
-      for (const e of edges) {
-        const ends = [nodeOfEnd(e.from), nodeOfEnd(e.to)];
-        const fl = formatEdgeLabel(e.label);
-        if (fl && ends.includes(a) && ends.includes(b)) gGap = Math.max(gGap, edgeLabelSize(fl).w + 70);
-      }
-      return gGap;
-    };
-    const ext = /* @__PURE__ */ new Map();
-    const measure = (n) => {
-      const dm = dims(n);
-      const ks = kids.get(n) || [];
-      const offs = /* @__PURE__ */ new Map();
-      let L = dm.a;
-      let R = dm.cross - dm.a;
-      if (ks.length) {
-        ks.forEach(measure);
-        let pos = 0;
-        const centres = [];
-        ks.forEach((k, i) => {
-          if (i > 0) pos += ext.get(ks[i - 1]).R + gapBetween(ks[i - 1], k) + ext.get(k).L;
-          centres.push(pos);
-        });
-        const mid = (centres[0] + centres[centres.length - 1]) / 2;
-        ks.forEach((k, i) => {
-          const o = centres[i] - mid;
-          offs.set(k, o);
-          L = Math.max(L, -o + ext.get(k).L);
-          R = Math.max(R, o + ext.get(k).R);
-        });
-      }
-      ext.set(n, { L, R, offs });
-    };
-    const centre = /* @__PURE__ */ new Map();
-    const assign = (n, c) => {
-      centre.set(n, c);
-      for (const [k, o] of ext.get(n).offs) assign(k, c + o);
-    };
-    let cursor = 0;
-    for (const r of roots) {
-      measure(r);
-      const e = ext.get(r);
-      assign(r, cursor + e.L);
-      cursor += e.L + e.R + sep * 2;
-    }
-    const sign = direction === "BT" || direction === "RL" ? -1 : 1;
-    const toXY = (cross, flow) => vertical ? { x: cross, y: sign * flow } : { x: sign * flow, y: cross };
-    for (const n of nodes) {
-      const dm = dims(n);
-      const d = depth.get(n) || 0;
-      const crossStart = centre.get(n) - dm.a;
-      const flowStart = sign > 0 ? rowStart[d] : rowStart[d] + dm.flow;
-      const c = toXY(crossStart + dm.cross / 2, sign > 0 ? flowStart + dm.flow / 2 : flowStart - dm.flow / 2);
-      const node = g.node(n);
-      node.x = c.x;
-      node.y = c.y;
-    }
-    routed.clear();
-    for (const e of g.edges()) {
-      const v = e.v;
-      const w = e.w;
-      if (!treeEdges.has(`${v}>${w}`) || e.name?.startsWith("near-") || !e.name) continue;
-      const dv = dims(v);
-      const dw = dims(w);
-      const dvDepth = depth.get(v) || 0;
-      const dwDepth = depth.get(w) || 0;
-      const pv = rowStart[dvDepth] + dv.boxEnd;
-      const cw = rowStart[dwDepth] + dw.boxStart;
-      const mid = rowStart[dwDepth] - gapAfter(dvDepth) / 2;
-      const a = centre.get(v);
-      const b = centre.get(w);
-      const label = formatEdgeLabel(this.edges.get(e.name)?.label);
-      const lp = toXY(b, label ? (mid + cw) / 2 + 6 : (mid + cw) / 2);
-      const pts = [toXY(a, pv), toXY(a, mid), toXY(b, mid), lp, toXY(b, cw)].filter((p, i, arr) => i === 0 || Math.hypot(p.x - arr[i - 1].x, p.y - arr[i - 1].y) > 1);
-      const ge2 = g.edge(e);
-      ge2.points = pts;
-      ge2.elbow = true;
-      if (label) {
-        ge2.x = lp.x;
-        ge2.y = lp.y;
-      } else {
-        delete ge2.x;
-        delete ge2.y;
-      }
-      routed.set(e.name, [v, w]);
-    }
+    return computeHubFlips(links, cores, this.sides);
   }
   effectiveViewport() {
-    if (this.viewport && Number.isFinite(this.viewport.width) && Number.isFinite(this.viewport.height) && this.viewport.width >= 300 && this.viewport.height >= 200) {
-      return {
-        width: Math.round(this.viewport.width),
-        height: Math.round(this.viewport.height),
-        zoom: Number.isFinite(this.viewport.zoom) ? this.viewport.zoom : null,
-        known: true
-      };
-    }
-    return { width: 1100, height: 720, zoom: null, known: false };
+    return effectiveViewport(this.viewport);
   }
   viewportReport(drawingId) {
-    const L = this.lastLayout || this.layout();
-    const targetId = drawingId || this.activeDrawing;
-    const d = L.drawings.find((x) => x.id === targetId) || L.drawings[0];
-    if (!d || d.elementCount === 0) return null;
-    const vp = this.effectiveViewport();
-    const usableW = Math.max(320, vp.width - 72);
-    const usableH = Math.max(240, vp.height - 124);
-    const fitZoom = Math.min(1, usableW / Math.max(1, d.w), usableH / Math.max(1, d.h));
-    const crowded = fitZoom < 0.78;
-    const tooWide = d.w > usableW / 0.78 && d.w > d.h * 1.6;
-    const tooTall = d.h > usableH / 0.78 && d.h >= d.w * 0.9;
-    return {
-      drawingId: d.id,
-      drawingW: Math.round(d.w),
-      drawingH: Math.round(d.h),
-      viewportW: vp.width,
-      viewportH: vp.height,
-      viewportKnown: vp.known,
-      currentZoom: vp.zoom,
-      fitZoom,
-      crowded,
-      tooWide,
-      tooTall,
-      elementCount: d.elementCount
-    };
-  }
-  // Fold overly wide horizontal chains (LR/RL) into serpentine snake rows so
-  // they stay readable inside the user's browser viewport without shrinking
-  // into tiny pixels.
-  foldHorizontalLayout(g, {
-    dir,
-    drawingEdges,
-    drawingGroups,
-    routed
-  }) {
-    const nodes = g.nodes().filter((n) => !n.startsWith("grp:"));
-    if (nodes.length < 4) return;
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    for (const id of nodes) {
-      const n = g.node(id);
-      minX = Math.min(minX, n.x - n.width / 2);
-      maxX = Math.max(maxX, n.x + n.width / 2);
-      minY = Math.min(minY, n.y - n.height / 2);
-      maxY = Math.max(maxY, n.y + n.height / 2);
-    }
-    const layoutW = maxX - minX;
-    const layoutH = maxY - minY;
-    const vp = this.effectiveViewport();
-    const usableW = Math.max(420, vp.width - 120);
-    const usableH = Math.max(280, vp.height - 140);
-    const maxRowW = Math.round(usableW / 0.82);
-    const unfoldedFit = Math.min(1, usableW / Math.max(1, layoutW), usableH / Math.max(1, layoutH));
-    if (layoutW <= maxRowW * 1.04 || layoutW / Math.max(1, layoutH) < 1.65) return;
-    const sorted = [...nodes].sort(
-      (a, b) => dir === "RL" ? g.node(b).x - g.node(a).x : g.node(a).x - g.node(b).x
-    );
-    const cols = [];
-    for (const id of sorted) {
-      const n = g.node(id);
-      const nx1 = n.x - n.width / 2;
-      const nx2 = n.x + n.width / 2;
-      const ny1 = n.y - n.height / 2;
-      const ny2 = n.y + n.height / 2;
-      const last = cols[cols.length - 1];
-      if (last && nx1 <= last.maxX + 8 && nx2 >= last.minX - 8) {
-        last.nodes.push(id);
-        last.minX = Math.min(last.minX, nx1);
-        last.maxX = Math.max(last.maxX, nx2);
-        last.minY = Math.min(last.minY, ny1);
-        last.maxY = Math.max(last.maxY, ny2);
-        last.cx = (last.minX + last.maxX) / 2;
-      } else {
-        cols.push({ nodes: [id], minX: nx1, maxX: nx2, minY: ny1, maxY: ny2, cx: (nx1 + nx2) / 2 });
-      }
-    }
-    if (cols.length < 4) return;
-    const colOf = /* @__PURE__ */ new Map();
-    cols.forEach((col, ci) => {
-      for (const id of col.nodes) colOf.set(id, ci);
-    });
-    const nodeSet = new Set(nodes);
-    const pairKey = (a, b) => a < b ? `${a}|${b}` : `${b}|${a}`;
-    const validCut = (k) => {
-      for (const grp of drawingGroups) {
-        const ms = grp.members.filter((m) => colOf.has(m));
-        if (ms.length < 2) continue;
-        const hasLeft = ms.some((m) => colOf.get(m) < k);
-        const hasRight = ms.some((m) => colOf.get(m) >= k);
-        if (hasLeft && hasRight) return false;
-      }
-      const pairs = /* @__PURE__ */ new Set();
-      for (const [u, v] of routed.values()) {
-        if (!nodeSet.has(u) || !nodeSet.has(v)) continue;
-        const cu = colOf.get(u);
-        const cv = colOf.get(v);
-        if (cu === void 0 || cv === void 0) continue;
-        if (Math.min(cu, cv) < k && Math.max(cu, cv) >= k) {
-          if (Math.abs(cu - cv) !== 1) return false;
-          pairs.add(pairKey(u, v));
-        }
-      }
-      return pairs.size <= 2;
-    };
-    const rows = [];
-    let start = 0;
-    while (start < cols.length) {
-      if (rows.length >= 3) {
-        const last = [];
-        for (let i = start; i < cols.length; i++) last.push(i);
-        rows.push(last);
-        break;
-      }
-      let end = start;
-      let spanMinX = cols[start].minX;
-      let spanMaxX = cols[start].maxX;
-      let splitAt = null;
-      while (end + 1 < cols.length) {
-        const nextCol = cols[end + 1];
-        const nextMinX = Math.min(spanMinX, nextCol.minX);
-        const nextMaxX = Math.max(spanMaxX, nextCol.maxX);
-        if (nextMaxX - nextMinX > maxRowW) {
-          let kFound = null;
-          for (let k = end + 1; k >= start + 1; k--) {
-            if (validCut(k)) {
-              kFound = k;
-              break;
-            }
-          }
-          if (kFound === null) {
-            for (let k = end + 2; k < cols.length; k++) {
-              if (validCut(k)) {
-                kFound = k;
-                break;
-              }
-            }
-          }
-          splitAt = kFound;
-          break;
-        }
-        end++;
-        spanMinX = nextMinX;
-        spanMaxX = nextMaxX;
-      }
-      if (splitAt === null) {
-        const rest = [];
-        for (let i = start; i < cols.length; i++) rest.push(i);
-        rows.push(rest);
-        break;
-      }
-      const row = [];
-      for (let i = start; i < splitAt; i++) row.push(i);
-      rows.push(row);
-      start = splitAt;
-    }
-    if (rows.length < 2) return;
-    const edgeById = new Map(drawingEdges.map((e) => [e.id, e]));
-    const rowOf = /* @__PURE__ */ new Map();
-    rows.forEach((rowCols, r) => {
-      for (const ci of rowCols) {
-        for (const id of cols[ci].nodes) rowOf.set(id, r);
-      }
-    });
-    const rowTransforms = [];
-    const tentative = /* @__PURE__ */ new Map();
-    let cursorY = 0;
-    let prevExitX = null;
-    for (let r = 0; r < rows.length; r++) {
-      const rowCols = rows[r];
-      const origMinX = Math.min(...rowCols.map((ci) => cols[ci].minX));
-      const origMaxX = Math.max(...rowCols.map((ci) => cols[ci].maxX));
-      const origMinY = Math.min(...rowCols.map((ci) => cols[ci].minY));
-      const origMaxY = Math.max(...rowCols.map((ci) => cols[ci].maxY));
-      const rowH = origMaxY - origMinY;
-      const mirror = r % 2 === 1;
-      const rawX = (x) => mirror ? origMinX + origMaxX - x : x;
-      const shiftX = r === 0 ? -origMinX : prevExitX - rawX(cols[rowCols[0]].cx);
-      const mapX = (x) => rawX(x) + shiftX;
-      const mapY = (y) => y - origMinY + cursorY;
-      prevExitX = mapX(cols[rowCols[rowCols.length - 1]].cx);
-      rowTransforms.push({ mapX, mapY });
-      const rowNodeIds = /* @__PURE__ */ new Set();
-      for (const ci of rowCols) {
-        for (const id of cols[ci].nodes) {
-          rowNodeIds.add(id);
-          const gn2 = g.node(id);
-          tentative.set(id, { x: mapX(gn2.x), y: mapY(gn2.y), w: gn2.width, h: gn2.height });
-        }
-      }
-      if (r < rows.length - 1) {
-        const nextRowNodeIds = /* @__PURE__ */ new Set();
-        for (const ci of rows[r + 1]) {
-          for (const id of cols[ci].nodes) nextRowNodeIds.add(id);
-        }
-        let hasLabel = false;
-        let maxLabelH = 0;
-        for (const [eid, [u, v]] of routed) {
-          const inCurrAndNext = rowNodeIds.has(u) && nextRowNodeIds.has(v) || rowNodeIds.has(v) && nextRowNodeIds.has(u);
-          if (!inCurrAndNext) continue;
-          const lbl = formatEdgeLabel(edgeById.get(eid)?.label);
-          if (lbl) {
-            hasLabel = true;
-            maxLabelH = Math.max(maxLabelH, edgeLabelSize(lbl).h);
-          }
-        }
-        const hasGroup = drawingGroups.some(
-          (grp) => grp.members.some((m) => rowNodeIds.has(m) || nextRowNodeIds.has(m))
-        );
-        const rowGap = (hasLabel ? Math.max(108, maxLabelH + 74) : 78) + (hasGroup ? 36 : 0);
-        cursorY += rowH + rowGap;
-      }
-    }
-    let fMinX = Infinity;
-    let fMinY = Infinity;
-    let fMaxX = -Infinity;
-    let fMaxY = -Infinity;
-    for (const rect of tentative.values()) {
-      fMinX = Math.min(fMinX, rect.x - rect.w / 2);
-      fMaxX = Math.max(fMaxX, rect.x + rect.w / 2);
-      fMinY = Math.min(fMinY, rect.y - rect.h / 2);
-      fMaxY = Math.max(fMaxY, rect.y + rect.h / 2);
-    }
-    const fW = fMaxX - fMinX;
-    const fH = fMaxY - fMinY;
-    const foldedFit = Math.min(1, usableW / Math.max(1, fW), usableH / Math.max(1, fH));
-    if (foldedFit <= unfoldedFit + 0.05) return;
-    for (const [id, pos] of tentative) {
-      const gn2 = g.node(id);
-      gn2.x = pos.x;
-      gn2.y = pos.y;
-    }
-    const turnGroups = /* @__PURE__ */ new Map();
-    for (const [eid, [v, w]] of routed) {
-      const rv = rowOf.get(v);
-      const rw = rowOf.get(w);
-      if (rv === void 0 || rw === void 0) continue;
-      const ge2 = g.edge({ v, w, name: eid });
-      if (!ge2) continue;
-      if (rv === rw) {
-        const { mapX, mapY } = rowTransforms[rv];
-        if (ge2.points) {
-          ge2.points = ge2.points.map((p) => ({ x: mapX(p.x), y: mapY(p.y) }));
-        }
-        if (ge2.x != null && ge2.y != null) {
-          ge2.x = mapX(ge2.x);
-          ge2.y = mapY(ge2.y);
-        }
-      } else {
-        const key = pairKey(v, w);
-        if (!turnGroups.has(key)) turnGroups.set(key, []);
-        turnGroups.get(key).push({ eid, v, w });
-      }
-    }
-    for (const group of turnGroups.values()) {
-      const count = group.length;
-      group.forEach(({ eid, v, w }, idx) => {
-        const ge2 = g.edge({ v, w, name: eid });
-        if (!ge2) return;
-        const rv = rowOf.get(v);
-        const rw = rowOf.get(w);
-        const topNode = rv < rw ? v : w;
-        const botNode = topNode === v ? w : v;
-        const tN = g.node(topNode);
-        const bN = g.node(botNode);
-        const offset = (idx - (count - 1) / 2) * 36;
-        const tBottom = tN.y + tN.height / 2;
-        const bTop = bN.y - bN.height / 2;
-        const midY = (tBottom + bTop) / 2;
-        const tx = tN.x + offset;
-        const bx = bN.x + offset;
-        const rawPts = Math.abs(tx - bx) <= 2 ? [{ x: tx, y: tBottom }, { x: tx, y: midY }, { x: bx, y: bTop }] : [{ x: tx, y: tBottom }, { x: tx, y: midY }, { x: (tx + bx) / 2, y: midY }, { x: bx, y: midY }, { x: bx, y: bTop }];
-        const pts = rawPts.filter((p, i, arr) => i === 0 || Math.hypot(p.x - arr[i - 1].x, p.y - arr[i - 1].y) > 1);
-        if (pts.length < 2) pts.push({ x: bx, y: bTop });
-        ge2.points = pts;
-        ge2.elbow = true;
-        const lbl = formatEdgeLabel(edgeById.get(eid)?.label);
-        if (lbl) {
-          ge2.x = (tx + bx) / 2;
-          ge2.y = midY;
-        } else {
-          delete ge2.x;
-          delete ge2.y;
-        }
-      });
-    }
-  }
-  layoutDrawing({
-    drawing,
-    comps,
-    items,
-    edges: drawingEdges,
-    groups: drawingGroups,
-    notes: drawingNotes
-  }) {
-    const dir = drawing.direction || "LR";
-    const attachSides = /* @__PURE__ */ new Set(["below", "above", "left", "right"]);
-    const compIds = new Set(comps.map((c) => c.id));
-    const itemIds = new Set(items.map((it2) => it2.id));
-    const groupIds = new Set(drawingGroups.map((g2) => g2.id));
-    const noteIds = new Set(drawingNotes.map((n) => n.id));
-    const edgeById = new Map(drawingEdges.map((e) => [e.id, e]));
-    const inDrawing = (id) => compIds.has(id) || itemIds.has(id) || groupIds.has(id) || noteIds.has(id) || edgeById.has(id);
-    const attachedTo = (it2) => it2.type !== "raw" && it2.place && attachSides.has(it2.place.side) && compIds.has(it2.place.anchor) && !this.pinned.has(it2.id) ? it2.place.anchor : null;
-    const freeItem = (it2) => it2.type !== "raw" && !this.pinned.has(it2.id) && (!it2.place || it2.place.side === "inside" && groupIds.has(it2.place.anchor));
-    const movedComp = (c) => Boolean(c.place && inDrawing(c.place.anchor) && c.place.anchor !== c.id);
-    const sizes = /* @__PURE__ */ new Map();
-    for (const c of comps) sizes.set(c.id, this.componentSize(c));
-    for (const it2 of items) sizes.set(it2.id, this.itemSize(it2));
-    const nodeOf = (id) => {
-      if (compIds.has(id)) return movedComp(this.components.get(id)) ? null : id;
-      const it2 = this.items.get(id);
-      if (!it2 || !itemIds.has(id)) return null;
-      if (freeItem(it2)) return id;
-      const a = attachedTo(it2);
-      if (a && !movedComp(this.components.get(a))) return a;
-      return null;
-    };
-    const cores = new Set(this.coreIds(comps, drawingEdges));
-    const links = [];
-    for (const e of drawingEdges) {
-      const a = nodeOf(e.from);
-      const b = nodeOf(e.to);
-      if (!a || !b || a === b) continue;
-      links.push([a, b]);
-    }
-    const pairKey = (a, b) => a < b ? `${a}|${b}` : `${b}|${a}`;
-    const depth = /* @__PURE__ */ new Map();
-    const root = drawing.root ? nodeOf(drawing.root) : null;
-    if (root) {
-      depth.set(root, 0);
-      const queue = [root];
-      while (queue.length) {
-        const x = queue.shift();
-        for (const [a, b] of links) {
-          const y = a === x ? b : b === x ? a : null;
-          if (y && !depth.has(y)) {
-            depth.set(y, depth.get(x) + 1);
-            queue.push(y);
-          }
-        }
-      }
-    }
-    const flowMode = !root && (dir === "LR" || dir === "RL");
-    const flips = flowMode ? this.hubFlips(links, cores) : /* @__PURE__ */ new Set();
-    const reversed = (a, b) => root && depth.has(a) && depth.has(b) ? depth.get(a) > depth.get(b) : flips.has(pairKey(a, b));
-    const busy = /* @__PURE__ */ new Map();
-    for (const [a, b] of links) {
-      const [v, w] = reversed(a, b) ? [b, a] : [a, b];
-      if (!busy.has(v)) busy.set(v, /* @__PURE__ */ new Set());
-      if (!busy.has(w)) busy.set(w, /* @__PURE__ */ new Set());
-      busy.get(v).add("out");
-      busy.get(w).add("in");
-    }
-    const vertical = dir === "TB" || dir === "BT";
-    const flowSide = {
-      LR: { in: "left", out: "right" },
-      RL: { in: "right", out: "left" },
-      TB: { in: "above", out: "below" },
-      BT: { in: "below", out: "above" }
-    };
-    const crossSide = vertical ? "right" : "below";
-    const sideFor = (compId, side) => {
-      const b = busy.get(compId);
-      const fs5 = flowSide[dir];
-      if (b && (side === fs5.in && b.has("in") || side === fs5.out && b.has("out"))) return crossSide;
-      return side;
-    };
-    const blocks = /* @__PURE__ */ new Map();
-    for (const c of comps) {
-      const { w, h } = sizes.get(c.id);
-      const parts = /* @__PURE__ */ new Map();
-      let minX = 0;
-      let minY = 0;
-      let maxX = w;
-      let maxY = h;
-      const stack = { below: h, above: 0, right: w, left: 0 };
-      for (const it2 of items) {
-        if (attachedTo(it2) !== c.id || !it2.place) continue;
-        const s = sizes.get(it2.id);
-        const gap = it2.place.gap ?? 24;
-        const al = it2.place.align;
-        const side = sideFor(c.id, it2.place.side);
-        const alongX = al === "start" ? 0 : al === "end" ? w - s.w : (w - s.w) / 2;
-        const alongY = al === "start" ? 0 : al === "end" ? h - s.h : (h - s.h) / 2;
-        let rx;
-        let ry;
-        if (side === "below") {
-          rx = alongX;
-          ry = stack.below + gap;
-          stack.below = ry + s.h;
-        } else if (side === "above") {
-          rx = alongX;
-          ry = stack.above - gap - s.h;
-          stack.above = ry;
-        } else if (side === "right") {
-          rx = stack.right + gap;
-          ry = vertical ? 0 : alongY;
-          stack.right = rx + s.w;
-        } else {
-          rx = stack.left - gap - s.w;
-          ry = vertical ? 0 : alongY;
-          stack.left = rx;
-        }
-        parts.set(it2.id, { rx: Math.round(rx), ry: Math.round(ry) });
-        minX = Math.min(minX, rx);
-        minY = Math.min(minY, ry);
-        maxX = Math.max(maxX, rx + s.w);
-        maxY = Math.max(maxY, ry + s.h);
-      }
-      if (!root && vertical) {
-        const e = Math.max(-minX, maxX - w);
-        minX = -e;
-        maxX = w + e;
-      } else if (!root) {
-        const e = Math.max(-minY, maxY - h);
-        minY = -e;
-        maxY = h + e;
-      }
-      blocks.set(c.id, { w: maxX - minX, h: maxY - minY, ox: -minX, oy: -minY, parts });
-    }
-    const g = new $o.graphlib.Graph({ compound: true, multigraph: true });
-    g.setGraph({ rankdir: dir, nodesep: 68, edgesep: 32, ranksep: 72, marginx: 24, marginy: 24 });
-    g.setDefaultEdgeLabel(() => ({}));
-    for (const c of comps) if (!movedComp(c)) g.setNode(c.id, { width: blocks.get(c.id).w, height: blocks.get(c.id).h });
-    for (const it2 of items) if (freeItem(it2)) g.setNode(it2.id, { width: sizes.get(it2.id).w, height: sizes.get(it2.id).h });
-    for (const grp of drawingGroups) {
-      const ms = grp.members.filter((m) => g.hasNode(m));
-      if (!ms.length) continue;
-      g.setNode(`grp:${grp.id}`, { label: grp.label, paddingTop: 56, paddingLeft: 36, paddingRight: 36, paddingBottom: 36 });
-      for (const m of ms) g.setParent(m, `grp:${grp.id}`);
-    }
-    for (const it2 of items) {
-      if (freeItem(it2) && it2.place?.side === "inside" && g.hasNode(`grp:${it2.place.anchor}`)) g.setParent(it2.id, `grp:${it2.place.anchor}`);
-    }
-    const routed = /* @__PURE__ */ new Map();
-    for (const e of drawingEdges) {
-      const a = nodeOf(e.from);
-      const b = nodeOf(e.to);
-      if (!a || !b || a === b) continue;
-      const rev = reversed(a, b);
-      const { w, h } = edgeLabelSize(formatEdgeLabel(e.label));
-      const weight = cores.has(a) || cores.has(b) ? 3 : 2;
-      const [v, wv] = rev ? [b, a] : [a, b];
-      g.setEdge(v, wv, { weight, minlen: 1, width: w, height: h, labelpos: "c" }, e.id);
-      routed.set(e.id, [v, wv]);
-    }
-    const connected = /* @__PURE__ */ new Set();
-    for (const [a, b] of links) {
-      connected.add(a);
-      connected.add(b);
-    }
-    for (const x of [...comps, ...items]) {
-      if (!g.hasNode(x.id) || connected.has(x.id) || !x.near) continue;
-      const n = nodeOf(x.near);
-      if (n && n !== x.id && g.hasNode(n)) g.setEdge(n, x.id, { weight: 1, minlen: 1 }, `near-${x.id}`);
-    }
-    if (root) this.treeLayout(g, { direction: dir, root, links, reversed, blocks, sizes, routed, nodeOf, edges: drawingEdges });
-    else if (g.nodeCount() > 0) {
-      $o.layout(g);
-      const hasCustomPlaced = comps.some((c) => movedComp(c) || this.pinned.has(c.id)) || items.some((it2) => freeItem(it2) && this.pinned.has(it2.id));
-      if (!hasCustomPlaced && (dir === "LR" || dir === "RL")) {
-        this.foldHorizontalLayout(g, { dir, drawingEdges, drawingGroups, routed });
-      }
-    }
-    const rects = /* @__PURE__ */ new Map();
-    const blockRects = /* @__PURE__ */ new Map();
-    const placeBlock = (c, bx, by) => {
-      const b = blocks.get(c.id);
-      const { w, h } = sizes.get(c.id);
-      const cx = bx + b.ox;
-      const cy = by + b.oy;
-      rects.set(c.id, { x: Math.round(cx), y: Math.round(cy), w, h });
-      blockRects.set(c.id, { x: Math.round(bx), y: Math.round(by), w: b.w, h: b.h });
-      for (const [iid, p] of b.parts) {
-        const s = sizes.get(iid);
-        rects.set(iid, { x: Math.round(cx + p.rx), y: Math.round(cy + p.ry), w: s.w, h: s.h });
-      }
-    };
-    for (const c of comps) {
-      if (!g.hasNode(c.id)) continue;
-      const n = g.node(c.id);
-      placeBlock(c, n.x - n.width / 2, n.y - n.height / 2);
-    }
-    for (const it2 of items) {
-      if (!g.hasNode(it2.id)) continue;
-      const n = g.node(it2.id);
-      rects.set(it2.id, { x: Math.round(n.x - n.width / 2), y: Math.round(n.y - n.height / 2), w: Math.round(n.width), h: Math.round(n.height) });
-    }
-    for (const c of comps) {
-      const pin = this.pinned.get(c.id);
-      const r = rects.get(c.id);
-      if (!pin || !r) continue;
-      const dx = pin.x - r.x;
-      const dy = pin.y - r.y;
-      const b = blockRects.get(c.id);
-      placeBlock(c, b.x + dx, b.y + dy);
-    }
-    const edgeRoutes = /* @__PURE__ */ new Map();
-    for (const e of drawingEdges) {
-      const r = routed.get(e.id);
-      if (!r || this.pinned.has(e.from) || this.pinned.has(e.to)) continue;
-      const ge2 = g.edge({ v: r[0], w: r[1], name: e.id });
-      if (!ge2?.points) continue;
-      let pts = ge2.points.map((p) => [Math.round(p.x), Math.round(p.y)]);
-      const na = g.node(nodeOf(e.from));
-      const d0 = Math.hypot(pts[0][0] - na.x, pts[0][1] - na.y);
-      const d1 = Math.hypot(pts[pts.length - 1][0] - na.x, pts[pts.length - 1][1] - na.y);
-      if (d1 < d0) pts.reverse();
-      const formattedLbl = formatEdgeLabel(e.label);
-      const label = formattedLbl && ge2.x != null && ge2.y != null ? { x: Math.round(ge2.x), y: Math.round(ge2.y) } : null;
-      pts = centerOn(pts, label);
-      edgeRoutes.set(e.id, { pts, label, elbow: !!ge2.elbow });
-    }
-    const obstacles = (self) => [...rects].filter(([id]) => id !== self).map(([, r]) => r);
-    const pending = [];
-    for (const c of comps) if (movedComp(c)) pending.push({ kind: "comp", x: c });
-    for (const it2 of items) if (!rects.has(it2.id) && it2.type !== "raw") pending.push({ kind: "item", x: it2 });
-    const frameRect = (gid) => {
-      const grp = this.groups.get(gid);
-      if (!grp || !groupIds.has(gid)) return null;
-      const ms = grp.members.map((m) => blockRects.get(m) || rects.get(m)).filter((m) => Boolean(m));
-      if (!ms.length) return null;
-      const x1 = Math.min(...ms.map((m) => m.x)) - 32;
-      const y1 = Math.min(...ms.map((m) => m.y)) - 52;
-      const x2 = Math.max(...ms.map((m) => m.x + m.w)) + 32;
-      const y2 = Math.max(...ms.map((m) => m.y + m.h)) + 32;
-      return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
-    };
-    const noteRects = /* @__PURE__ */ new Map();
-    const edgeLabelRect = (id) => {
-      const r = edgeRoutes.get(id);
-      if (r?.label) {
-        const s = edgeLabelSize(formatEdgeLabel(edgeById.get(id)?.label));
-        return { x: r.label.x - s.w / 2, y: r.label.y - s.h / 2, w: s.w, h: s.h };
-      }
-      const e = edgeById.get(id);
-      if (!e) return null;
-      const a = rects.get(e.from);
-      const b = rects.get(e.to);
-      if (!a || !b) return null;
-      const mx = (a.x + a.w / 2 + b.x + b.w / 2) / 2;
-      const my = (a.y + a.h / 2 + b.y + b.h / 2) / 2;
-      return { x: mx - 10, y: my - 10, w: 20, h: 20 };
-    };
-    const anchorRect = (id) => rects.get(id) || (groupIds.has(id) ? frameRect(id) : null) || noteRects.get(id) || edgeLabelRect(id);
-    for (let pass = 0; pass < 6 && pending.length; pass++) {
-      for (let i = 0; i < pending.length; i++) {
-        const p = pending[i];
-        if (p.kind === "item" && rects.has(p.x.id)) {
-          pending.splice(i--, 1);
-          continue;
-        }
-        const pin = this.pinned.get(p.x.id);
-        const place = p.x.place;
-        const ar2 = place ? anchorRect(place.anchor) : null;
-        if (place && !ar2 && !pin) continue;
-        if (p.kind === "comp") {
-          const b = blocks.get(p.x.id);
-          const own = /* @__PURE__ */ new Set([p.x.id, ...b.parts.keys()]);
-          const r = pin ? { x: pin.x - b.ox, y: pin.y - b.oy } : placeRel(ar2, place, b.w, b.h, [...rects].filter(([id]) => !own.has(id)).map(([, v]) => v));
-          placeBlock(p.x, r.x, r.y);
-        } else {
-          const s = sizes.get(p.x.id);
-          let r;
-          if (pin) r = { x: pin.x, y: pin.y };
-          else if (ar2 && place) r = placeRel(ar2, place, s.w, s.h, obstacles(p.x.id));
-          else {
-            const all = obstacles();
-            const maxX = all.length ? Math.max(...all.map((o) => o.x + o.w)) : 40;
-            const minY = all.length ? Math.min(...all.map((o) => o.y)) : 40;
-            r = { x: maxX + 60, y: minY };
-          }
-          rects.set(p.x.id, { x: Math.round(r.x), y: Math.round(r.y), w: s.w, h: s.h });
-        }
-        pending.splice(i--, 1);
-      }
-    }
-    for (const it2 of items) {
-      if (it2.type !== "raw") continue;
-      const s = sizes.get(it2.id);
-      const ar2 = it2.anchor ? anchorRect(it2.anchor) : null;
-      const pin = this.pinned.get(it2.id);
-      const x = pin ? pin.x : ar2 ? ar2.x : 0;
-      const y = pin ? pin.y : ar2 ? ar2.y : 0;
-      rects.set(it2.id, { x, y, w: s.w, h: s.h });
-    }
-    const components = comps.filter((c) => rects.has(c.id)).map((c) => {
-      const imp = IMPORTANCE[c.importance] || IMPORTANCE.normal;
-      return {
-        ...c,
-        ...rects.get(c.id),
-        drawing: drawing.id,
-        label: this.componentLabel(c),
-        core: cores.has(c.id),
-        fontSize: imp.font,
-        strokeWidth: imp.stroke,
-        style: KINDS[c.kind],
-        highlight: this.highlights.has(c.id)
-      };
-    });
-    const edges = drawingEdges.map((e) => {
-      const route = edgeRoutes.get(e.id);
-      const a = rects.get(e.from);
-      const b = rects.get(e.to);
-      if (!route || !a || !b) return { ...e };
-      const pts = route.pts.map((p) => [p[0], p[1]]);
-      if (pts.length >= 2) {
-        pts[0] = clipRect(a, pts[1]);
-        pts[pts.length - 1] = clipRect(b, pts[pts.length - 2]);
-      }
-      const label = route.label;
-      const formattedLbl = formatEdgeLabel(e.label);
-      return {
-        ...e,
-        ...formattedLbl !== void 0 ? { label: formattedLbl } : {},
-        points: pts,
-        elbow: route.elbow,
-        labelBox: label ? (({ w, h }) => ({ x: label.x - w / 2, y: label.y - h / 2, w, h }))(edgeLabelSize(formattedLbl)) : null
-      };
-    });
-    const liveGroups = drawingGroups.filter((grp) => grp.members.some((m) => rects.has(m)));
-    const groupOfAny = (id) => drawingGroups.some((gItem) => gItem.members.includes(id));
-    const tagAlong = (gid) => {
-      const inside = new Set(this.groups.get(gid).members);
-      let grew = true;
-      while (grew) {
-        grew = false;
-        for (const it2 of items) {
-          if (inside.has(it2.id) || !it2.place || it2.place.side === "inside" && it2.place.anchor === gid) continue;
-          if (inside.has(it2.place.anchor) && !groupOfAny(it2.id)) {
-            inside.add(it2.id);
-            grew = true;
-          }
-        }
-      }
-      return inside;
-    };
-    const frames = new Map(
-      liveGroups.map((grp) => {
-        const ms = [...tagAlong(grp.id)].map((m) => blockRects.get(m) || rects.get(m)).filter((m) => Boolean(m));
-        for (const it2 of items) if (it2.place?.side === "inside" && it2.place.anchor === grp.id && rects.has(it2.id)) ms.push(rects.get(it2.id));
-        const x1 = Math.min(...ms.map((m) => m.x)) - 32;
-        const y1 = Math.min(...ms.map((m) => m.y)) - 52;
-        const x2 = Math.max(...ms.map((m) => m.x + m.w)) + 32;
-        const y2 = Math.max(...ms.map((m) => m.y + m.h)) + 32;
-        return [grp.id, { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }];
-      })
-    );
-    const groupOf = (id) => liveGroups.find((grp) => grp.members.includes(id))?.id;
-    const notes = this.placeNotes({ direction: dir, drawingNotes, rects, edges, frames, groupOf, anchorRect });
-    for (const n of notes) noteRects.set(n.id, n);
-    for (const grp of liveGroups) {
-      const f = frames.get(grp.id);
-      for (const n of notes) {
-        if (!grp.members.includes(n.target)) continue;
-        const x2 = Math.max(f.x + f.w, n.x + n.w + 16);
-        const y2 = Math.max(f.y + f.h, n.y + n.h + 16);
-        f.x = Math.min(f.x, n.x - 16);
-        f.y = Math.min(f.y, n.y - 16);
-        f.w = x2 - f.x;
-        f.h = y2 - f.y;
-      }
-    }
-    const groups = liveGroups.map((grp) => ({ ...grp, ...frames.get(grp.id), drawing: drawing.id, highlight: this.highlights.has(grp.id) }));
-    const outItems = items.filter((it2) => rects.has(it2.id)).map((it2) => ({
-      ...it2,
-      ...rects.get(it2.id),
-      drawing: drawing.id,
-      content: this.itemText(it2),
-      highlight: this.highlights.has(it2.id)
-    }));
-    return { components, edges, groups, notes, items: outItems, rects, frames, noteRects };
+    return computeViewportReport(this, drawingId);
   }
   layout() {
-    this.ensureMigrated();
-    const prevWorldCompPos = /* @__PURE__ */ new Map();
-    for (const c of this.lastLayout?.components || []) {
-      prevWorldCompPos.set(c.id, { x: c.x, y: c.y });
-    }
-    this.drawingOrigins.clear();
-    if (this.drawings.size === 0 && this.components.size === 0 && this.items.size === 0) {
-      this.lastLayout = {
-        rev: ++this.rev,
-        direction: this.direction,
-        root: this.root,
-        activeDrawing: this.activeDrawing,
-        drawings: [],
-        components: [],
-        edges: [],
-        groups: [],
-        notes: [],
-        items: [],
-        marks: [],
-        order: Object.fromEntries(this.order),
-        files: [...this.files.values()]
-      };
-      return this.lastLayout;
-    }
-    const drawingsList = [...this.drawings.values()];
-    if (!drawingsList.some((d) => d.id === this.activeDrawing) && drawingsList.length > 0) {
-      this.activeDrawing = drawingsList[0].id;
-    }
-    const showFrames = drawingsList.length > 1 || drawingsList.some((d) => d.explicit);
-    const DRAWING_GAP = 140;
-    const PAD_X = 32;
-    const PAD_TOP = 36;
-    const PAD_BOTTOM = 32;
-    const allComponents = [];
-    const allEdges = [];
-    const allGroups = [];
-    const allNotes = [];
-    const allItems = [];
-    const layoutDrawings = [];
-    const worldRects = /* @__PURE__ */ new Map();
-    const worldFrames = /* @__PURE__ */ new Map();
-    const worldNoteRects = /* @__PURE__ */ new Map();
-    const crossEdges = [];
-    for (const e of this.edges.values()) {
-      const df = this.drawingOf(e.from);
-      const dt2 = this.drawingOf(e.to);
-      if (df && dt2 && df !== dt2) crossEdges.push(e);
-    }
-    let cursorX = 0;
-    for (const d of drawingsList) {
-      const comps = [...this.components.values()].filter((c) => (c.drawing || this.activeDrawing) === d.id);
-      const items = [...this.items.values()].filter((it2) => (it2.drawing || this.activeDrawing) === d.id);
-      const itemAndCompIds = /* @__PURE__ */ new Set([...comps.map((c) => c.id), ...items.map((i) => i.id)]);
-      const drawingNotes = [...this.notes.values()].filter((n) => {
-        const td = this.drawingOf(n.target);
-        return td === d.id;
-      });
-      const noteIds = new Set(drawingNotes.map((n) => n.id));
-      const drawingGroups = [...this.groups.values()].filter((g) => g.members.some((m) => itemAndCompIds.has(m)));
-      const drawingEdges = [...this.edges.values()].filter((e) => {
-        const df = this.drawingOf(e.from);
-        const dt2 = this.drawingOf(e.to);
-        return df === d.id && dt2 === d.id || (itemAndCompIds.has(e.from) || noteIds.has(e.from)) && (itemAndCompIds.has(e.to) || noteIds.has(e.to));
-      });
-      const local = this.layoutDrawing({ drawing: d, comps, items, edges: drawingEdges, groups: drawingGroups, notes: drawingNotes });
-      const boundsList = [
-        ...local.components.map((c) => ({ x: c.x, y: c.y, w: c.w, h: c.h })),
-        ...local.items.map((i) => ({ x: i.x, y: i.y, w: i.w, h: i.h })),
-        ...local.groups.map((g) => ({ x: g.x, y: g.y, w: g.w, h: g.h })),
-        ...local.notes.map((n) => ({ x: n.x, y: n.y, w: n.w, h: n.h }))
-      ];
-      for (const e of local.edges) {
-        if (e.labelBox) boundsList.push(e.labelBox);
-        for (const [px, py] of e.points || []) boundsList.push({ x: px, y: py, w: 1, h: 1 });
-      }
-      const validBounds = boundsList.filter((r) => [r.x, r.y, r.w, r.h].every(Number.isFinite));
-      let dx = 0;
-      let dy = 0;
-      let frame;
-      if (!showFrames) {
-        if (validBounds.length) {
-          const minX = Math.min(...validBounds.map((r) => r.x));
-          const minY = Math.min(...validBounds.map((r) => r.y));
-          const maxX = Math.max(...validBounds.map((r) => r.x + r.w));
-          const maxY = Math.max(...validBounds.map((r) => r.y + r.h));
-          const hasPinned = comps.some((c) => this.pinned.has(c.id)) || items.some((it2) => this.pinned.has(it2.id));
-          if (!hasPinned) {
-            const anchor = local.components.find((c) => c.core && prevWorldCompPos.has(c.id)) || local.components.find((c) => prevWorldCompPos.has(c.id));
-            if (anchor) {
-              const prevPos = prevWorldCompPos.get(anchor.id);
-              dx = Math.round(prevPos.x - anchor.x);
-              dy = Math.round(prevPos.y - anchor.y);
-            }
-          }
-          frame = { x: minX - PAD_X + dx, y: minY - PAD_TOP + dy, w: maxX - minX + PAD_X * 2, h: maxY - minY + PAD_TOP + PAD_BOTTOM };
-        } else {
-          frame = { x: 0, y: 0, w: 460, h: 300 };
-        }
-      } else if (validBounds.length) {
-        const minX = Math.min(...validBounds.map((r) => r.x));
-        const minY = Math.min(...validBounds.map((r) => r.y));
-        const maxX = Math.max(...validBounds.map((r) => r.x + r.w));
-        const maxY = Math.max(...validBounds.map((r) => r.y + r.h));
-        const frameW = Math.max(360, Math.round(maxX - minX + PAD_X * 2));
-        const frameH = Math.max(240, Math.round(maxY - minY + PAD_TOP + PAD_BOTTOM));
-        dx = Math.round(cursorX + PAD_X - minX);
-        dy = Math.round(PAD_TOP - minY);
-        frame = { x: cursorX, y: 0, w: frameW, h: frameH };
-        cursorX += frameW + DRAWING_GAP;
-      } else {
-        const frameW = 460;
-        const frameH = 300;
-        dx = cursorX + PAD_X;
-        dy = PAD_TOP;
-        frame = { x: cursorX, y: 0, w: frameW, h: frameH };
-        cursorX += frameW + DRAWING_GAP;
-      }
-      this.drawingOrigins.set(d.id, { x: dx, y: dy });
-      for (const c of local.components) {
-        const shifted = { ...c, x: c.x + dx, y: c.y + dy };
-        allComponents.push(shifted);
-        worldRects.set(shifted.id, { x: shifted.x, y: shifted.y, w: shifted.w, h: shifted.h });
-      }
-      for (const it2 of local.items) {
-        const shifted = { ...it2, x: it2.x + dx, y: it2.y + dy };
-        allItems.push(shifted);
-        worldRects.set(shifted.id, { x: shifted.x, y: shifted.y, w: shifted.w, h: shifted.h });
-      }
-      for (const g of local.groups) {
-        const shifted = { ...g, x: g.x + dx, y: g.y + dy };
-        allGroups.push(shifted);
-        worldFrames.set(shifted.id, { x: shifted.x, y: shifted.y, w: shifted.w, h: shifted.h });
-      }
-      for (const n of local.notes) {
-        const shifted = { ...n, x: n.x + dx, y: n.y + dy };
-        allNotes.push(shifted);
-        worldNoteRects.set(shifted.id, { x: shifted.x, y: shifted.y, w: shifted.w, h: shifted.h });
-      }
-      for (const e of local.edges) {
-        allEdges.push({
-          ...e,
-          ...e.points ? { points: e.points.map(([px, py]) => [px + dx, py + dy]) } : {},
-          ...e.labelBox ? { labelBox: { ...e.labelBox, x: e.labelBox.x + dx, y: e.labelBox.y + dy } } : {}
-        });
-      }
-      const linkedTo = /* @__PURE__ */ new Set();
-      for (const x of [...comps, ...items, ...drawingGroups, ...drawingEdges]) {
-        const link = x.look?.link?.trim();
-        const m = link ? /^#drawing:([a-z0-9-]+)$/i.exec(link) : null;
-        if (m) {
-          const target = this.resolveDrawing(m[1]);
-          if (target && target.id !== d.id) linkedTo.add(target.id);
-        }
-      }
-      layoutDrawings.push({
-        id: d.id,
-        title: d.title,
-        direction: d.direction,
-        root: d.root,
-        x: frame.x,
-        y: frame.y,
-        w: frame.w,
-        h: frame.h,
-        elementCount: comps.length + items.length,
-        active: d.id === this.activeDrawing,
-        explicit: d.explicit,
-        ...linkedTo.size ? { linkedTo: [...linkedTo] } : {}
-      });
-    }
-    for (const e of crossEdges) {
-      allEdges.push({ ...e });
-    }
-    const worldAnchorRect = (id) => worldRects.get(id) || worldFrames.get(id) || worldNoteRects.get(id) || null;
-    const marks = [...this.marks.values()].map((m) => {
-      const r = worldAnchorRect(m.target);
-      return r ? { ...m, x: r.x, y: r.y, w: r.w, h: r.h } : null;
-    }).filter((m) => Boolean(m));
-    const activeD = this.drawings.get(this.activeDrawing);
-    if (activeD) {
-      this.direction = activeD.direction;
-      this.root = activeD.root;
-    }
-    this.lastLayout = {
-      rev: ++this.rev,
-      direction: this.direction,
-      root: this.root,
-      activeDrawing: this.activeDrawing,
-      drawings: layoutDrawings,
-      components: allComponents,
-      edges: allEdges,
-      groups: allGroups,
-      notes: allNotes,
-      items: allItems,
-      marks,
-      order: Object.fromEntries(this.order),
-      files: [...this.files.values()]
-    };
-    return this.lastLayout;
+    return computeBoardLayout(this);
   }
-  // A note goes right next to what it talks about, in the first free spot
-  // around it, the way you'd scribble beside a box rather than in a corner.
-  placeNotes({
-    direction,
-    drawingNotes,
-    rects,
-    edges,
-    frames,
-    groupOf,
-    anchorRect
-  }) {
-    const placed = [];
-    const boxes = [...rects.values()];
-    const labels = edges.filter((e) => Boolean(e.labelBox)).map((e) => e.labelBox);
-    const segs = [];
-    for (const e of edges) {
-      if (!e.points) continue;
-      for (let i = 1; i < e.points.length; i++) segs.push([e.points[i - 1], e.points[i]]);
-    }
-    const gap = 30;
-    const preferBelow = !(direction === "TB" || direction === "BT");
-    const out = [];
-    for (const n of drawingNotes) {
-      const { w, h } = noteSize(n.text);
-      const t = rects.get(n.target) || frames.get(n.target) || anchorRect(n.target);
-      if (!t) continue;
-      if (n.place) {
-        const ar2 = anchorRect(n.place.anchor) || t;
-        const r = placeRel(ar2, n.place, w, h, [...boxes, ...placed]);
-        const spot2 = { x: Math.round(r.x), y: Math.round(r.y), w, h };
-        placed.push(spot2);
-        boxes.push(spot2);
-        out.push({ ...n, ...spot2 });
-        continue;
-      }
-      const ownGroup = this.components.has(n.target) || this.items.has(n.target) ? groupOf(n.target) : n.target;
-      const own = ownGroup ? frames.get(ownGroup) : void 0;
-      const members = new Set(ownGroup ? this.groups.get(ownGroup)?.members || [] : []);
-      const stretchHits = (r) => {
-        if (!own) return false;
-        const x1 = Math.min(own.x, r.x - 16);
-        const y1 = Math.min(own.y, r.y - 16);
-        const f = { x: x1, y: y1, w: Math.max(own.x + own.w, r.x + r.w + 16) - x1, h: Math.max(own.y + own.h, r.y + r.h + 16) - y1 };
-        return [...rects].some(([id, c]) => !members.has(id) && overlaps(f, c, 8) && !overlaps(own, c, 0)) || [...frames].some(([gid, g]) => gid !== ownGroup && overlaps(f, g, 8));
-      };
-      const blocked = (r) => boxes.some((b) => overlaps(r, b, 22)) || labels.some((b) => overlaps(r, b, 6)) || placed.some((b) => overlaps(r, b, 12)) || [...frames].some(([gid, f]) => gid !== ownGroup && overlaps(r, f, 10)) || segs.some(([p, q2]) => segHitsRect(p, q2, { x: r.x - 6, y: r.y - 6, w: r.w + 12, h: r.h + 12 })) || stretchHits(r);
-      const cx = t.x + t.w / 2;
-      const cy = t.y + t.h / 2;
-      const spots = (d) => {
-        const below = [[cx - w / 2, t.y + t.h + d], [t.x, t.y + t.h + d], [t.x + t.w - w, t.y + t.h + d]];
-        const above = [[cx - w / 2, t.y - h - d], [t.x, t.y - h - d], [t.x + t.w - w, t.y - h - d]];
-        const right = [[t.x + t.w + d, cy - h / 2], [t.x + t.w + d, t.y], [t.x + t.w + d, t.y + t.h - h]];
-        const left = [[t.x - w - d, cy - h / 2], [t.x - w - d, t.y], [t.x - w - d, t.y + t.h - h]];
-        return preferBelow ? [...below, ...above, ...right, ...left] : [...right, ...left, ...below, ...above];
-      };
-      let spot = null;
-      for (let k = 0; k < 8 && !spot; k++) {
-        for (const [x, y] of spots(gap + k * 36)) {
-          const r = { x: Math.round(x), y: Math.round(y), w, h };
-          if (!blocked(r)) {
-            spot = r;
-            break;
-          }
-        }
-      }
-      if (!spot) spot = { x: Math.round(cx - w / 2), y: Math.round(t.y + t.h + gap), w, h };
-      placed.push(spot);
-      boxes.push(spot);
-      out.push({ ...n, ...spot });
-    }
-    return out;
-  }
-  // ---- reading -----------------------------------------------------------
   summary(viewedDrawing) {
-    this.ensureMigrated();
-    const lines = [];
-    if (this.viewport && Number.isFinite(this.viewport.width) && Number.isFinite(this.viewport.height)) {
-      lines.push(`Viewport: ${Math.round(this.viewport.width)}\xD7${Math.round(this.viewport.height)} px (zoom ${Math.round((this.viewport.zoom || 1) * 100)}%).`);
-    }
-    const multi = this.drawings.size > 1 || [...this.drawings.values()].some((d) => d.explicit);
-    if (!this.components.size && !this.items.size && !this.userSummary.length && !multi) {
-      lines.push("The board is empty.");
-      return lines.join("\n");
-    }
-    const L = this.layout();
-    const rep = this.viewportReport();
-    if (rep) {
-      const fitPct = Math.round(rep.fitZoom * 100);
-      const status = rep.crowded ? " (crowded \u2014 text shrinks below comfortable reading size if zoomed to fit)" : "";
-      lines.push(`Active drawing size: ${rep.drawingW}\xD7${rep.drawingH} px (fits viewport at ${fitPct}%)${status}.`);
-    }
-    if (L.drawings.length > 1 || L.drawings.some((d) => d.explicit)) {
-      lines.push("Drawings (side-by-side, left to right):");
-      for (const d of L.drawings) {
-        const linksStr = d.linkedTo?.length ? ` [links to: ${d.linkedTo.join(", ")}]` : "";
-        lines.push(`- ${d.id}: "${d.title}"${d.active ? " (active)" : ""} (${d.direction}${d.root ? ` tree from ${d.root}` : ""}, ${d.elementCount} items)${linksStr}`);
-      }
-      if (viewedDrawing && viewedDrawing !== this.activeDrawing && this.drawings.has(viewedDrawing)) {
-        const vd = this.drawings.get(viewedDrawing);
-        lines.push(`User is currently viewing drawing: ${vd.id} ("${vd.title}").`);
-      }
-    }
-    const lookStr = (l) => {
-      const keys = Object.entries(l || {}).filter(([k]) => k !== "layer");
-      return keys.length ? ` {${keys.map(([k, v]) => `${k}: ${String(v)}`).join(", ")}}` : "";
-    };
-    const placeStr = (p) => p ? ` ${p.side} ${p.anchor}` : "";
-    const drawingTag = (dId) => this.drawings.size > 1 && dId ? ` [drawing ${dId}]` : "";
-    const groupOf = (id) => [...this.groups.values()].find((g) => g.members.includes(id));
-    if (this.components.size) {
-      lines.push("Components:");
-      for (const c of this.components.values()) {
-        const grp = groupOf(c.id);
-        lines.push(`- ${c.id}: "${c.label}" (${c.kind}${c.importance && c.importance !== "normal" ? `, ${c.importance}` : ""})${c.icon ? ` icon ${c.icon}` : ""}${grp ? ` in group ${grp.id}` : ""}${placeStr(c.place)}${lookStr(c.look)}${drawingTag(c.drawing)}${this.pinned.has(c.id) ? " [moved by user]" : ""}`);
-      }
-    }
-    if (this.items.size) {
-      lines.push("Drawn items:");
-      for (const it2 of this.items.values()) {
-        const what = it2.type === "raw" ? `${(it2.elements || []).length} raw elements` : it2.type === "image" ? "image" : `"${this.itemText(it2).replace(/\n/g, " / ")}"`;
-        const grp = groupOf(it2.id);
-        lines.push(`- ${it2.id}: ${it2.type} ${what}${placeStr(it2.place)}${it2.anchor ? ` relative to ${it2.anchor}` : ""}${grp ? ` in group ${grp.id}` : ""}${lookStr(it2.look)}${drawingTag(it2.drawing)}`);
-      }
-    }
-    if (this.edges.size) {
-      lines.push("Connections:");
-      for (const e of this.edges.values()) lines.push(`- ${e.id}: ${e.from} -> ${e.to}${e.label ? ` "${e.label}"` : ""}${e.style === "dashed" ? " (dashed)" : ""}${lookStr(e.look)}`);
-    }
-    if (this.groups.size) {
-      lines.push("Groups:");
-      for (const g of this.groups.values()) lines.push(`- ${g.id}: "${g.label}" = [${g.members.join(", ")}]${lookStr(g.look)}`);
-    }
-    if (this.notes.size) {
-      lines.push("Notes:");
-      for (const n of this.notes.values()) lines.push(`- ${n.id} on ${n.target}: "${n.text}"`);
-    }
-    if (this.marks.size) {
-      lines.push("Marks:");
-      for (const m of this.marks.values()) lines.push(`- ${m.mark} on ${m.target}`);
-    }
-    const placed = [
-      ...L.components.map((c) => ({ id: c.id, x: c.x, y: c.y, w: c.w, h: c.h })),
-      ...L.items.map((i) => ({ id: i.id, x: i.x, y: i.y, w: i.w, h: i.h })),
-      ...L.notes.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: n.h }))
-    ].filter((r) => [r.x, r.y, r.w, r.h].every(Number.isFinite));
-    if (placed.length) {
-      const x1 = Math.min(...placed.map((r) => r.x));
-      const x2 = Math.max(...placed.map((r) => r.x + r.w));
-      const y1 = Math.min(...placed.map((r) => r.y));
-      const y2 = Math.max(...placed.map((r) => r.y + r.h));
-      const third = (v, a, b, names) => b - a < 1 ? names[1] : names[Math.min(2, Math.floor((v - a) / (b - a) * 3))];
-      const mode = this.root ? `a tree hanging ${{ TB: "down", BT: "up", LR: "right", RL: "left" }[this.direction]} from ${this.root}` : `flowing ${{ LR: "left to right", RL: "right to left", TB: "top to bottom", BT: "bottom to top" }[this.direction]}`;
-      lines.push(`Where things are, as drawn (layout: ${mode}; x grows right, y grows down):`);
-      for (const r of placed) {
-        const cx = r.x + r.w / 2;
-        const cy = r.y + r.h / 2;
-        const row = third(cy, y1, y2, ["top", "middle", "bottom"]);
-        const col = third(cx, x1, x2, ["left", "centre", "right"]);
-        lines.push(`- ${r.id}: ${row === "middle" && col === "centre" ? "centre" : `${row} ${col}`} (x ${Math.round(r.x - x1)}, y ${Math.round(r.y - y1)}, ${Math.round(r.w)}x${Math.round(r.h)})`);
-      }
-    }
-    if (this.userSummary.length) {
-      lines.push("Drawn by the user:");
-      for (const u of this.userSummary) lines.push(`- ${u.desc}`);
-    }
-    return lines.join("\n");
+    return formatBoardSummary(this, viewedDrawing);
   }
-  /** Export semantic board state as plain JSON-serializable data. */
+  // ---- serialization ----------------------------------------------------
   exportState() {
     this.ensureMigrated();
     return {
@@ -8084,7 +8100,6 @@ ${label}` : label;
       userSummary: this.userSummary
     };
   }
-  /** Replace the current board with a previously exported semantic state. */
   importState(state) {
     this.reset();
     const validDirs = /* @__PURE__ */ new Set(["LR", "TB", "RL", "BT"]);
@@ -8104,11 +8119,7 @@ ${label}` : label;
         });
       }
       this.activeDrawing = typeof state.activeDrawing === "string" && this.drawings.has(state.activeDrawing) ? state.activeDrawing : [...this.drawings.keys()][0] || "main";
-      const activeD = this.drawings.get(this.activeDrawing);
-      if (activeD) {
-        this.direction = activeD.direction;
-        this.root = activeD.root;
-      }
+      this.syncActiveDrawingMeta();
     }
     for (const c of state.components || []) if (c?.id) this.components.set(c.id, c);
     for (const e of state.edges || []) if (e?.id) this.edges.set(e.id, e);
@@ -8139,7 +8150,7 @@ ${label}` : label;
 // src/server/hub.ts
 import http from "node:http";
 import fs2 from "node:fs";
-import path2 from "node:path";
+import path3 from "node:path";
 import crypto2 from "node:crypto";
 
 // node_modules/ws/wrapper.mjs
@@ -8156,9 +8167,9 @@ var wrapper_default = import_websocket.default;
 // src/server/voice.ts
 import fs from "node:fs";
 import os from "node:os";
-import path from "node:path";
+import path2 from "node:path";
 import crypto from "node:crypto";
-var CONFIG_FILE = process.env.WHITEBOARD_VOICE_CONFIG || path.join(os.homedir(), ".config", "whiteboard", "voice.json");
+var CONFIG_FILE = process.env.WHITEBOARD_VOICE_CONFIG || path2.join(os.homedir(), ".config", "whiteboard", "voice.json");
 var ENV_KEYS = {
   elevenlabs: "ELEVENLABS_API_KEY",
   openai: "OPENAI_API_KEY",
@@ -8221,7 +8232,7 @@ function readConfig() {
   }
 }
 function writeConfig(cfg) {
-  fs.mkdirSync(path.dirname(CONFIG_FILE), { recursive: true, mode: 448 });
+  fs.mkdirSync(path2.dirname(CONFIG_FILE), { recursive: true, mode: 448 });
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2) + "\n", { mode: 384 });
   try {
     fs.chmodSync(CONFIG_FILE, 384);
@@ -8923,7 +8934,7 @@ var Hub = class {
       return;
     }
     if (p === "/") p = "/index.html";
-    const file = path2.normalize(path2.join(this.webRoot, p));
+    const file = path3.normalize(path3.join(this.webRoot, p));
     if (!file.startsWith(this.webRoot)) {
       res.writeHead(403).end();
       return;
@@ -8934,7 +8945,7 @@ var Hub = class {
         return;
       }
       res.writeHead(200, {
-        "content-type": MIME[path2.extname(file)] || "application/octet-stream",
+        "content-type": MIME[path3.extname(file)] || "application/octet-stream",
         "cache-control": p === "/index.html" ? "no-cache" : "max-age=3600"
       });
       res.end(data);
@@ -9118,7 +9129,7 @@ function readBody(req, limit) {
 // src/server/metrics.ts
 import fs3 from "node:fs";
 import os2 from "node:os";
-import path3 from "node:path";
+import path4 from "node:path";
 var DRAW_TOOLS = /* @__PURE__ */ new Set([
   "add_component",
   "draw",
@@ -9212,16 +9223,16 @@ var Metrics = class {
   }
   _ensureLogFile() {
     if (this.logFile) return this.logFile;
-    const primary = path3.join(this.projectDir || process.cwd(), "whiteboard", `metrics-${this.sessionId}.jsonl`);
+    const primary = path4.join(this.projectDir || process.cwd(), "whiteboard", `metrics-${this.sessionId}.jsonl`);
     try {
-      fs3.mkdirSync(path3.dirname(primary), { recursive: true });
+      fs3.mkdirSync(path4.dirname(primary), { recursive: true });
       fs3.appendFileSync(primary, "");
       this.logFile = primary;
       return this.logFile;
     } catch {
-      const fallback = path3.join(os2.homedir(), ".config", "whiteboard", "metrics", `metrics-${this.sessionId}.jsonl`);
+      const fallback = path4.join(os2.homedir(), ".config", "whiteboard", "metrics", `metrics-${this.sessionId}.jsonl`);
       try {
-        fs3.mkdirSync(path3.dirname(fallback), { recursive: true });
+        fs3.mkdirSync(path4.dirname(fallback), { recursive: true });
         fs3.appendFileSync(fallback, "");
         this.logFile = fallback;
         return this.logFile;
@@ -9493,24 +9504,229 @@ var Metrics = class {
   }
 };
 
-// src/server/index.ts
-var here = path4.dirname(fileURLToPath(import.meta.url));
-var webRoot = path4.resolve(process.env.WHITEBOARD_WEB_ROOT || path4.join(here, "web"));
-var log = (...a) => console.error("[whiteboard]", ...a);
-function install(server, S2) {
-  const isAntigravity = /^antigravity$/i.test(process.env.WHITEBOARD_HOST || "") || process.env.__CFBundleIdentifier === "com.google.antigravity" || Boolean(process.env.ANTIGRAVITY_AGENT || process.env.ANTIGRAVITY_LS_ADDRESS);
-  const hostName = process.env.WHITEBOARD_HOST || (isAntigravity ? "Antigravity" : "Claude");
-  const hostProduct = isAntigravity ? "Antigravity" : "Claude Code";
-  const defaultListenTimeout = Math.min(
-    1800,
-    Math.max(5, Number(process.env.WHITEBOARD_LISTEN_TIMEOUT) || (isAntigravity ? 120 : 600))
+// src/server/persistence.ts
+import fs4 from "node:fs";
+import path5 from "node:path";
+function fallbackBoardTitle(id) {
+  const m = /^board-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-\d{2}$/.exec(id);
+  if (m) return `Board ${m[1]} ${m[2]}:${m[3]}`;
+  return id.replace(/[-_]+/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+function extractPlanTitle(planPath) {
+  try {
+    const content = fs4.readFileSync(planPath, "utf8");
+    const m = /^\s*#\s+(.+)$/m.exec(content);
+    return m ? m[1].trim() : null;
+  } catch {
+    return null;
+  }
+}
+function extractStateTitle(statePath) {
+  try {
+    const parsed = JSON.parse(fs4.readFileSync(statePath, "utf8"));
+    if (typeof parsed?.title === "string") {
+      const t = parsed.title.trim();
+      if (t && t !== "Whiteboard") return t;
+    }
+  } catch {
+  }
+  return null;
+}
+function discoverRecentBoards(projectDir, limit = 5) {
+  const dir = path5.join(projectDir, "whiteboard");
+  let names;
+  try {
+    names = fs4.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const entries = [];
+  for (const file of names) {
+    if (!file.endsWith(".excalidraw")) continue;
+    const excalidrawPath = path5.join(dir, file);
+    let stat;
+    try {
+      stat = fs4.statSync(excalidrawPath);
+      if (!stat.isFile()) continue;
+    } catch {
+      continue;
+    }
+    const id = file.slice(0, -".excalidraw".length);
+    if (!id) continue;
+    const statePath = path5.join(dir, `${id}-state.json`);
+    const planPath = path5.join(dir, `${id}-plan.md`);
+    const hasState = fs4.existsSync(statePath);
+    const hasPlan = fs4.existsSync(planPath);
+    const title = (hasState ? extractStateTitle(statePath) : null) || (hasPlan ? extractPlanTitle(planPath) : null) || fallbackBoardTitle(id);
+    entries.push({
+      id,
+      title,
+      updatedAt: stat.mtimeMs,
+      hasPlan,
+      hasState,
+      excalidrawPath,
+      statePath,
+      planPath
+    });
+  }
+  entries.sort((a, b) => b.updatedAt - a.updatedAt);
+  return entries.slice(0, limit);
+}
+function listRecentBoards(projectDir, limit = 5) {
+  return discoverRecentBoards(projectDir, limit).map(({ id, title, updatedAt, hasPlan, hasState }) => ({
+    id,
+    title,
+    updatedAt,
+    hasPlan,
+    hasState
+  }));
+}
+function rewriteLegacyExcalidraw(rawElements, boardTitle) {
+  const active = rawElements.filter(
+    (el) => Boolean(el && typeof el === "object" && !el.isDeleted)
   );
-  const rawCloseGrace = process.env.WHITEBOARD_CLOSE_GRACE_MS;
-  const parsedCloseGrace = rawCloseGrace !== void 0 && rawCloseGrace !== "" ? Number(rawCloseGrace) : NaN;
-  const closeGraceMs = Number.isFinite(parsedCloseGrace) && parsedCloseGrace >= 0 ? parsedCloseGrace : 2500;
-  const singleTool = process.env.WHITEBOARD_SINGLE_TOOL === "1" || process.env.WHITEBOARD_SINGLE_TOOL !== "0" && /^antigravity$/i.test(process.env.WHITEBOARD_HOST || "");
-  const tools = [];
-  const defs = /* @__PURE__ */ new Map();
+  const idMap = /* @__PURE__ */ new Map();
+  for (const el of active) {
+    if (typeof el.id === "string" && el.id.startsWith("wb:")) {
+      idMap.set(el.id, `resumed:${el.id.slice(3)}`);
+    }
+  }
+  const mapId = (v) => typeof v === "string" && idMap.has(v) ? idMap.get(v) : v;
+  const rewritten = active.map((el) => {
+    const next = { ...el };
+    if (typeof next.id === "string") next.id = mapId(next.id);
+    if (typeof next.containerId === "string") next.containerId = mapId(next.containerId);
+    if (typeof next.frameId === "string") next.frameId = mapId(next.frameId);
+    if (Array.isArray(next.boundElements)) {
+      next.boundElements = next.boundElements.map((b) => {
+        if (!b || typeof b !== "object") return b;
+        const rec = b;
+        return { ...rec, id: mapId(rec.id) };
+      });
+    }
+    if (next.startBinding && typeof next.startBinding === "object") {
+      const sb = next.startBinding;
+      next.startBinding = { ...sb, elementId: mapId(sb.elementId) };
+    }
+    if (next.endBinding && typeof next.endBinding === "object") {
+      const eb = next.endBinding;
+      next.endBinding = { ...eb, elementId: mapId(eb.elementId) };
+    }
+    if (next.customData && typeof next.customData === "object") {
+      const cd = { ...next.customData };
+      delete cd.wb;
+      next.customData = Object.keys(cd).length ? cd : void 0;
+    }
+    return next;
+  });
+  const summary = [];
+  for (const el of rewritten) {
+    if (el.type === "text" && typeof el.text === "string" && el.text.trim()) {
+      const id = typeof el.id === "string" ? el.id : `text-${summary.length}`;
+      summary.push({ id, desc: `text "${el.text.trim().replace(/\s+/g, " ").slice(0, 80)}"` });
+      if (summary.length >= 25) break;
+    }
+  }
+  if (!summary.length) summary.push({ id: "resumed-board", desc: `resumed board "${boardTitle}"` });
+  return { elements: rewritten, summary };
+}
+function restoreSavedBoard(board, entry, log2) {
+  let restoredSemantic = false;
+  if (entry.hasState) {
+    try {
+      const parsed = JSON.parse(fs4.readFileSync(entry.statePath, "utf8"));
+      if (parsed && parsed.version === 1) {
+        board.importState(parsed);
+        restoredSemantic = true;
+      }
+    } catch (err) {
+      log2(`failed to restore state ${entry.statePath}:`, err instanceof Error ? err.message : String(err));
+    }
+  }
+  if (!restoredSemantic) {
+    board.reset();
+    try {
+      const scene = JSON.parse(fs4.readFileSync(entry.excalidrawPath, "utf8"));
+      const rawEls = Array.isArray(scene?.elements) ? scene.elements : [];
+      const legacy = rewriteLegacyExcalidraw(rawEls, entry.title);
+      board.userElements = legacy.elements;
+      board.userSummary = legacy.summary;
+    } catch (err) {
+      log2(`failed to load legacy board ${entry.excalidrawPath}:`, err instanceof Error ? err.message : String(err));
+    }
+  }
+  let planExcerpt = "";
+  if (entry.hasPlan) {
+    try {
+      const rawPlan = fs4.readFileSync(entry.planPath, "utf8").trim();
+      planExcerpt = rawPlan.length > 2500 ? `${rawPlan.slice(0, 2500)}
+\u2026(truncated)` : rawPlan;
+    } catch {
+    }
+  }
+  return { restoredSemantic, planExcerpt };
+}
+async function saveBoardFiles({
+  hub,
+  board,
+  transcript,
+  metrics,
+  title,
+  hostName,
+  baseDir,
+  targetPath,
+  plan
+}) {
+  await hub.start();
+  const res = await hub.request({ type: "export" }, 3e4);
+  if (res.noPage || res.timeout || !res.scene) {
+    throw new Error("The board tab is not open, so there is nothing to export. Ask the user to open " + hub.url);
+  }
+  const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  const base = path5.resolve(baseDir, targetPath || path5.join("whiteboard", `board-${stamp}`));
+  fs4.mkdirSync(path5.dirname(base), { recursive: true });
+  const files = {
+    excalidraw: `${base}.excalidraw`,
+    transcript: `${base}-transcript.md`,
+    state: `${base}-state.json`
+  };
+  fs4.writeFileSync(files.excalidraw, JSON.stringify(res.scene, null, 2));
+  fs4.writeFileSync(files.state, JSON.stringify({ ...board.exportState(), title }, null, 2));
+  if (res.png) {
+    files.png = `${base}.png`;
+    fs4.writeFileSync(files.png, Buffer.from(res.png, "base64"));
+  }
+  const md = transcript.map((t) => `**${t.who === "user" ? "You" : hostName}:** ${t.text}`).join("\n\n");
+  fs4.writeFileSync(files.transcript, `# Whiteboard session
+
+${md}
+`);
+  if (plan) {
+    files.plan = `${base}-plan.md`;
+    const rel = (f) => path5.relative(path5.dirname(files.plan), f);
+    const links = [
+      files.png ? `![Board](${rel(files.png)})` : null,
+      `Board: [${path5.basename(files.excalidraw)}](${rel(files.excalidraw)}) (open at excalidraw.com) \xB7 Transcript: [${path5.basename(files.transcript)}](${rel(files.transcript)})`
+    ].filter((x) => x !== null).join("\n\n");
+    fs4.writeFileSync(files.plan, `${plan.trim()}
+
+---
+
+${links}
+`);
+  }
+  if (metrics.events.length > 0) {
+    files.metrics = `${base}-metrics.json`;
+    fs4.writeFileSync(files.metrics, JSON.stringify(metrics.snapshot(), null, 2));
+  }
+  return files;
+}
+
+// src/server/session.ts
+var CUT_IN_MSG = " The user has started talking over you, so stop here and call listen() now to hear them.";
+var CANCELLED_MSG = "The user cancelled the whiteboard session and returned to the chat without saving a plan. Do not call say(), finish_plan(), or listen(). Stop using whiteboard tools and respond briefly in the chat to continue normally.";
+var CLOSED_MSG = "The user closed the whiteboard tab, so the whiteboard session has ended without saving a plan. Do not call say(), finish_plan(), listen(), or open_board() again unless the user asks. Stop using whiteboard tools and reply briefly in the chat to continue normally.";
+function createSessionContext(S2, env, webRoot2, log2) {
   if (!S2.board) S2.board = new Board();
   else if (!(S2.board instanceof Board)) S2.board = Object.assign(new Board(), S2.board);
   const board = S2.board;
@@ -9528,194 +9744,21 @@ function install(server, S2) {
   S2.finishInstruction ??= null;
   board.viewport = S2.viewport;
   board.ensureMigrated(S2.title && S2.title !== "Whiteboard" ? S2.title : "Overview");
-  function updateViewport(vp) {
-    if (!vp || !Number.isFinite(vp.width) || !Number.isFinite(vp.height) || vp.width <= 0 || vp.height <= 0) return;
-    const zoom = Number.isFinite(vp.zoom) && vp.zoom > 0 ? Math.round(vp.zoom * 100) / 100 : 1;
-    const next = {
-      width: Math.round(vp.width),
-      height: Math.round(vp.height),
-      zoom,
-      ...Number.isFinite(vp.scrollX) ? { scrollX: Math.round(vp.scrollX) } : {},
-      ...Number.isFinite(vp.scrollY) ? { scrollY: Math.round(vp.scrollY) } : {}
-    };
-    S2.viewport = next;
-    board.viewport = next;
-  }
-  const resolveDir = (d) => path4.resolve(d.replace(/^~(?=\/|$)/, process.env.HOME || "~"));
   const workDir = (override) => override ? resolveDir(override) : S2.projectDir || process.cwd();
-  function fallbackBoardTitle(id) {
-    const m = /^board-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-\d{2}$/.exec(id);
-    if (m) return `Board ${m[1]} ${m[2]}:${m[3]}`;
-    return id.replace(/[-_]+/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase());
+  if (!S2.metrics) S2.metrics = new Metrics({ host: env.hostName, title: S2.title, projectDir: workDir() });
+  else if (!(S2.metrics instanceof Metrics)) {
+    S2.metrics = Object.assign(new Metrics({ host: env.hostName, title: S2.title, projectDir: workDir() }), S2.metrics);
   }
-  function extractPlanTitle(planPath) {
-    try {
-      const content = fs4.readFileSync(planPath, "utf8");
-      const m = /^\s*#\s+(.+)$/m.exec(content);
-      return m ? m[1].trim() : null;
-    } catch {
-      return null;
-    }
-  }
-  function extractStateTitle(statePath) {
-    try {
-      const parsed = JSON.parse(fs4.readFileSync(statePath, "utf8"));
-      if (typeof parsed?.title === "string") {
-        const t = parsed.title.trim();
-        if (t && t !== "Whiteboard") return t;
-      }
-    } catch {
-    }
-    return null;
-  }
-  function discoverRecentBoards(projectDir, limit = 5) {
-    const dir = path4.join(projectDir, "whiteboard");
-    let names;
-    try {
-      names = fs4.readdirSync(dir);
-    } catch {
-      return [];
-    }
-    const entries = [];
-    for (const file of names) {
-      if (!file.endsWith(".excalidraw")) continue;
-      const excalidrawPath = path4.join(dir, file);
-      let stat;
-      try {
-        stat = fs4.statSync(excalidrawPath);
-        if (!stat.isFile()) continue;
-      } catch {
-        continue;
-      }
-      const id = file.slice(0, -".excalidraw".length);
-      if (!id) continue;
-      const statePath = path4.join(dir, `${id}-state.json`);
-      const planPath = path4.join(dir, `${id}-plan.md`);
-      const hasState = fs4.existsSync(statePath);
-      const hasPlan = fs4.existsSync(planPath);
-      const title = (hasState ? extractStateTitle(statePath) : null) || (hasPlan ? extractPlanTitle(planPath) : null) || fallbackBoardTitle(id);
-      entries.push({
-        id,
-        title,
-        updatedAt: stat.mtimeMs,
-        hasPlan,
-        hasState,
-        excalidrawPath,
-        statePath,
-        planPath
-      });
-    }
-    entries.sort((a, b) => b.updatedAt - a.updatedAt);
-    return entries.slice(0, limit);
-  }
-  function listRecentBoards(projectDir, limit = 5) {
-    return discoverRecentBoards(projectDir, limit).map(({ id, title, updatedAt, hasPlan, hasState }) => ({
-      id,
-      title,
-      updatedAt,
-      hasPlan,
-      hasState
-    }));
-  }
-  function rewriteLegacyExcalidraw(rawElements, boardTitle) {
-    const active = rawElements.filter(
-      (el) => Boolean(el && typeof el === "object" && !el.isDeleted)
-    );
-    const idMap = /* @__PURE__ */ new Map();
-    for (const el of active) {
-      if (typeof el.id === "string" && el.id.startsWith("wb:")) {
-        idMap.set(el.id, `resumed:${el.id.slice(3)}`);
-      }
-    }
-    const mapId = (v) => typeof v === "string" && idMap.has(v) ? idMap.get(v) : v;
-    const rewritten = active.map((el) => {
-      const next = { ...el };
-      if (typeof next.id === "string") next.id = mapId(next.id);
-      if (typeof next.containerId === "string") next.containerId = mapId(next.containerId);
-      if (typeof next.frameId === "string") next.frameId = mapId(next.frameId);
-      if (Array.isArray(next.boundElements)) {
-        next.boundElements = next.boundElements.map((b) => {
-          if (b && typeof b === "object") {
-            const rec = b;
-            return { ...rec, id: mapId(rec.id) };
-          }
-          return b;
-        });
-      }
-      if (next.startBinding && typeof next.startBinding === "object") {
-        const sb = next.startBinding;
-        next.startBinding = { ...sb, elementId: mapId(sb.elementId) };
-      }
-      if (next.endBinding && typeof next.endBinding === "object") {
-        const eb = next.endBinding;
-        next.endBinding = { ...eb, elementId: mapId(eb.elementId) };
-      }
-      if (next.customData && typeof next.customData === "object") {
-        const cd = { ...next.customData };
-        delete cd.wb;
-        next.customData = Object.keys(cd).length ? cd : void 0;
-      }
-      return next;
-    });
-    const summary = [];
-    for (const el of rewritten) {
-      if (el.type === "text" && typeof el.text === "string" && el.text.trim()) {
-        const id = typeof el.id === "string" ? el.id : `text-${summary.length}`;
-        summary.push({ id, desc: `text "${el.text.trim().replace(/\s+/g, " ").slice(0, 80)}"` });
-        if (summary.length >= 25) break;
-      }
-    }
-    if (!summary.length) {
-      summary.push({ id: "resumed-board", desc: `resumed board "${boardTitle}"` });
-    }
-    return { elements: rewritten, summary };
-  }
-  if (!S2.metrics) S2.metrics = new Metrics({ host: hostName, title: S2.title, projectDir: workDir() });
-  else if (!(S2.metrics instanceof Metrics)) S2.metrics = Object.assign(new Metrics({ host: hostName, title: S2.title, projectDir: workDir() }), S2.metrics);
   const metrics = S2.metrics;
   const inbox = S2.inbox;
   const transcript = S2.transcript;
-  function pushInbox(item) {
-    inbox.push(item);
-    if (S2.inboxWaiter) {
-      const w = S2.inboxWaiter;
-      S2.inboxWaiter = null;
-      w();
-    }
-  }
   if (S2.hub && (typeof S2.hub.closeAll !== "function" || typeof S2.hub.closeRelay !== "function")) {
-    if (typeof S2.hub.closeAll === "function") {
-      S2.hub.closeAll();
-    } else {
-      S2.hub.closing = true;
-      if (S2.hub._relayReconnectTimer) {
-        clearTimeout(S2.hub._relayReconnectTimer);
-        S2.hub._relayReconnectTimer = null;
-      }
-      try {
-        S2.hub.relayWs?.close();
-      } catch {
-      }
-      for (const ws of S2.hub.clients || []) {
-        try {
-          ws.close();
-        } catch {
-        }
-      }
-      try {
-        S2.hub.wss?.close();
-      } catch {
-      }
-      try {
-        S2.hub.server?.close();
-      } catch {
-      }
-    }
+    if (typeof S2.hub.closeAll === "function") S2.hub.closeAll();
     S2.hub = null;
   }
   S2.hub ??= new Hub({
-    webRoot,
-    log,
+    webRoot: webRoot2,
+    log: log2,
     getSnapshot: () => S2.handlers.getSnapshot(),
     getMetrics: () => S2.handlers.getMetrics(),
     onApiMetric: (ev) => S2.handlers.onApiMetric(ev),
@@ -9730,13 +9773,34 @@ function install(server, S2) {
   S2.closedReason ??= null;
   S2.closeTimer ??= null;
   const pushMetrics = () => hub.broadcast({ type: "metrics", metrics: metrics.snapshot() });
-  function clearCloseTimer() {
+  const updateViewport = (vp) => {
+    if (!vp || !Number.isFinite(vp.width) || !Number.isFinite(vp.height) || vp.width <= 0 || vp.height <= 0) return;
+    const zoom = Number.isFinite(vp.zoom) && vp.zoom > 0 ? Math.round(vp.zoom * 100) / 100 : 1;
+    const next = {
+      width: Math.round(vp.width),
+      height: Math.round(vp.height),
+      zoom,
+      ...Number.isFinite(vp.scrollX) ? { scrollX: Math.round(vp.scrollX) } : {},
+      ...Number.isFinite(vp.scrollY) ? { scrollY: Math.round(vp.scrollY) } : {}
+    };
+    S2.viewport = next;
+    board.viewport = next;
+  };
+  const pushInbox = (item) => {
+    inbox.push(item);
+    if (S2.inboxWaiter) {
+      const w = S2.inboxWaiter;
+      S2.inboxWaiter = null;
+      w();
+    }
+  };
+  const clearCloseTimer = () => {
     if (S2.closeTimer) {
       clearTimeout(S2.closeTimer);
       S2.closeTimer = null;
     }
-  }
-  function drainStopItems() {
+  };
+  const drainStopItems = () => {
     let removed = false;
     for (let i = inbox.length - 1; i >= 0; i--) {
       if (inbox[i].cancel || inbox[i].closed) {
@@ -9745,66 +9809,100 @@ function install(server, S2) {
       }
     }
     if (removed && inbox.length === 0) S2.cutIn = false;
-  }
-  let currentBreakdown = null;
-  const toolDetail = (name, a = {}) => {
-    if (name === "say") return String(a.text || "").slice(0, 50);
-    if (name === "connect") return `${String(a.from || "")}->${String(a.to || "")}`;
-    if (name === "draw") return a.id ? `${String(a.type)}:${String(a.id)}` : String(a.type || "");
-    if (name === "open_board") return String(a.title || (a.fresh ? "fresh" : ""));
-    if (name === "new_drawing") return String(a.title || a.id || "");
-    if (name === "switch_drawing") return String(a.id || "");
-    if (name === "group") return String(a.label || a.id || "");
-    if (name === "annotate") return String(a.target || "");
-    if (name === "mark") return `${String(a.target || "")}:${String(a.mark || "")}`;
-    if (name === "style" || name === "highlight") return Array.isArray(a.ids) ? a.ids.join(",") : "";
-    if (name === "focus_view") return Array.isArray(a.ids) ? a.ids.join(",") : String(a.drawing || "active");
-    if (name === "set_direction") return a.root ? `${String(a.direction || "TB")}:${String(a.root)}` : String(a.direction || "");
-    return String(a.id || a.target || "");
   };
-  const DRAW_TOOLS2 = /* @__PURE__ */ new Set([
-    "new_drawing",
-    "switch_drawing",
-    "focus_view",
-    "add_component",
-    "draw",
-    "draw_raw",
-    "connect",
-    "group",
-    "annotate",
-    "update",
-    "style",
-    "move",
-    "mark",
-    "remove",
-    "highlight",
-    "set_direction",
-    "clear_board"
-  ]);
-  function reg(name, config, handler) {
-    const timedHandler = async (args) => {
-      if (DRAW_TOOLS2.has(name)) {
-        const stop = consumeStop();
-        if (stop) return text(stopMessage(stop));
-        if (!hub.connected && (S2.closedReason === "closed" || S2.closedReason === "cancel")) {
-          return text(stopMessage(S2.closedReason));
-        }
-      }
-      if (DRAW_TOOLS2.has(name) && (S2.cutIn || inbox.length > 0)) {
-        return text("Stopped: the user cut in and is talking over you. Stop drawing and call listen() now to hear their correction.");
-      }
-      const handle = metrics.onToolStart(name, toolDetail(name, args));
-      currentBreakdown = null;
-      try {
-        return await handler(args);
-      } finally {
-        metrics.onToolEnd(handle, currentBreakdown);
-        currentBreakdown = null;
-        pushMetrics();
-      }
+  const consumeStop = () => {
+    if (inbox.some((m) => m.cancel)) {
+      inbox.length = 0;
+      S2.cutIn = false;
+      return "cancel";
+    }
+    if (inbox.some((m) => m.closed)) {
+      inbox.length = 0;
+      S2.cutIn = false;
+      return "closed";
+    }
+    return null;
+  };
+  const stopMessage = (kind) => kind === "cancel" ? CANCELLED_MSG : CLOSED_MSG;
+  const noPageHint = (res) => res.noPage ? ` (No board tab is open, so nothing was shown. Ask the user to open ${hub.url} or call open_board.)` : "";
+  const recordUserTranscript = (text, metricSource, opts) => {
+    const entry = {
+      who: "user",
+      text,
+      at: Date.now(),
+      ...opts?.isAnnotation ? { isAnnotation: true } : {}
     };
-    defs.set(name, { config, handler: timedHandler });
-  }
+    transcript.push(entry);
+    hub.broadcast({ type: "transcript", entry });
+    metrics.onUserMessage({ text: opts?.isAnnotation ? `[annotate] ${text}` : text, source: metricSource, clientTiming: opts?.clientTiming || null });
+    pushMetrics();
+  };
+  const interruptIfBusy = () => {
+    if (!S2.listening) {
+      S2.cutIn = true;
+      hub.interruptPending();
+    }
+  };
+  const handleResumeBoard = (id) => {
+    const entry = discoverRecentBoards(workDir(), 20).find((b) => b.id === id);
+    if (!entry) return;
+    interruptIfBusy();
+    const { restoredSemantic, planExcerpt } = restoreSavedBoard(board, entry, log2);
+    S2.lastSeenUser = new Map(board.userSummary.map((u) => [u.id, u.desc]));
+    S2.viewedDrawing = null;
+    S2.userDrawingEvents = [];
+    S2.title = entry.title;
+    metrics.title = S2.title;
+    hub.broadcast({ type: "title", title: S2.title });
+    hub.broadcast({ type: "snapshot", ...S2.handlers.getSnapshot() });
+    recordUserTranscript(`Resumed "${entry.title}"`, "button");
+    const promptLines = [
+      `The user clicked Resume for the saved board "${entry.title}" (${path6.relative(workDir(), entry.excalidrawPath)}${entry.hasPlan ? `, plan: ${path6.relative(workDir(), entry.planPath)}` : ""}).`,
+      restoredSemantic ? `Full editable board state was restored:
+${board.summary()}` : `Legacy Excalidraw elements were loaded onto the canvas for the user to see and edit.`,
+      ...planExcerpt ? [`Saved plan excerpt:
+${planExcerpt}`] : [],
+      "Do NOT call open_board(fresh: true) or clear the board \u2014 it is already loaded on screen. Briefly welcome the user back to this board and ask what they would like to revise or explore next."
+    ];
+    pushInbox({ text: promptLines.join("\n\n"), source: "button" });
+  };
+  const handleUserAnnotation = (msg) => {
+    const prompt = typeof msg.prompt === "string" ? msg.prompt.trim() : "";
+    const summary = Array.isArray(msg.summary) ? msg.summary.filter((s) => typeof s === "string" && s.trim().length > 0) : [];
+    const targets = Array.isArray(msg.targets) ? msg.targets.filter((s) => typeof s === "string" && s.trim().length > 0) : [];
+    const drawingIds = Array.isArray(msg.drawingIds) ? msg.drawingIds.filter((s) => typeof s === "string" && s.trim().length > 0) : [];
+    const png = typeof msg.png === "string" && msg.png.length > 0 ? msg.png : null;
+    if (!prompt && summary.length === 0 && !png) return;
+    const entry = { who: "user", text: prompt || "(annotated the board)", at: Date.now(), isAnnotation: true };
+    transcript.push(entry);
+    hub.broadcast({ type: "transcript", entry });
+    metrics.onUserMessage({ text: prompt ? `[annotate] ${prompt}` : "[annotate] (visual markup)", source: "annotate" });
+    pushMetrics();
+    interruptIfBusy();
+    const lines = [
+      prompt ? `The user annotated the board by hand and wrote: "${prompt}"` : "The user annotated the board by hand (without an extra text prompt) to show what they want changed."
+    ];
+    if (drawingIds.length > 0) {
+      const dDesc = drawingIds.map((id) => {
+        const d = board.drawings.get(id);
+        return d ? `"${d.title}" (${d.id})` : id;
+      });
+      lines.push(`Annotated drawing(s): ${dDesc.join(", ")}`);
+    }
+    if (targets.length > 0) lines.push(`Board elements touched/referenced by annotations: ${targets.join(", ")}`);
+    if (summary.length > 0) lines.push(`Annotation strokes/marks:
+- ${summary.join("\n- ")}`);
+    if (png) {
+      lines.push(
+        "Inspect the attached annotated screenshot closely (look for colored freehand circles, cross-outs, arrows, sketches, or handwritten notes), briefly acknowledge what you see, and revise the board accordingly. (The user's temporary markup clears automatically when you draw.)"
+      );
+    }
+    pushInbox({
+      text: lines.join("\n\n"),
+      source: "annotate",
+      image: png ? { data: png, mimeType: "image/png" } : null
+    });
+  };
   S2.handlers = {
     getSnapshot: () => ({
       layout: board.layout(),
@@ -9812,8 +9910,8 @@ function install(server, S2) {
       transcript,
       listening: Boolean(S2.listening),
       title: S2.title,
-      host: hostName,
-      hostProduct,
+      host: env.hostName,
+      hostProduct: env.hostProduct,
       recentBoards: listRecentBoards(workDir(), 5),
       metrics: metrics.snapshot()
     }),
@@ -9823,184 +9921,74 @@ function install(server, S2) {
       pushMetrics();
     },
     onMessage(msg) {
-      if (msg.type === "user_message" && typeof msg.text === "string" && msg.text.trim()) {
-        const userText = msg.text.trim();
-        const entry = { who: "user", text: userText, at: Date.now() };
-        transcript.push(entry);
-        hub.broadcast({ type: "transcript", entry });
-        metrics.onUserMessage({ text: userText, source: msg.source === "voice" ? "voice" : "typed", clientTiming: msg.timing || null });
-        pushMetrics();
-        if (!S2.listening) {
+      switch (msg.type) {
+        case "user_message": {
+          if (typeof msg.text !== "string" || !msg.text.trim()) return;
+          const userText = msg.text.trim();
+          const voice = msg.source === "voice";
+          recordUserTranscript(userText, voice ? "voice" : "typed", { clientTiming: msg.timing || null });
+          interruptIfBusy();
+          pushInbox({ text: userText, source: voice ? "spoke" : "typed" });
+          return;
+        }
+        case "interrupt":
           S2.cutIn = true;
           hub.interruptPending();
+          return;
+        case "finish": {
+          const instruction = typeof msg.instruction === "string" ? msg.instruction.trim() : "";
+          const label = instruction ? `Done: ${instruction}` : "(pressed Done)";
+          recordUserTranscript(label, "button");
+          S2.finishInstruction = instruction || null;
+          interruptIfBusy();
+          pushInbox({ text: label, source: "button", finish: true, ...instruction ? { instruction } : {} });
+          return;
         }
-        pushInbox({ text: userText, source: msg.source === "voice" ? "spoke" : "typed" });
-      } else if (msg.type === "interrupt") {
-        S2.cutIn = true;
-        hub.interruptPending();
-      } else if (msg.type === "finish") {
-        const instruction = typeof msg.instruction === "string" ? msg.instruction.trim() : "";
-        const label = instruction ? `Done: ${instruction}` : "(pressed Done)";
-        const entry = { who: "user", text: label, at: Date.now() };
-        transcript.push(entry);
-        hub.broadcast({ type: "transcript", entry });
-        metrics.onUserMessage({ text: label, source: "button" });
-        pushMetrics();
-        S2.finishInstruction = instruction || null;
-        if (!S2.listening) {
+        case "cancel":
+          clearCloseTimer();
+          S2.sessionActive = false;
+          S2.closedReason = "cancel";
+          S2.finishInstruction = null;
+          recordUserTranscript("(cancelled whiteboard)", "button");
           S2.cutIn = true;
+          pushInbox({ text: "(cancelled whiteboard)", source: "button", cancel: true });
           hub.interruptPending();
+          hub.broadcast({ type: "cancelled" });
+          setTimeout(focusHost, 400);
+          return;
+        case "resume_board":
+          if (typeof msg.id === "string") handleResumeBoard(msg.id);
+          return;
+        case "focus_drawing":
+          if (typeof msg.id === "string") S2.viewedDrawing = msg.id === "all" ? null : msg.id;
+          return;
+        case "create_drawing": {
+          if (typeof msg.title !== "string") return;
+          const defaultMainTitle = S2.title && S2.title !== "Whiteboard" ? S2.title : "Overview";
+          const created = board.newDrawing({ title: msg.title }, defaultMainTitle);
+          S2.viewedDrawing = created.id;
+          S2.userDrawingEvents?.push(`User created a new side-by-side drawing "${created.title}" (id: ${created.id}) and switched to it.`);
+          hub.broadcast({ type: "step", seq: 0, layout: board.layout() });
+          hub.broadcast({ type: "focus_drawing", id: created.id });
+          return;
         }
-        pushInbox({ text: label, source: "button", finish: true, ...instruction ? { instruction } : {} });
-      } else if (msg.type === "cancel") {
-        clearCloseTimer();
-        S2.sessionActive = false;
-        S2.closedReason = "cancel";
-        S2.finishInstruction = null;
-        const entry = { who: "user", text: "(cancelled whiteboard)", at: Date.now() };
-        transcript.push(entry);
-        hub.broadcast({ type: "transcript", entry });
-        metrics.onUserMessage({ text: "(cancelled whiteboard)", source: "button" });
-        pushMetrics();
-        S2.cutIn = true;
-        pushInbox({ text: "(cancelled whiteboard)", source: "button", cancel: true });
-        hub.interruptPending();
-        hub.broadcast({ type: "cancelled" });
-        setTimeout(focusHost, 400);
-      } else if (msg.type === "resume_board" && typeof msg.id === "string") {
-        const entry = discoverRecentBoards(workDir(), 20).find((b) => b.id === msg.id);
-        if (!entry) return;
-        if (!S2.listening) {
-          S2.cutIn = true;
-          hub.interruptPending();
-        }
-        let restoredSemantic = false;
-        if (entry.hasState) {
-          try {
-            const parsed = JSON.parse(fs4.readFileSync(entry.statePath, "utf8"));
-            if (parsed && parsed.version === 1) {
-              board.importState(parsed);
-              restoredSemantic = true;
-            }
-          } catch (err) {
-            log(`failed to restore state ${entry.statePath}:`, err instanceof Error ? err.message : String(err));
+        case "metric":
+          if (msg.kind === "speech_done") {
+            metrics.onSpeechDone(msg);
+            pushMetrics();
           }
-        }
-        if (!restoredSemantic) {
-          board.reset();
-          try {
-            const scene = JSON.parse(fs4.readFileSync(entry.excalidrawPath, "utf8"));
-            const rawEls = Array.isArray(scene?.elements) ? scene.elements : [];
-            const legacy = rewriteLegacyExcalidraw(rawEls, entry.title);
-            board.userElements = legacy.elements;
-            board.userSummary = legacy.summary;
-          } catch (err) {
-            log(`failed to load legacy board ${entry.excalidrawPath}:`, err instanceof Error ? err.message : String(err));
-          }
-        }
-        S2.lastSeenUser = new Map(board.userSummary.map((u) => [u.id, u.desc]));
-        S2.viewedDrawing = null;
-        S2.userDrawingEvents = [];
-        S2.title = entry.title;
-        metrics.title = S2.title;
-        hub.broadcast({ type: "title", title: S2.title });
-        hub.broadcast({ type: "snapshot", ...S2.handlers.getSnapshot() });
-        let planExcerpt = "";
-        if (entry.hasPlan) {
-          try {
-            const rawPlan = fs4.readFileSync(entry.planPath, "utf8").trim();
-            planExcerpt = rawPlan.length > 2500 ? `${rawPlan.slice(0, 2500)}
-\u2026(truncated)` : rawPlan;
-          } catch {
-          }
-        }
-        const label = `Resumed "${entry.title}"`;
-        const tEntry = { who: "user", text: label, at: Date.now() };
-        transcript.push(tEntry);
-        hub.broadcast({ type: "transcript", entry: tEntry });
-        metrics.onUserMessage({ text: label, source: "button" });
-        pushMetrics();
-        const promptLines = [
-          `The user clicked Resume for the saved board "${entry.title}" (${path4.relative(workDir(), entry.excalidrawPath)}${entry.hasPlan ? `, plan: ${path4.relative(workDir(), entry.planPath)}` : ""}).`,
-          restoredSemantic ? `Full editable board state was restored:
-${board.summary()}` : `Legacy Excalidraw elements were loaded onto the canvas for the user to see and edit.`,
-          ...planExcerpt ? [`Saved plan excerpt:
-${planExcerpt}`] : [],
-          "Do NOT call open_board(fresh: true) or clear the board \u2014 it is already loaded on screen. Briefly welcome the user back to this board and ask what they would like to revise or explore next."
-        ];
-        pushInbox({ text: promptLines.join("\n\n"), source: "button" });
-      } else if (msg.type === "focus_drawing" && typeof msg.id === "string") {
-        S2.viewedDrawing = msg.id === "all" ? null : msg.id;
-      } else if (msg.type === "create_drawing" && typeof msg.title === "string") {
-        const defaultMainTitle = S2.title && S2.title !== "Whiteboard" ? S2.title : "Overview";
-        const created = board.newDrawing({ title: msg.title }, defaultMainTitle);
-        S2.viewedDrawing = created.id;
-        S2.userDrawingEvents?.push(`User created a new side-by-side drawing "${created.title}" (id: ${created.id}) and switched to it.`);
-        const layout = board.layout();
-        hub.broadcast({ type: "step", seq: 0, layout });
-        hub.broadcast({ type: "focus_drawing", id: created.id });
-      } else if (msg.type === "metric" && msg.kind === "speech_done") {
-        metrics.onSpeechDone(msg);
-        pushMetrics();
-      } else if (msg.type === "viewport") {
-        updateViewport(msg);
-      } else if (msg.type === "user_board") {
-        board.userElements = Array.isArray(msg.elements) ? msg.elements : [];
-        board.userSummary = Array.isArray(msg.summary) ? msg.summary : [];
-        for (const m of msg.moved || []) {
-          board.pin(m.id, m.x, m.y);
-        }
-      } else if (msg.type === "user_annotation") {
-        const prompt = typeof msg.prompt === "string" ? msg.prompt.trim() : "";
-        const summary = Array.isArray(msg.summary) ? msg.summary.filter((s) => typeof s === "string" && s.trim().length > 0) : [];
-        const targets = Array.isArray(msg.targets) ? msg.targets.filter((s) => typeof s === "string" && s.trim().length > 0) : [];
-        const drawingIds = Array.isArray(msg.drawingIds) ? msg.drawingIds.filter((s) => typeof s === "string" && s.trim().length > 0) : [];
-        const png = typeof msg.png === "string" && msg.png.length > 0 ? msg.png : null;
-        if (!prompt && summary.length === 0 && !png) return;
-        const entry = {
-          who: "user",
-          text: prompt || "(annotated the board)",
-          at: Date.now(),
-          isAnnotation: true
-        };
-        transcript.push(entry);
-        hub.broadcast({ type: "transcript", entry });
-        metrics.onUserMessage({
-          text: prompt ? `[annotate] ${prompt}` : "[annotate] (visual markup)",
-          source: "annotate"
-        });
-        pushMetrics();
-        if (!S2.listening) {
-          S2.cutIn = true;
-          hub.interruptPending();
-        }
-        const lines = [
-          prompt ? `The user annotated the board by hand and wrote: "${prompt}"` : "The user annotated the board by hand (without an extra text prompt) to show what they want changed."
-        ];
-        if (drawingIds.length > 0) {
-          const dDesc = drawingIds.map((id) => {
-            const d = board.drawings.get(id);
-            return d ? `"${d.title}" (${d.id})` : id;
-          });
-          lines.push(`Annotated drawing(s): ${dDesc.join(", ")}`);
-        }
-        if (targets.length > 0) {
-          lines.push(`Board elements touched/referenced by annotations: ${targets.join(", ")}`);
-        }
-        if (summary.length > 0) {
-          lines.push(`Annotation strokes/marks:
-- ${summary.join("\n- ")}`);
-        }
-        if (png) {
-          lines.push(
-            "Inspect the attached annotated screenshot closely (look for colored freehand circles, cross-outs, arrows, sketches, or handwritten notes), briefly acknowledge what you see, and revise the board accordingly. (The user's temporary markup clears automatically when you draw.)"
-          );
-        }
-        pushInbox({
-          text: lines.join("\n\n"),
-          source: "annotate",
-          image: png ? { data: png, mimeType: "image/png" } : null
-        });
+          return;
+        case "viewport":
+          updateViewport(msg);
+          return;
+        case "user_board":
+          board.userElements = Array.isArray(msg.elements) ? msg.elements : [];
+          board.userSummary = Array.isArray(msg.summary) ? msg.summary : [];
+          for (const m of msg.moved || []) board.pin(m.id, m.x, m.y);
+          return;
+        case "user_annotation":
+          handleUserAnnotation(msg);
+          return;
       }
     },
     onClientChange(count) {
@@ -10018,104 +10006,145 @@ ${planExcerpt}`] : [],
         if (hub.connected || !S2.sessionActive) return;
         S2.sessionActive = false;
         S2.closedReason = "closed";
-        const entry = { who: "user", text: "(closed whiteboard)", at: Date.now() };
-        transcript.push(entry);
+        transcript.push({ who: "user", text: "(closed whiteboard)", at: Date.now() });
         metrics.onUserMessage({ text: "(closed whiteboard)", source: "tab" });
         pushMetrics();
         S2.cutIn = true;
         pushInbox({ text: "(closed whiteboard)", source: "tab", closed: true });
         hub.interruptPending();
       };
-      if (closeGraceMs === 0) fire();
-      else S2.closeTimer = setTimeout(fire, closeGraceMs);
+      if (env.closeGraceMs === 0) fire();
+      else S2.closeTimer = setTimeout(fire, env.closeGraceMs);
     }
   };
-  function focusHost() {
-    if (process.env.WHITEBOARD_NO_OPEN || process.platform !== "darwin") return;
-    const bundle = process.env.__CFBundleIdentifier;
-    const termProgram = process.env.TERM_PROGRAM || "";
-    const appMap = {
-      Apple_Terminal: "Terminal",
-      "iTerm.app": "iTerm",
-      vscode: "Visual Studio Code",
-      WezTerm: "WezTerm",
-      ghostty: "Ghostty"
-    };
-    const app = appMap[termProgram];
-    const args = bundle ? ["-b", bundle] : app ? ["-a", app] : null;
-    if (!args) return;
-    try {
-      const child = spawn("open", args, { stdio: "ignore", detached: true });
-      child.on("error", () => {
-      });
-      child.unref();
-    } catch {
+  return {
+    S: S2,
+    env,
+    board,
+    hub,
+    metrics,
+    inbox,
+    transcript,
+    log: log2,
+    workDir,
+    updateViewport,
+    pushInbox,
+    pushMetrics,
+    clearCloseTimer,
+    drainStopItems,
+    consumeStop,
+    stopMessage,
+    noPageHint
+  };
+}
+
+// src/server/images.ts
+import fs5 from "node:fs";
+import path7 from "node:path";
+import crypto3 from "node:crypto";
+var EXT_MIME = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+  ".webp": "image/webp"
+};
+function sniffImageMime(buf) {
+  if (buf[0] === 137 && buf[1] === 80) return "image/png";
+  if (buf[0] === 255 && buf[1] === 216) return "image/jpeg";
+  if (buf.subarray(0, 3).toString() === "GIF") return "image/gif";
+  if (/<svg/i.test(buf.subarray(0, 500).toString())) return "image/svg+xml";
+  throw new Error("That file doesn't look like an image.");
+}
+function readImageDimensions(buf, mime) {
+  if (mime === "image/png") return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
+  if (mime === "image/gif") return { w: buf.readUInt16LE(6), h: buf.readUInt16LE(8) };
+  if (mime === "image/jpeg") {
+    for (let i = 2; i < buf.length - 9; ) {
+      if (buf[i] !== 255) break;
+      const marker = buf[i + 1];
+      const len = buf.readUInt16BE(i + 2);
+      if (marker >= 192 && marker <= 207 && ![196, 200, 204].includes(marker)) {
+        return { h: buf.readUInt16BE(i + 5), w: buf.readUInt16BE(i + 7) };
+      }
+      i += 2 + len;
     }
+  } else if (mime === "image/svg+xml") {
+    const vb = /viewBox="[\d.\s-]*?([\d.]+)\s+([\d.]+)"/.exec(buf.toString());
+    if (vb) return { w: +vb[1], h: +vb[2] };
   }
-  function openBrowser(url) {
-    if (process.env.WHITEBOARD_NO_OPEN) return false;
-    const [cmd, args] = process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]];
-    try {
-      const child = spawn(cmd, args, { stdio: "ignore", detached: true });
-      child.on("error", () => {
-      });
-      child.unref();
-      return true;
-    } catch {
-      return false;
-    }
+  return { w: 0, h: 0 };
+}
+async function loadImage(src, baseDir) {
+  let buf;
+  let mime;
+  if (/^data:/.test(src)) {
+    const m = /^data:([^;,]+)((?:;[^;,]*)*),(.*)$/s.exec(src);
+    if (!m) throw new Error("Bad data: URL.");
+    mime = m[1];
+    buf = /;base64/i.test(m[2]) ? Buffer.from(m[3], "base64") : Buffer.from(decodeURIComponent(m[3]));
+  } else if (/^https?:\/\//.test(src)) {
+    const res = await fetch(src);
+    if (!res.ok) throw new Error(`Could not download the image (${res.status}).`);
+    mime = (res.headers.get("content-type") || "").split(";")[0];
+    buf = Buffer.from(await res.arrayBuffer());
+  } else {
+    const p = path7.resolve(baseDir, src.replace(/^~(?=\/)/, process.env.HOME || "~"));
+    buf = fs5.readFileSync(p);
+    mime = EXT_MIME[path7.extname(p).toLowerCase()];
   }
+  if (buf.length > 4 * 1024 * 1024) throw new Error("That image is over 4 MB; use a smaller one.");
+  if (!mime || !mime.startsWith("image/")) mime = sniffImageMime(buf);
+  const { w, h } = readImageDimensions(buf, mime);
+  const id = crypto3.createHash("sha1").update(buf).digest("hex");
+  return { id, mimeType: mime, dataURL: `data:${mime};base64,${buf.toString("base64")}`, aspect: w && h ? w / h : 1 };
+}
+
+// src/server/zod.ts
+var z2 = globalThis.__wbZod;
+
+// src/server/tools.ts
+var DRAW_TOOLS2 = /* @__PURE__ */ new Set([
+  "new_drawing",
+  "switch_drawing",
+  "focus_view",
+  "add_component",
+  "draw",
+  "draw_raw",
+  "connect",
+  "group",
+  "annotate",
+  "update",
+  "style",
+  "move",
+  "mark",
+  "remove",
+  "highlight",
+  "set_direction",
+  "clear_board"
+]);
+function toolDetail(name, a = {}) {
+  if (name === "say") return String(a.text || "").slice(0, 50);
+  if (name === "connect") return `${String(a.from || "")}->${String(a.to || "")}`;
+  if (name === "draw") return a.id ? `${String(a.type)}:${String(a.id)}` : String(a.type || "");
+  if (name === "open_board") return String(a.title || (a.fresh ? "fresh" : ""));
+  if (name === "new_drawing") return String(a.title || a.id || "");
+  if (name === "switch_drawing") return String(a.id || "");
+  if (name === "group") return String(a.label || a.id || "");
+  if (name === "annotate") return String(a.target || "");
+  if (name === "mark") return `${String(a.target || "")}:${String(a.mark || "")}`;
+  if (name === "style" || name === "highlight") return Array.isArray(a.ids) ? a.ids.join(",") : "";
+  if (name === "focus_view") return Array.isArray(a.ids) ? a.ids.join(",") : String(a.drawing || "active");
+  if (name === "set_direction") return a.root ? `${String(a.direction || "TB")}:${String(a.root)}` : String(a.direction || "");
+  return String(a.id || a.target || "");
+}
+function registerWhiteboardTools(server, ctx) {
+  const { S: S2, env, board, hub, metrics, inbox, transcript } = ctx;
+  const defs = /* @__PURE__ */ new Map();
+  let currentBreakdown = null;
   const text = (t) => ({ content: [{ type: "text", text: t }] });
   const fail = (t) => ({ content: [{ type: "text", text: t }], isError: true });
-  function noPageHint(res) {
-    return res.noPage ? ` (No board tab is open, so nothing was shown. Ask the user to open ${hub.url} or call open_board.)` : "";
-  }
-  const CUT_IN = " The user has started talking over you, so stop here and call listen() now to hear them.";
-  const CANCELLED_MSG = "The user cancelled the whiteboard session and returned to the chat without saving a plan. Do not call say(), finish_plan(), or listen(). Stop using whiteboard tools and respond briefly in the chat to continue normally.";
-  const CLOSED_MSG = "The user closed the whiteboard tab, so the whiteboard session has ended without saving a plan. Do not call say(), finish_plan(), listen(), or open_board() again unless the user asks. Stop using whiteboard tools and reply briefly in the chat to continue normally.";
-  function consumeStop() {
-    if (inbox.some((m) => m.cancel)) {
-      inbox.length = 0;
-      S2.cutIn = false;
-      return "cancel";
-    }
-    if (inbox.some((m) => m.closed)) {
-      inbox.length = 0;
-      S2.cutIn = false;
-      return "closed";
-    }
-    return null;
-  }
-  function stopMessage(kind) {
-    return kind === "cancel" ? CANCELLED_MSG : CLOSED_MSG;
-  }
-  async function drawStep(note, computeMs = 0) {
-    await hub.start();
-    const layoutT0 = Date.now();
-    const layout = board.layout();
-    const layoutMs = Date.now() - layoutT0;
-    const ackT0 = Date.now();
-    const res = await hub.request({ type: "step", layout }, 12e4);
-    const pageAckMs = Date.now() - ackT0;
-    if (res.viewport) updateViewport(res.viewport);
-    currentBreakdown = {
-      computeMs: computeMs + layoutMs,
-      layoutMs,
-      pageAckMs,
-      ...res.timing || {}
-    };
-    const stop = consumeStop();
-    if (stop) return text(stopMessage(stop));
-    const rep = board.viewportReport();
-    let spaceHint = "";
-    if (rep && rep.crowded && rep.elementCount >= 3) {
-      const fitPct = Math.round(rep.fitZoom * 100);
-      const advice = rep.tooWide ? 'Try set_direction("TB"), branching around a core box instead of a long chain, splitting details into new_drawing, or zooming in with focus_view.' : rep.tooTall ? "Try splitting deeper details into a side-by-side new_drawing, or zooming in on a section with focus_view." : "Try shorter labels, splitting details into a side-by-side new_drawing, or zooming in on a section with focus_view.";
-      spaceHint = `
-[Space note: Active drawing is ${rep.drawingW}\xD7${rep.drawingH} px vs ${rep.viewportW}\xD7${rep.viewportH} px viewport (fit zoom ${fitPct}%). ${advice}]`;
-    }
-    return text(`${note}${noPageHint(res)}${res.interrupted || S2.cutIn ? CUT_IN : ""}${spaceHint}`);
-  }
   function guard(fn2) {
     return async (args) => {
       try {
@@ -10125,116 +10154,101 @@ ${planExcerpt}`] : [],
       }
     };
   }
+  function reg(name, config, handler) {
+    const timedHandler = async (args) => {
+      if (DRAW_TOOLS2.has(name)) {
+        const stop = ctx.consumeStop();
+        if (stop) return text(ctx.stopMessage(stop));
+        if (!hub.connected && (S2.closedReason === "closed" || S2.closedReason === "cancel")) {
+          return text(ctx.stopMessage(S2.closedReason));
+        }
+        if (S2.cutIn || inbox.length > 0) {
+          return text("Stopped: the user cut in and is talking over you. Stop drawing and call listen() now to hear their correction.");
+        }
+      }
+      const handle = metrics.onToolStart(name, toolDetail(name, args));
+      currentBreakdown = null;
+      try {
+        return await handler(args);
+      } finally {
+        metrics.onToolEnd(handle, currentBreakdown);
+        currentBreakdown = null;
+        ctx.pushMetrics();
+      }
+    };
+    defs.set(name, { config, handler: timedHandler });
+  }
+  async function drawStep(note, computeMs = 0) {
+    await hub.start();
+    const layoutT0 = Date.now();
+    const layout = board.layout();
+    const layoutMs = Date.now() - layoutT0;
+    const ackT0 = Date.now();
+    const res = await hub.request({ type: "step", layout }, 12e4);
+    const pageAckMs = Date.now() - ackT0;
+    if (res.viewport) ctx.updateViewport(res.viewport);
+    currentBreakdown = {
+      computeMs: computeMs + layoutMs,
+      layoutMs,
+      pageAckMs,
+      ...res.timing || {}
+    };
+    const stop = ctx.consumeStop();
+    if (stop) return text(ctx.stopMessage(stop));
+    const rep = board.viewportReport();
+    let spaceHint = "";
+    if (rep && rep.crowded && rep.elementCount >= 3) {
+      const fitPct = Math.round(rep.fitZoom * 100);
+      const advice = rep.tooWide ? 'Try set_direction("TB"), branching around a core box instead of a long chain, splitting details into new_drawing, or zooming in with focus_view.' : rep.tooTall ? "Try splitting deeper details into a side-by-side new_drawing, or zooming in on a section with focus_view." : "Try shorter labels, splitting details into a side-by-side new_drawing, or zooming in on a section with focus_view.";
+      spaceHint = `
+[Space note: Active drawing is ${rep.drawingW}\xD7${rep.drawingH} px vs ${rep.viewportW}\xD7${rep.viewportH} px viewport (fit zoom ${fitPct}%). ${advice}]`;
+    }
+    return text(`${note}${ctx.noPageHint(res)}${res.interrupted || S2.cutIn ? CUT_IN_MSG : ""}${spaceHint}`);
+  }
   const kindList = Object.keys(KINDS).join(", ");
   const colorNames = Object.keys(COLORS).join(", ");
-  const color = z.string().describe(`A colour name (${colorNames}) or a hex like #1971c2`);
-  const look = z.object({
+  const color = z2.string().describe(`A colour name (${colorNames}) or a hex like #1971c2`);
+  const look = z2.object({
     color: color.optional().describe("Shorthand: sets the stroke and a matching light fill"),
     stroke_color: color.optional(),
-    background_color: z.string().optional().describe("Fill colour: a colour name, hex, or 'none'"),
-    fill: z.enum(["hachure", "cross-hatch", "solid", "zigzag"]).optional(),
-    stroke_width: z.union([z.enum(["thin", "bold", "extra"]), z.number()]).optional(),
-    stroke_style: z.enum(["solid", "dashed", "dotted"]).optional(),
-    sloppiness: z.enum(["architect", "artist", "cartoonist"]).optional().describe("architect = neat lines, cartoonist = very rough"),
-    edges: z.enum(["sharp", "round"]).optional(),
-    opacity: z.number().min(0).max(100).optional(),
-    font: z.enum(["hand", "normal", "heading", "code"]).optional(),
-    font_size: z.union([z.enum(["small", "medium", "large", "xl"]), z.number()]).optional(),
-    text_align: z.enum(["left", "center", "right"]).optional(),
+    background_color: z2.string().optional().describe("Fill colour: a colour name, hex, or 'none'"),
+    fill: z2.enum(["hachure", "cross-hatch", "solid", "zigzag"]).optional(),
+    stroke_width: z2.union([z2.enum(["thin", "bold", "extra"]), z2.number()]).optional(),
+    stroke_style: z2.enum(["solid", "dashed", "dotted"]).optional(),
+    sloppiness: z2.enum(["architect", "artist", "cartoonist"]).optional().describe("architect = neat lines, cartoonist = very rough"),
+    edges: z2.enum(["sharp", "round"]).optional(),
+    opacity: z2.number().min(0).max(100).optional(),
+    font: z2.enum(["hand", "normal", "heading", "code"]).optional(),
+    font_size: z2.union([z2.enum(["small", "medium", "large", "xl"]), z2.number()]).optional(),
+    text_align: z2.enum(["left", "center", "right"]).optional(),
     text_color: color.optional(),
-    start_arrowhead: z.enum(["none", "arrow", "bar", "dot", "circle", "circle_outline", "triangle", "triangle_outline", "diamond", "diamond_outline", "crowfoot_one", "crowfoot_many", "crowfoot_one_or_many"]).optional(),
-    end_arrowhead: z.enum(["none", "arrow", "bar", "dot", "circle", "circle_outline", "triangle", "triangle_outline", "diamond", "diamond_outline", "crowfoot_one", "crowfoot_many", "crowfoot_one_or_many"]).optional(),
-    link: z.string().optional().describe("A URL or internal drawing link like '#drawing:<drawing_id>' to navigate to another drawing when clicked"),
-    locked: z.boolean().optional()
+    start_arrowhead: z2.enum(["none", "arrow", "bar", "dot", "circle", "circle_outline", "triangle", "triangle_outline", "diamond", "diamond_outline", "crowfoot_one", "crowfoot_many", "crowfoot_one_or_many"]).optional(),
+    end_arrowhead: z2.enum(["none", "arrow", "bar", "dot", "circle", "circle_outline", "triangle", "triangle_outline", "diamond", "diamond_outline", "crowfoot_one", "crowfoot_many", "crowfoot_one_or_many"]).optional(),
+    link: z2.string().optional().describe("A URL or internal drawing link like '#drawing:<drawing_id>' to navigate to another drawing when clicked"),
+    locked: z2.boolean().optional()
   }).optional().describe("Style, like the editor's properties panel. Only set what you want to change.");
-  const place = z.object({
-    relative_to: z.string().describe("Id of anything on the board: a box, item, group, note or arrow"),
-    side: z.enum(SIDES).optional().describe("below (default), above, left, right, inside (a group or box), or over (on top of it)"),
-    align: z.enum(["start", "center", "end"]).optional().describe("Line up with the anchor's left/top edge (start), centre, or right/bottom edge (end)"),
-    gap: z.number().optional().describe("Space between them in pixels (default about 16-20)")
+  const place = z2.object({
+    relative_to: z2.string().describe("Id of anything on the board: a box, item, group, note or arrow"),
+    side: z2.enum(SIDES).optional().describe("below (default), above, left, right, inside (a group or box), or over (on top of it)"),
+    align: z2.enum(["start", "center", "end"]).optional().describe("Line up with the anchor's left/top edge (start), centre, or right/bottom edge (end)"),
+    gap: z2.number().optional().describe("Space between them in pixels (default about 16-20)")
   }).optional().describe("Where to put it, relative to something already on the board. Things placed on a box's side move with that box.");
-  async function loadImage(src) {
-    let buf;
-    let mime;
-    if (/^data:/.test(src)) {
-      const m = /^data:([^;,]+)((?:;[^;,]*)*),(.*)$/s.exec(src);
-      if (!m) throw new Error("Bad data: URL.");
-      mime = m[1];
-      buf = /;base64/i.test(m[2]) ? Buffer.from(m[3], "base64") : Buffer.from(decodeURIComponent(m[3]));
-    } else if (/^https?:\/\//.test(src)) {
-      const res = await fetch(src);
-      if (!res.ok) throw new Error(`Could not download the image (${res.status}).`);
-      mime = (res.headers.get("content-type") || "").split(";")[0];
-      buf = Buffer.from(await res.arrayBuffer());
-    } else {
-      const p = path4.resolve(workDir(), src.replace(/^~(?=\/)/, process.env.HOME || "~"));
-      buf = fs4.readFileSync(p);
-      const ext = path4.extname(p).toLowerCase();
-      const mimeMap = {
-        ".png": "image/png",
-        ".jpg": "image/jpeg",
-        ".jpeg": "image/jpeg",
-        ".gif": "image/gif",
-        ".svg": "image/svg+xml",
-        ".webp": "image/webp"
-      };
-      mime = mimeMap[ext];
-    }
-    if (buf.length > 4 * 1024 * 1024) throw new Error("That image is over 4 MB; use a smaller one.");
-    if (!mime || !mime.startsWith("image/")) {
-      if (buf[0] === 137 && buf[1] === 80) mime = "image/png";
-      else if (buf[0] === 255 && buf[1] === 216) mime = "image/jpeg";
-      else if (buf.subarray(0, 3).toString() === "GIF") mime = "image/gif";
-      else if (/<svg/i.test(buf.subarray(0, 500).toString())) mime = "image/svg+xml";
-      else throw new Error("That file doesn't look like an image.");
-    }
-    let w = 0;
-    let h = 0;
-    if (mime === "image/png") {
-      w = buf.readUInt32BE(16);
-      h = buf.readUInt32BE(20);
-    } else if (mime === "image/gif") {
-      w = buf.readUInt16LE(6);
-      h = buf.readUInt16LE(8);
-    } else if (mime === "image/jpeg") {
-      for (let i = 2; i < buf.length - 9; ) {
-        if (buf[i] !== 255) break;
-        const marker = buf[i + 1];
-        const len = buf.readUInt16BE(i + 2);
-        if (marker >= 192 && marker <= 207 && ![196, 200, 204].includes(marker)) {
-          h = buf.readUInt16BE(i + 5);
-          w = buf.readUInt16BE(i + 7);
-          break;
-        }
-        i += 2 + len;
-      }
-    } else if (mime === "image/svg+xml") {
-      const t = buf.toString();
-      const vb = /viewBox="[\d.\s-]*?([\d.]+)\s+([\d.]+)"/.exec(t);
-      if (vb) {
-        w = +vb[1];
-        h = +vb[2];
-      }
-    }
-    const id = crypto3.createHash("sha1").update(buf).digest("hex");
-    return { id, mimeType: mime, dataURL: `data:${mime};base64,${buf.toString("base64")}`, aspect: w && h ? w / h : 1 };
-  }
   reg(
     "open_board",
     {
       description: "Start the whiteboard and open it in the user's browser. Call this once at the start of a whiteboard session.",
       inputSchema: {
-        title: z.string().optional().describe("Short title for the session, shown at the top of the page"),
-        fresh: z.boolean().optional().describe("Clear the board and the chat first (default false)"),
-        project_dir: z.string().optional().describe("Absolute path to the user's current project/workspace directory, used when saving the board and plan (defaults to the server's working directory)"),
-        mode: z.enum(["local", "cloud"]).optional().describe("Where to host the board: 'local' serves the local build on localhost, 'cloud' uses the cloud relay (skiss.dev or url). Omit to keep current/default mode."),
-        url: z.string().optional().describe("Custom cloud relay base URL when mode is 'cloud' (e.g. 'http://localhost:8080' or 'https://skiss.dev')")
+        title: z2.string().optional().describe("Short title for the session, shown at the top of the page"),
+        fresh: z2.boolean().optional().describe("Clear the board and the chat first (default false)"),
+        project_dir: z2.string().optional().describe("Absolute path to the user's current project/workspace directory, used when saving the board and plan (defaults to the server's working directory)"),
+        mode: z2.enum(["local", "cloud"]).optional().describe("Where to host the board: 'local' serves the local build on localhost, 'cloud' uses the cloud relay (skiss.dev or url). Omit to keep current/default mode."),
+        url: z2.string().optional().describe("Custom cloud relay base URL when mode is 'cloud' (e.g. 'http://localhost:8080' or 'https://skiss.dev')")
       }
     },
     guard(async ({ title: newTitle, fresh, project_dir, mode, url: cloudUrl }) => {
-      clearCloseTimer();
+      ctx.clearCloseTimer();
       S2.closedReason = null;
-      drainStopItems();
+      ctx.drainStopItems();
       const prevUrl = hub.url;
       const url = await hub.start({ retryRelay: Boolean(fresh) || !hub.connected, mode, url: cloudUrl });
       if (prevUrl && url && prevUrl !== url) S2.sessionActive = false;
@@ -10254,7 +10268,7 @@ ${planExcerpt}`] : [],
         S2.finishInstruction = null;
         S2.title = newTitle || "Whiteboard";
         board.defaultDrawingTitle = S2.title !== "Whiteboard" ? S2.title : "Overview";
-        metrics.reset({ title: S2.title, host: hostName, projectDir: workDir() });
+        metrics.reset({ title: S2.title, host: env.hostName, projectDir: ctx.workDir() });
         hub.broadcast({ type: "snapshot", ...S2.handlers.getSnapshot() });
       } else if (newTitle) {
         S2.title = newTitle;
@@ -10273,7 +10287,7 @@ ${planExcerpt}`] : [],
       if (hub.connected && !S2.viewport) {
         for (let i = 0; i < 6 && !S2.viewport; i++) await new Promise((r) => setTimeout(r, 50));
       }
-      const recent = listRecentBoards(workDir(), 3);
+      const recent = listRecentBoards(ctx.workDir(), 3);
       const recentHint = recent.length ? `
 Recent saved boards in whiteboard/: ${recent.map((b) => `"${b.title}"`).join(", ")} (the user can also click Resume on the board).` : "";
       const vpHint = S2.viewport ? `
@@ -10288,14 +10302,14 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
     "say",
     {
       description: "Say one short spoken sentence to the user, out loud in a natural voice (and as a caption in the board's chat). It returns as soon as you start speaking, so call the drawing tool for what you are saying right away: the pen draws while you talk, like at a real whiteboard. The next say() waits for this one to finish. Plain conversational text only: no markdown, no lists.",
-      inputSchema: { text: z.string().describe("What to say, as you would say it out loud") }
+      inputSchema: { text: z2.string().describe("What to say, as you would say it out loud") }
     },
     guard(async ({ text: t }) => {
       await hub.start();
-      const preStop = consumeStop();
-      if (preStop) return text(stopMessage(preStop));
+      const preStop = ctx.consumeStop();
+      if (preStop) return text(ctx.stopMessage(preStop));
       if (!hub.connected && (S2.closedReason === "closed" || S2.closedReason === "cancel")) {
-        return text(stopMessage(S2.closedReason));
+        return text(ctx.stopMessage(S2.closedReason));
       }
       if (S2.cutIn || inbox.length > 0) return text("Not said: the user cut in and is talking over you. Call listen() now to hear them.");
       const activeD = board.drawings.get(board.activeDrawing);
@@ -10309,11 +10323,11 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
       const ackT0 = Date.now();
       const res = await hub.request({ type: "say", entry }, 6e4);
       currentBreakdown = { pageAckMs: Date.now() - ackT0, ...res.timing || {} };
-      const postStop = consumeStop();
-      if (postStop) return text(stopMessage(postStop));
+      const postStop = ctx.consumeStop();
+      if (postStop) return text(ctx.stopMessage(postStop));
       if (res.interrupted || S2.cutIn) return text("The user cut in while you were talking. Call listen() now to hear them.");
-      if (inbox.length) return text(`Said.${noPageHint(res)} The user has sent a message meanwhile; call listen() to read it.`);
-      return text(`Saying it.${noPageHint(res)}`);
+      if (inbox.length) return text(`Said.${ctx.noPageHint(res)} The user has sent a message meanwhile; call listen() to read it.`);
+      return text(`Saying it.${ctx.noPageHint(res)}`);
     })
   );
   reg(
@@ -10321,24 +10335,24 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
     {
       description: "Wait for the user's next message (spoken with push-to-talk or typed in the board's chat box), hand-drawn board annotations (annotated screenshot + spatial summary + optional prompt), and any changes they drew on the board since the last listen(). Spoken messages come from speech-to-text, so read past small transcription errors. Blocks until they send something. Returns immediately if the user cancels or closes the whiteboard tab. Call it whenever it is the user's turn.",
       inputSchema: {
-        timeout_seconds: z.number().int().min(5).max(1800).optional().describe("Give up waiting after this long (default 600, or 120 in Antigravity)")
+        timeout_seconds: z2.number().int().min(5).max(1800).optional().describe("Give up waiting after this long (default 600, or 120 in Antigravity)")
       }
     },
-    guard(async ({ timeout_seconds = defaultListenTimeout }) => {
+    guard(async ({ timeout_seconds = env.defaultListenTimeout }) => {
       await hub.start();
-      const immediateStop = consumeStop();
+      const immediateStop = ctx.consumeStop();
       if (immediateStop) {
         metrics.onListenReturned({ waitedMs: 0, coalesceMs: 0, hadUserMsg: true });
-        return text(stopMessage(immediateStop));
+        return text(ctx.stopMessage(immediateStop));
       }
       if (!hub.connected && inbox.length === 0 && (S2.closedReason === "closed" || S2.closedReason === "cancel")) {
-        return text(stopMessage(S2.closedReason));
+        return text(ctx.stopMessage(S2.closedReason));
       }
       const hadPending = inbox.length > 0;
       let waitedMs = 0;
       if (!hadPending) {
         metrics.onListenWaiting();
-        pushMetrics();
+        ctx.pushMetrics();
         const waitT0 = Date.now();
         S2.listening = true;
         hub.broadcast({ type: "listening", on: true });
@@ -10376,9 +10390,7 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
       metrics.onListenReturned({ waitedMs, coalesceMs, hadUserMsg: msgs.length > 0 });
       for (const m of msgs) {
         if (m.image) images.push(m.image);
-        if (!m.finish) {
-          parts.push(m.source === "annotate" ? m.text : `User (${m.source || "typed"}): ${m.text}`);
-        }
+        if (!m.finish) parts.push(m.source === "annotate" ? m.text : `User (${m.source || "typed"}): ${m.text}`);
       }
       const finishMsg = msgs.find((m) => m.finish);
       if (finishMsg?.instruction) {
@@ -10409,9 +10421,7 @@ Wrap up the whiteboard now: say() a one-sentence closing remark, then call finis
       }
       if (!parts.length && images.length === 0) return text("No reply yet. The user may be thinking or away; call listen() again to keep waiting.");
       const content = [{ type: "text", text: parts.join("\n\n") }];
-      for (const img of images) {
-        content.push({ type: "image", data: img.data, mimeType: img.mimeType });
-      }
+      for (const img of images) content.push({ type: "image", data: img.data, mimeType: img.mimeType });
       return { content };
     })
   );
@@ -10420,10 +10430,10 @@ Wrap up the whiteboard now: say() a one-sentence closing remark, then call finis
     {
       description: "Create a new independent side-by-side drawing on the whiteboard (with its own title, layout direction, and coordinate space), switch to it, and optionally attach a clickable navigation link from an existing element.",
       inputSchema: {
-        title: z.string().describe("Short title for the new drawing (e.g. 'Auth flow' or 'Data model')"),
-        id: z.string().optional().describe("Optional short stable id (defaults to a slug of title)"),
-        direction: z.enum(["LR", "TB", "RL", "BT"]).optional().describe("Layout direction for this drawing (default LR)"),
-        link_from: z.string().optional().describe("Optional id of an existing element to attach a clickable '#drawing:<id>' jump link onto")
+        title: z2.string().describe("Short title for the new drawing (e.g. 'Auth flow' or 'Data model')"),
+        id: z2.string().optional().describe("Optional short stable id (defaults to a slug of title)"),
+        direction: z2.enum(["LR", "TB", "RL", "BT"]).optional().describe("Layout direction for this drawing (default LR)"),
+        link_from: z2.string().optional().describe("Optional id of an existing element to attach a clickable '#drawing:<id>' jump link onto")
       }
     },
     guard(async (args) => {
@@ -10442,9 +10452,9 @@ Wrap up the whiteboard now: say() a one-sentence closing remark, then call finis
     {
       description: "Switch the active drawing to an existing side-by-side drawing, optionally renaming it or panning the view to it.",
       inputSchema: {
-        id: z.string().describe("Id or title of the drawing to switch to"),
-        title: z.string().optional().describe("Optional new title for that drawing"),
-        focus: z.boolean().optional().describe("Pan/zoom the user's view to this drawing (default true)")
+        id: z2.string().describe("Id or title of the drawing to switch to"),
+        title: z2.string().optional().describe("Optional new title for that drawing"),
+        focus: z2.boolean().optional().describe("Pan/zoom the user's view to this drawing (default true)")
       }
     },
     guard(async ({ id, title, focus = true }) => {
@@ -10460,23 +10470,23 @@ Wrap up the whiteboard now: say() a one-sentence closing remark, then call finis
     {
       description: `Draw one box on the board, such as a service, database or client (and optionally wire it to existing boxes in the same step). Layout is automatic: it puts core boxes in the middle, routes arrows around each other and places notes beside their box. Kinds: ${kindList}. Re-using an id updates that box.`,
       inputSchema: {
-        id: z.string().describe("Short stable id, such as 'api' or 'orders-db'"),
-        label: z.string().describe("Text in the box. Keep it to a few words; use \\n for a second line"),
-        kind: z.enum(KIND_NAMES).optional().describe("Shape and color (default service)"),
-        near: z.string().optional().describe("Id of a component this one belongs next to, if it is not connected to anything yet"),
-        importance: z.enum(["core", "normal", "detail"]).optional().describe(
+        id: z2.string().describe("Short stable id, such as 'api' or 'orders-db'"),
+        label: z2.string().describe("Text in the box. Keep it to a few words; use \\n for a second line"),
+        kind: z2.enum(KIND_NAMES).optional().describe("Shape and color (default service)"),
+        near: z2.string().optional().describe("Id of a component this one belongs next to, if it is not connected to anything yet"),
+        importance: z2.enum(["core", "normal", "detail"]).optional().describe(
           "core: the one or two boxes the whole design hangs on; drawn bigger and kept in the middle. detail: a minor helper, drawn smaller. Default normal (an existing box keeps its importance)."
         ),
-        icon: z.string().optional().describe(`A small picture above the label: a name (${Object.keys(ICONS).slice(0, 24).join(", ")}, ...) or any emoji`),
+        icon: z2.string().optional().describe(`A small picture above the label: a name (${Object.keys(ICONS).slice(0, 24).join(", ")}, ...) or any emoji`),
         place: place.describe("Pin this box at a spot relative to another thing instead of letting the layout choose"),
         look,
-        drawing: z.string().optional().describe("Optional drawing id (defaults to the active drawing)"),
-        connections: z.array(
-          z.object({
-            from: z.string().optional().describe("Source id (omit to connect FROM this new component)"),
-            to: z.string().optional().describe("Target id (omit to connect TO this new component)"),
-            label: z.string().optional().describe("A word or two on the arrow"),
-            style: z.enum(["solid", "dashed"]).optional(),
+        drawing: z2.string().optional().describe("Optional drawing id (defaults to the active drawing)"),
+        connections: z2.array(
+          z2.object({
+            from: z2.string().optional().describe("Source id (omit to connect FROM this new component)"),
+            to: z2.string().optional().describe("Target id (omit to connect TO this new component)"),
+            label: z2.string().optional().describe("A word or two on the arrow"),
+            style: z2.enum(["solid", "dashed"]).optional(),
             look
           })
         ).optional().describe("Connect this component in the same draw step so it lands directly in its final position without jumping (pass 'to' for an arrow from this box, or 'from' for an arrow into this box)")
@@ -10494,23 +10504,23 @@ Wrap up the whiteboard now: say() a one-sentence closing remark, then call finis
     {
       description: "Draw anything else you would draw on a whiteboard, placed where you say: text (a heading, a label, a sentence), list (bullet points, e.g. the events a box handles, under that box), sticky (a sticky note), rectangle / ellipse / diamond (a plain shape, optionally with text inside), icon (a little picture: user, cloud, database, lock, ...), line / arrow (a free line or arrow from points), freedraw (a pencil stroke from points), or image (a picture from a file path or URL). Use place to put it below/above/left/right of, inside, or over anything already on the board. Re-using an id redraws that item. Everything you draw can be connected, grouped, marked, moved, styled and erased by id.",
       inputSchema: {
-        type: z.enum(ITEM_TYPES).describe("What to draw"),
-        id: z.string().optional().describe("Short stable id; made up from the text if left out"),
-        text: z.string().optional().describe("The text: for text and sticky, the words; for shapes, the label inside; for icon, a caption under it"),
-        title: z.string().optional().describe("For a list: a heading line above the bullets"),
-        items: z.array(z.string()).optional().describe("For a list: one entry per bullet"),
-        icon: z.string().optional().describe("For icon (or a picture inside a shape): a name like user, cloud, database, server, lock, phone, or any emoji"),
-        points: z.array(z.array(z.number())).optional().describe("For line, arrow, freedraw: [x, y] points in pixels, relative to each other (e.g. [[0,0],[120,0],[120,60]])"),
-        width: z.number().optional().describe("Size in pixels, for shapes, images or a straight line (optional)"),
-        height: z.number().optional(),
-        src: z.string().optional().describe("For image: a local file path, an http(s) URL or a data: URL"),
+        type: z2.enum(ITEM_TYPES).describe("What to draw"),
+        id: z2.string().optional().describe("Short stable id; made up from the text if left out"),
+        text: z2.string().optional().describe("The text: for text and sticky, the words; for shapes, the label inside; for icon, a caption under it"),
+        title: z2.string().optional().describe("For a list: a heading line above the bullets"),
+        items: z2.array(z2.string()).optional().describe("For a list: one entry per bullet"),
+        icon: z2.string().optional().describe("For icon (or a picture inside a shape): a name like user, cloud, database, server, lock, phone, or any emoji"),
+        points: z2.array(z2.array(z2.number())).optional().describe("For line, arrow, freedraw: [x, y] points in pixels, relative to each other (e.g. [[0,0],[120,0],[120,60]])"),
+        width: z2.number().optional().describe("Size in pixels, for shapes, images or a straight line (optional)"),
+        height: z2.number().optional(),
+        src: z2.string().optional().describe("For image: a local file path, an http(s) URL or a data: URL"),
         place,
         look,
-        drawing: z.string().optional().describe("Optional drawing id (defaults to the active drawing or anchor's drawing)")
+        drawing: z2.string().optional().describe("Optional drawing id (defaults to the active drawing or anchor's drawing)")
       }
     },
     guard(async (args) => {
-      const file = args.type === "image" && args.src ? await loadImage(args.src) : null;
+      const file = args.type === "image" && args.src ? await loadImage(args.src, ctx.workDir()) : null;
       const { id, existed, renamedFrom } = board.drawItem(args, () => file);
       const renameHint = renamedFrom ? ` (scoped from "${renamedFrom}" to avoid colliding with another drawing)` : "";
       return drawStep(`${existed ? "Redrew" : "Drew"} ${args.type} ${id}${renameHint}.`);
@@ -10521,10 +10531,10 @@ Wrap up the whiteboard now: say() a one-sentence closing remark, then call finis
     {
       description: "Fallback for anything the other tools can't express: add raw Excalidraw elements (rectangle, ellipse, diamond, text, arrow, line, freedraw, frame) with exact coordinates, relative to the top-left corner of relative_to (or absolute if left out). Each element is an Excalidraw element skeleton, e.g. {type:'rectangle', x:0, y:0, width:120, height:60, strokeColor:'#1971c2', backgroundColor:'#a5d8ff', label:{text:'Hi'}} or {type:'arrow', x:0, y:0, points:[[0,0],[100,40]]} or {type:'frame', children:[0,1], name:'Lane'} (children are indexes into this list). The whole set gets one id.",
       inputSchema: {
-        id: z.string().optional(),
-        elements: z.array(z.record(z.string(), z.any())).min(1),
-        relative_to: z.string().optional(),
-        drawing: z.string().optional().describe("Optional drawing id (defaults to the active drawing or anchor's drawing)")
+        id: z2.string().optional(),
+        elements: z2.array(z2.record(z2.string(), z2.any())).min(1),
+        relative_to: z2.string().optional(),
+        drawing: z2.string().optional().describe("Optional drawing id (defaults to the active drawing or anchor's drawing)")
       }
     },
     guard(async (args) => {
@@ -10537,10 +10547,10 @@ Wrap up the whiteboard now: say() a one-sentence closing remark, then call finis
     {
       description: "Draw an arrow from one thing to another (boxes, drawn items or notes).",
       inputSchema: {
-        from: z.string(),
-        to: z.string(),
-        label: z.string().optional().describe("A word or two on the arrow, such as 'HTTPS' or 'writes'"),
-        style: z.enum(["solid", "dashed"]).optional().describe("dashed for async, optional or proposed flows"),
+        from: z2.string(),
+        to: z2.string(),
+        label: z2.string().optional().describe("A word or two on the arrow, such as 'HTTPS' or 'writes'"),
+        style: z2.enum(["solid", "dashed"]).optional().describe("dashed for async, optional or proposed flows"),
         look: look.describe("Style: colour, arrowheads (e.g. start_arrowhead 'arrow' for two-way, crowfoot for data models), stroke")
       }
     },
@@ -10554,9 +10564,9 @@ Wrap up the whiteboard now: say() a one-sentence closing remark, then call finis
     {
       description: "Draw a labelled frame around related things, such as 'Region A', 'Browser', a swimlane or 'Write path'. Calling it again with the same id changes its members.",
       inputSchema: {
-        id: z.string().optional(),
-        label: z.string(),
-        members: z.array(z.string()).min(1).describe("Ids of boxes or drawn items inside the frame"),
+        id: z2.string().optional(),
+        label: z2.string(),
+        members: z2.array(z2.string()).min(1).describe("Ids of boxes or drawn items inside the frame"),
         look
       }
     },
@@ -10570,9 +10580,9 @@ Wrap up the whiteboard now: say() a one-sentence closing remark, then call finis
     {
       description: 'Stick a short note next to anything on the board: a tradeoff, an open question, or a number. One line, or a few bullet lines each starting with "- ". Without side it goes in the best free spot nearby; with side it goes exactly there.',
       inputSchema: {
-        target: z.string().describe("Id of the thing it is about"),
-        text: z.string().describe("One short sentence"),
-        side: z.enum(["below", "above", "left", "right"]).optional()
+        target: z2.string().describe("Id of the thing it is about"),
+        text: z2.string().describe("One short sentence"),
+        side: z2.enum(["below", "above", "left", "right"]).optional()
       }
     },
     guard(async (args) => {
@@ -10585,14 +10595,14 @@ Wrap up the whiteboard now: say() a one-sentence closing remark, then call finis
     {
       description: "Change the words, kind, importance or icon of something on the board (component, item, group, note or arrow id).",
       inputSchema: {
-        id: z.string(),
-        label: z.string().optional(),
-        text: z.string().optional(),
-        title: z.string().optional(),
-        items: z.array(z.string()).optional().describe("For a list: the new bullets"),
-        kind: z.enum(KIND_NAMES).optional(),
-        importance: z.enum(["core", "normal", "detail"]).optional().describe("For a component: core boxes are bigger and central, detail boxes smaller"),
-        icon: z.string().optional()
+        id: z2.string(),
+        label: z2.string().optional(),
+        text: z2.string().optional(),
+        title: z2.string().optional(),
+        items: z2.array(z2.string()).optional().describe("For a list: the new bullets"),
+        kind: z2.enum(KIND_NAMES).optional(),
+        importance: z2.enum(["core", "normal", "detail"]).optional().describe("For a component: core boxes are bigger and central, detail boxes smaller"),
+        icon: z2.string().optional()
       }
     },
     guard(async (args) => {
@@ -10605,9 +10615,9 @@ Wrap up the whiteboard now: say() a one-sentence closing remark, then call finis
     {
       description: "Restyle things already on the board, like the editor's properties panel: colours, fill, stroke width and style, sloppiness, sharp or round edges, opacity, font, font size, text alignment, arrowheads, link, lock. Also bring to front or send to back. Set a field to null to reset it.",
       inputSchema: {
-        ids: z.array(z.string()).min(1),
+        ids: z2.array(z2.string()).min(1),
         look,
-        layer: z.enum(["front", "back"]).optional().describe("Bring to front or send to back")
+        layer: z2.enum(["front", "back"]).optional().describe("Bring to front or send to back")
       }
     },
     guard(async ({ ids, look: lk, layer }) => {
@@ -10620,11 +10630,11 @@ Wrap up the whiteboard now: say() a one-sentence closing remark, then call finis
     {
       description: "Move something to a spot relative to something else: below, above, left or right of it, inside it, or over it, lined up at its start, centre or end. Use it to align things or rearrange the drawing the way the user asks. Things placed on a box's side move with that box.",
       inputSchema: {
-        id: z.string().describe("What to move"),
-        relative_to: z.string().describe("What to put it next to"),
-        side: z.enum(SIDES).optional(),
-        align: z.enum(["start", "center", "end"]).optional(),
-        gap: z.number().optional()
+        id: z2.string().describe("What to move"),
+        relative_to: z2.string().describe("What to put it next to"),
+        side: z2.enum(SIDES).optional(),
+        align: z2.enum(["start", "center", "end"]).optional(),
+        gap: z2.number().optional()
       }
     },
     guard(async (args) => {
@@ -10637,9 +10647,9 @@ Wrap up the whiteboard now: say() a one-sentence closing remark, then call finis
     {
       description: "Mark something already drawn, the way you'd mark a whiteboard: circle it, strike it through, cross it out, underline it, or put a check, star or question mark on it. 'clear' removes its marks.",
       inputSchema: {
-        target: z.string(),
-        mark: z.enum(["circle", "strike", "cross", "underline", "check", "star", "question", "clear"]),
-        color: z.string().optional()
+        target: z2.string(),
+        mark: z2.enum(["circle", "strike", "cross", "underline", "check", "star", "question", "clear"]),
+        color: z2.string().optional()
       }
     },
     guard(async (args) => {
@@ -10651,7 +10661,7 @@ Wrap up the whiteboard now: say() a one-sentence closing remark, then call finis
     "remove",
     {
       description: "Erase anything from the board (the eraser): a box, item, arrow, group, note or mark. Erasing a box also erases its arrows, notes and marks.",
-      inputSchema: { id: z.string() }
+      inputSchema: { id: z2.string() }
     },
     guard(async ({ id }) => {
       board.remove(id);
@@ -10662,7 +10672,7 @@ Wrap up the whiteboard now: say() a one-sentence closing remark, then call finis
     "highlight",
     {
       description: "Point at part of the board while you talk about it. Pass an empty list to clear.",
-      inputSchema: { ids: z.array(z.string()) }
+      inputSchema: { ids: z2.array(z2.string()) }
     },
     guard(async ({ ids }) => {
       board.highlights = new Set(ids.map((s) => board.resolve(s) || s.toLowerCase()));
@@ -10674,9 +10684,9 @@ Wrap up the whiteboard now: say() a one-sentence closing remark, then call finis
     {
       description: "Pan or zoom the user's viewport to frame specific components/items, a drawing, or 'all' drawings side by side. Use this to zoom in on a region while discussing it or step back to show the full picture.",
       inputSchema: {
-        ids: z.array(z.string()).optional().describe("Ids of components, items, groups, or notes to zoom into"),
-        drawing: z.string().optional().describe("Drawing id or title to frame, or 'all' to zoom out and show all side-by-side drawings"),
-        zoom: z.number().min(0.2).max(2).optional().describe("Optional explicit zoom level (e.g. 1.0 for 100%)")
+        ids: z2.array(z2.string()).optional().describe("Ids of components, items, groups, or notes to zoom into"),
+        drawing: z2.string().optional().describe("Drawing id or title to frame, or 'all' to zoom out and show all side-by-side drawings"),
+        zoom: z2.number().min(0.2).max(2).optional().describe("Optional explicit zoom level (e.g. 1.0 for 100%)")
       }
     },
     guard(async ({ ids, drawing, zoom }) => {
@@ -10684,11 +10694,11 @@ Wrap up the whiteboard now: say() a one-sentence closing remark, then call finis
       const layout = board.lastLayout || board.layout();
       if (drawing === "all") {
         const res2 = await hub.request({ type: "focus_view", all: true, zoom }, 3e4);
-        if (res2.viewport) updateViewport(res2.viewport);
-        const stop2 = consumeStop();
-        if (stop2) return text(stopMessage(stop2));
+        if (res2.viewport) ctx.updateViewport(res2.viewport);
+        const stop2 = ctx.consumeStop();
+        if (stop2) return text(ctx.stopMessage(stop2));
         const zoomPct2 = S2.viewport ? ` (${Math.round(S2.viewport.zoom * 100)}% zoom)` : "";
-        return text(`Zoomed out to show all drawings${zoomPct2}.${noPageHint(res2)}${res2.interrupted || S2.cutIn ? CUT_IN : ""}`);
+        return text(`Zoomed out to show all drawings${zoomPct2}.${ctx.noPageHint(res2)}${res2.interrupted || S2.cutIn ? CUT_IN_MSG : ""}`);
       }
       if (ids && ids.length > 0) {
         const rectById = /* @__PURE__ */ new Map();
@@ -10696,39 +10706,36 @@ Wrap up the whiteboard now: say() a one-sentence closing remark, then call finis
         for (const it2 of layout.items) rectById.set(it2.id, { x: it2.x, y: it2.y, w: it2.w, h: it2.h });
         for (const g of layout.groups) rectById.set(g.id, { x: g.x, y: g.y, w: g.w, h: g.h });
         for (const n of layout.notes) rectById.set(n.id, { x: n.x, y: n.y, w: n.w, h: n.h });
-        const matched = [];
-        for (const raw of ids) {
-          const resolved = board.resolve(raw, board.activeDrawing) || raw;
-          const r = rectById.get(resolved) || rectById.get(raw);
-          if (r) matched.push(r);
-        }
+        const matched = ids.map((raw) => rectById.get(board.resolve(raw, board.activeDrawing) || raw) || rectById.get(raw)).filter((r) => Boolean(r));
         if (!matched.length) {
           throw new Error(`None of [${ids.join(", ")}] matched anything on the board. Call read_board to see ids.`);
         }
         const minX = Math.min(...matched.map((r) => r.x));
         const minY = Math.min(...matched.map((r) => r.y));
-        const maxX = Math.max(...matched.map((r) => r.x + r.w));
-        const maxY = Math.max(...matched.map((r) => r.y + r.h));
-        const bounds2 = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
-        const res2 = await hub.request({ type: "focus_view", bounds: bounds2, zoom, minZoom: 0.78, maxZoom: 1.15 }, 3e4);
-        if (res2.viewport) updateViewport(res2.viewport);
-        const stop2 = consumeStop();
-        if (stop2) return text(stopMessage(stop2));
+        const bounds = {
+          x: minX,
+          y: minY,
+          w: Math.max(...matched.map((r) => r.x + r.w)) - minX,
+          h: Math.max(...matched.map((r) => r.y + r.h)) - minY
+        };
+        const res2 = await hub.request({ type: "focus_view", bounds, zoom, minZoom: 0.78, maxZoom: 1.15 }, 3e4);
+        if (res2.viewport) ctx.updateViewport(res2.viewport);
+        const stop2 = ctx.consumeStop();
+        if (stop2) return text(ctx.stopMessage(stop2));
         const zoomPct2 = S2.viewport ? ` (${Math.round(S2.viewport.zoom * 100)}% zoom)` : "";
-        return text(`Focused view on ${ids.join(", ")}${zoomPct2}.${noPageHint(res2)}${res2.interrupted || S2.cutIn ? CUT_IN : ""}`);
+        return text(`Focused view on ${ids.join(", ")}${zoomPct2}.${ctx.noPageHint(res2)}${res2.interrupted || S2.cutIn ? CUT_IN_MSG : ""}`);
       }
       const targetDrawing = drawing ? board.resolveDrawing(drawing) : board.drawings.get(board.activeDrawing);
       const d = targetDrawing ? layout.drawings.find((x) => x.id === targetDrawing.id) : layout.drawings[0];
       if (!d || d.elementCount === 0) {
         throw new Error(drawing ? `Drawing "${drawing}" not found or empty.` : "Nothing on the board to focus on yet.");
       }
-      const bounds = { x: d.x, y: d.y, w: d.w, h: d.h };
-      const res = await hub.request({ type: "focus_view", bounds, zoom, minZoom: 0.78, maxZoom: 1 }, 3e4);
-      if (res.viewport) updateViewport(res.viewport);
-      const stop = consumeStop();
-      if (stop) return text(stopMessage(stop));
+      const res = await hub.request({ type: "focus_view", bounds: { x: d.x, y: d.y, w: d.w, h: d.h }, zoom, minZoom: 0.78, maxZoom: 1 }, 3e4);
+      if (res.viewport) ctx.updateViewport(res.viewport);
+      const stop = ctx.consumeStop();
+      if (stop) return text(ctx.stopMessage(stop));
       const zoomPct = S2.viewport ? ` (${Math.round(S2.viewport.zoom * 100)}% zoom)` : "";
-      return text(`Focused view on drawing "${d.title}"${zoomPct}.${noPageHint(res)}${res.interrupted || S2.cutIn ? CUT_IN : ""}`);
+      return text(`Focused view on drawing "${d.title}"${zoomPct}.${ctx.noPageHint(res)}${res.interrupted || S2.cutIn ? CUT_IN_MSG : ""}`);
     })
   );
   reg(
@@ -10736,10 +10743,10 @@ Wrap up the whiteboard now: say() a one-sentence closing remark, then call finis
     {
       description: "Re-lay out the active (or specified) drawing. direction: LR (left to right, default), TB (top to bottom), RL or BT. Give root to draw it as a tree: that box on top (for TB) and everything else hanging below it level by level, evenly spaced, whichever way the arrows point. Pass root: '' to go back to a flow. Use reset_positions when the user asks to redraw or tidy up, so boxes you or they moved by hand rejoin the layout.",
       inputSchema: {
-        direction: z.enum(["LR", "TB", "RL", "BT"]).optional(),
-        root: z.string().optional().describe("Id of the box at the top of the tree; '' to stop drawing it as a tree"),
-        reset_positions: z.boolean().optional().describe("Forget manual placements and drags so the layout places everything afresh"),
-        drawing: z.string().optional().describe("Optional drawing id (defaults to the active drawing)")
+        direction: z2.enum(["LR", "TB", "RL", "BT"]).optional(),
+        root: z2.string().optional().describe("Id of the box at the top of the tree; '' to stop drawing it as a tree"),
+        reset_positions: z2.boolean().optional().describe("Forget manual placements and drags so the layout places everything afresh"),
+        drawing: z2.string().optional().describe("Optional drawing id (defaults to the active drawing)")
       }
     },
     guard(async (args) => {
@@ -10763,7 +10770,7 @@ ${board.summary(S2.viewedDrawing)}`);
     {
       description: "Wipe the assistant's drawing from the board (or only a specific drawing if 'drawing' is given). The user's own drawing stays. Only do this if the user asks.",
       inputSchema: {
-        drawing: z.string().optional().describe("Optional drawing id to clear (omit to clear the entire board)")
+        drawing: z2.string().optional().describe("Optional drawing id to clear (omit to clear the entire board)")
       }
     },
     guard(async ({ drawing }) => {
@@ -10780,49 +10787,6 @@ ${board.summary(S2.viewedDrawing)}`);
       return drawStep("Board cleared.");
     })
   );
-  async function saveBoard(p, plan, projectDir) {
-    await hub.start();
-    const res = await hub.request({ type: "export" }, 3e4);
-    if (res.noPage || res.timeout || !res.scene) throw new Error("The board tab is not open, so there is nothing to export. Ask the user to open " + hub.url);
-    const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    const base = path4.resolve(workDir(projectDir), p || path4.join("whiteboard", `board-${stamp}`));
-    fs4.mkdirSync(path4.dirname(base), { recursive: true });
-    const files = {
-      excalidraw: `${base}.excalidraw`,
-      transcript: `${base}-transcript.md`,
-      state: `${base}-state.json`
-    };
-    fs4.writeFileSync(files.excalidraw, JSON.stringify(res.scene, null, 2));
-    fs4.writeFileSync(files.state, JSON.stringify({ ...board.exportState(), title: S2.title }, null, 2));
-    if (res.png) {
-      files.png = `${base}.png`;
-      fs4.writeFileSync(files.png, Buffer.from(res.png, "base64"));
-    }
-    const md = transcript.map((t) => `**${t.who === "user" ? "You" : hostName}:** ${t.text}`).join("\n\n");
-    fs4.writeFileSync(files.transcript, `# Whiteboard session
-
-${md}
-`);
-    if (plan) {
-      files.plan = `${base}-plan.md`;
-      const rel = (f) => path4.relative(path4.dirname(files.plan), f);
-      const links = [
-        files.png ? `![Board](${rel(files.png)})` : null,
-        `Board: [${path4.basename(files.excalidraw)}](${rel(files.excalidraw)}) (open at excalidraw.com) \xB7 Transcript: [${path4.basename(files.transcript)}](${rel(files.transcript)})`
-      ].filter((x) => x !== null).join("\n\n");
-      fs4.writeFileSync(files.plan, `${plan.trim()}
-
----
-
-${links}
-`);
-    }
-    if (metrics.events.length > 0) {
-      files.metrics = `${base}-metrics.json`;
-      fs4.writeFileSync(files.metrics, JSON.stringify(metrics.snapshot(), null, 2));
-    }
-    return files;
-  }
   reg(
     "get_metrics",
     {
@@ -10836,12 +10800,21 @@ ${links}
     {
       description: "Save the board as an .excalidraw file and a PNG, plus the chat transcript as Markdown, without ending the session.",
       inputSchema: {
-        path: z.string().optional().describe("File path without extension (default: whiteboard/board-<timestamp> in the current project)"),
-        project_dir: z.string().optional().describe("Project directory to save into (defaults to open_board's project_dir or the server's working directory)")
+        path: z2.string().optional().describe("File path without extension (default: whiteboard/board-<timestamp> in the current project)"),
+        project_dir: z2.string().optional().describe("Project directory to save into (defaults to open_board's project_dir or the server's working directory)")
       }
     },
     guard(async ({ path: p, project_dir }) => {
-      const files = await saveBoard(p, void 0, project_dir);
+      const files = await saveBoardFiles({
+        hub,
+        board,
+        transcript,
+        metrics,
+        title: S2.title || "Whiteboard",
+        hostName: env.hostName,
+        baseDir: ctx.workDir(project_dir),
+        targetPath: p
+      });
       return text(`Saved:
 ${Object.values(files).join("\n")}
 
@@ -10854,17 +10827,26 @@ ${board.summary()}`);
     {
       description: "End the whiteboard session and hand the plan back to this conversation. Saves the board (.excalidraw, .png), the transcript, and your plan as Markdown, closes the board (or shows a done screen) and brings the user back to this conversation. Call it when the user says they are done or presses Done on the board.",
       inputSchema: {
-        plan: z.string().describe(
+        plan: z2.string().describe(
           "The full plan in Markdown: # title, ## Goal, ## Components (and how they connect), ## Decisions (each with the options considered and why one won), ## Open questions, ## Next steps (concrete build steps in order)."
         ),
-        project_dir: z.string().optional().describe("Project directory to save into (defaults to open_board's project_dir or the server's working directory)")
+        project_dir: z2.string().optional().describe("Project directory to save into (defaults to open_board's project_dir or the server's working directory)")
       }
     },
     guard(async ({ plan, project_dir }) => {
-      const files = await saveBoard(void 0, plan, project_dir);
+      const files = await saveBoardFiles({
+        hub,
+        board,
+        transcript,
+        metrics,
+        title: S2.title || "Whiteboard",
+        hostName: env.hostName,
+        baseDir: ctx.workDir(project_dir),
+        plan
+      });
       const handoffInstruction = S2.finishInstruction;
       S2.finishInstruction = null;
-      clearCloseTimer();
+      ctx.clearCloseTimer();
       S2.sessionActive = false;
       S2.closedReason = "finished";
       hub.broadcast({ type: "plan", plan, files });
@@ -10882,33 +10864,44 @@ ${board.summary()}`
       );
     })
   );
-  if (!singleTool) {
+  const tools = [];
+  if (!env.singleTool) {
     for (const [name, def] of defs) {
       tools.push(server.registerTool(name, def.config, def.handler));
     }
-  } else {
-    const actionNames = [...defs.keys()];
-    tools.push(
-      server.registerTool(
-        "whiteboard",
-        {
-          description: "Shared Excalidraw whiteboard tool. Pass action and optional params object.\nActions and params:\n- open_board: { title?, fresh?, project_dir?, mode?, url? } (mode: local|cloud)\n- new_drawing: { title, id?, direction?, link_from? }\n- switch_drawing: { id, title?, focus? }\n- focus_view: { ids?, drawing?, zoom? }\n- say: { text }\n- listen: { timeout_seconds? }\n- add_component: { id, label, kind?, near?, importance?, icon?, place?, look?, drawing?, connections?: [{ from?, to?, label?, style?, look? }] } (kinds: service, database, queue, cache, client, storage, external, generic, decision; importance: core|normal|detail; pass connections to draw + wire in one step)\n- draw: { type, id?, text?, title?, items?, icon?, points?, width?, height?, src?, place?, look?, drawing? } (types: text, list, sticky, rectangle, ellipse, diamond, icon, line, arrow, freedraw, image)\n- draw_raw: { elements, id?, relative_to?, drawing? }\n- connect: { from, to, label?, style?, look? } (style: solid|dashed)\n- group: { label, members, id?, look? }\n- annotate: { target, text, side? }\n- update: { id, label?, text?, title?, items?, kind?, importance?, icon? }\n- style: { ids, look?, layer? }\n- move: { id, relative_to, side?, align?, gap? }\n- mark: { target, mark, color? } (circle|strike|cross|underline|check|star|question|clear)\n- remove: { id }\n- highlight: { ids }\n- set_direction: { direction?, root?, reset_positions?, drawing? } (LR|TB|RL|BT)\n- read_board: {}\n- clear_board: { drawing? }\n- save_board: { path?, project_dir? }\n- finish_plan: { plan, project_dir? }\n- get_metrics: {}",
-          inputSchema: {
-            action: z.enum(actionNames).describe("Whiteboard action to perform"),
-            params: z.record(z.string(), z.any()).optional().describe("Parameters for the action (omit or {} if none)")
-          }
-        },
-        guard(async ({ action, params }) => {
-          const def = defs.get(action);
-          if (!def) return fail(`Unknown action: ${action}`);
-          const parsed = z.object(def.config.inputSchema).safeParse(params || {});
-          if (!parsed.success) return fail(`Invalid params for ${action}: ${parsed.error.message}`);
-          return await def.handler(parsed.data);
-        })
-      )
-    );
+    return tools;
   }
+  const actionNames = [...defs.keys()];
+  tools.push(
+    server.registerTool(
+      "whiteboard",
+      {
+        description: "Shared Excalidraw whiteboard tool. Pass action and optional params object.\nActions and params:\n- open_board: { title?, fresh?, project_dir?, mode?, url? } (mode: local|cloud)\n- new_drawing: { title, id?, direction?, link_from? }\n- switch_drawing: { id, title?, focus? }\n- focus_view: { ids?, drawing?, zoom? }\n- say: { text }\n- listen: { timeout_seconds? }\n- add_component: { id, label, kind?, near?, importance?, icon?, place?, look?, drawing?, connections?: [{ from?, to?, label?, style?, look? }] } (kinds: service, database, queue, cache, client, storage, external, generic, decision; importance: core|normal|detail; pass connections to draw + wire in one step)\n- draw: { type, id?, text?, title?, items?, icon?, points?, width?, height?, src?, place?, look?, drawing? } (types: text, list, sticky, rectangle, ellipse, diamond, icon, line, arrow, freedraw, image)\n- draw_raw: { elements, id?, relative_to?, drawing? }\n- connect: { from, to, label?, style?, look? } (style: solid|dashed)\n- group: { label, members, id?, look? }\n- annotate: { target, text, side? }\n- update: { id, label?, text?, title?, items?, kind?, importance?, icon? }\n- style: { ids, look?, layer? }\n- move: { id, relative_to, side?, align?, gap? }\n- mark: { target, mark, color? } (circle|strike|cross|underline|check|star|question|clear)\n- remove: { id }\n- highlight: { ids }\n- set_direction: { direction?, root?, reset_positions?, drawing? } (LR|TB|RL|BT)\n- read_board: {}\n- clear_board: { drawing? }\n- save_board: { path?, project_dir? }\n- finish_plan: { plan, project_dir? }\n- get_metrics: {}",
+        inputSchema: {
+          action: z2.enum(actionNames).describe("Whiteboard action to perform"),
+          params: z2.record(z2.string(), z2.any()).optional().describe("Parameters for the action (omit or {} if none)")
+        }
+      },
+      guard(async ({ action, params }) => {
+        const def = defs.get(action);
+        if (!def) return fail(`Unknown action: ${action}`);
+        const parsed = z2.object(def.config.inputSchema).safeParse(params || {});
+        if (!parsed.success) return fail(`Invalid params for ${action}: ${parsed.error.message}`);
+        return await def.handler(parsed.data);
+      })
+    )
+  );
   return tools;
+}
+
+// src/server/index.ts
+var here = path8.dirname(fileURLToPath(import.meta.url));
+var webRoot = path8.resolve(process.env.WHITEBOARD_WEB_ROOT || path8.join(here, "web"));
+var log = (...a) => console.error("[whiteboard]", ...a);
+function install(server, S2) {
+  const env = detectHostEnv();
+  const ctx = createSessionContext(S2, env, webRoot, log);
+  return registerWhiteboardTools(server, ctx);
 }
 export {
   Board,
