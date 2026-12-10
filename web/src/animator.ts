@@ -271,7 +271,17 @@ export class Animator {
       return isTextEl(e) && Boolean(p && isTextEl(p) && e.text !== p.text);
     });
     if (moving.length || removed.length) {
-      await this.animate(450, (raw) => {
+      let maxDist = 0;
+      for (const e of moving) {
+        const p = prev.get(e.id)!;
+        maxDist = Math.max(maxDist, Math.hypot(e.x - p.x, e.y - p.y));
+      }
+      const phaseADuration = removed.length > 0
+        ? 320
+        : maxDist < 2
+          ? 120
+          : Math.round(Math.min(340, Math.max(160, maxDist * 1.1)));
+      await this.animate(phaseADuration, (raw) => {
         const t = ease(raw);
         for (const e of moving) {
           const p = prev.get(e.id)!;

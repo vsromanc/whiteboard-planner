@@ -401,6 +401,14 @@ export interface BoardMark {
   color?: string;
 }
 
+export interface InlineConnectionInput {
+  from?: string;
+  to?: string;
+  label?: string;
+  style?: EdgeStyle;
+  look?: Look;
+}
+
 export interface AddComponentInput {
   id?: string;
   label: string;
@@ -411,6 +419,7 @@ export interface AddComponentInput {
   look?: Look;
   place?: PlaceInput;
   drawing?: string;
+  connections?: InlineConnectionInput[];
 }
 
 export interface DrawItemInput {
@@ -832,7 +841,7 @@ export class Board {
     this.pinned.set(id, { x: Math.round(worldX - origin.x), y: Math.round(worldY - origin.y) });
   }
 
-  addComponent({ id: rawId, label, kind = "service", near, importance, icon, look, place, drawing }: AddComponentInput): { id: string; existed: boolean; drawing: string; renamedFrom?: string } {
+  addComponent({ id: rawId, label, kind = "service", near, importance, icon, look, place, drawing, connections }: AddComponentInput): { id: string; existed: boolean; drawing: string; renamedFrom?: string; connectedEdges?: string[] } {
     const placeAnchorId = place?.relative_to ? this.resolve(place.relative_to, this.activeDrawing) : null;
     const placeAnchorDrawing = placeAnchorId ? this.drawingOf(placeAnchorId) : null;
     const targetDrawing = drawing
@@ -875,7 +884,18 @@ export class Board {
       if (nr && this.drawingOf(nr) === targetDrawing.id) resolvedNear = nr;
     } else {
       const oldNear = old.near && this.drawingOf(old.near) === targetDrawing.id ? old.near : undefined;
-      resolvedNear = oldNear || prev;
+      if (oldNear) {
+        resolvedNear = oldNear;
+      } else if (prev) {
+        const prevComp = this.components.get(prev);
+        const prevConnected = [...this.edges.values()].some((e) => e.from === prev || e.to === prev);
+        const coreInDrawing = [...this.components.values()].find(
+          (c) => c.id !== id && (c.drawing || this.activeDrawing) === targetDrawing.id && c.importance === "core",
+        );
+        resolvedNear = prevComp && prevComp.importance !== "core" && prevConnected && coreInDrawing
+          ? coreInDrawing.id
+          : prev;
+      }
     }
     const resolvedImp: Importance = importance && IMPORTANCE[importance] ? importance : (old.importance || "normal");
     this.components.set(id, {
@@ -889,11 +909,29 @@ export class Board {
       place: place ? this.normPlace(place, targetDrawing.id) : old.place,
       drawing: targetDrawing.id,
     });
+    const connectedEdges: string[] = [];
+    if (connections?.length) {
+      for (const conn of connections) {
+        const from = conn.from || id;
+        const to = conn.to || id;
+        if (from === to) {
+          throw new Error("Each connection on add_component must specify either 'from' or 'to' pointing to another existing item on the board.");
+        }
+        const res = this.connect({ from, to, label: conn.label, style: conn.style, look: conn.look });
+        connectedEdges.push(res.id);
+      }
+    }
     if (!existed) {
       this.lastAdded = id;
       targetDrawing.lastAdded = id;
     }
-    return { id, existed, drawing: targetDrawing.id, ...(renamedFrom ? { renamedFrom } : {}) };
+    return {
+      id,
+      existed,
+      drawing: targetDrawing.id,
+      ...(renamedFrom ? { renamedFrom } : {}),
+      ...(connectedEdges.length ? { connectedEdges } : {}),
+    };
   }
 
   // Anything else you can draw on a whiteboard: text, a list, a sticky note,
@@ -1326,7 +1364,7 @@ export class Board {
         const s = natural(n);
         const same = s === "out" ? out : inn;
         const other = s === "out" ? inn : out;
-        this.sides.set(key, same - other >= 1 ? "flip" : "keep");
+        this.sides.set(key, same - other >= 3 ? "flip" : "keep");
       }
       for (const n of around) {
         if (this.sides.get(`${c}|${n}`) !== "flip") continue;
@@ -2341,6 +2379,10 @@ export class Board {
 
   layout(): BoardLayout {
     this.ensureMigrated();
+    const prevWorldCompPos = new Map<string, { x: number; y: number }>();
+    for (const c of this.lastLayout?.components || []) {
+      prevWorldCompPos.set(c.id, { x: c.x, y: c.y });
+    }
     this.drawingOrigins.clear();
 
     if (this.drawings.size === 0 && this.components.size === 0 && this.items.size === 0) {
@@ -2428,7 +2470,20 @@ export class Board {
           const minY = Math.min(...validBounds.map((r) => r.y));
           const maxX = Math.max(...validBounds.map((r) => r.x + r.w));
           const maxY = Math.max(...validBounds.map((r) => r.y + r.h));
-          frame = { x: minX - PAD_X, y: minY - PAD_TOP, w: maxX - minX + PAD_X * 2, h: maxY - minY + PAD_TOP + PAD_BOTTOM };
+          const hasPinned =
+            comps.some((c) => this.pinned.has(c.id)) ||
+            items.some((it) => this.pinned.has(it.id));
+          if (!hasPinned) {
+            const anchor =
+              local.components.find((c) => c.core && prevWorldCompPos.has(c.id)) ||
+              local.components.find((c) => prevWorldCompPos.has(c.id));
+            if (anchor) {
+              const prevPos = prevWorldCompPos.get(anchor.id)!;
+              dx = Math.round(prevPos.x - anchor.x);
+              dy = Math.round(prevPos.y - anchor.y);
+            }
+          }
+          frame = { x: minX - PAD_X + dx, y: minY - PAD_TOP + dy, w: maxX - minX + PAD_X * 2, h: maxY - minY + PAD_TOP + PAD_BOTTOM };
         } else {
           frame = { x: 0, y: 0, w: 460, h: 300 };
         }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { Excalidraw, exportToBlob, serializeAsJSON } from "@excalidraw/excalidraw";
-import type { BinaryFileData, DataURL, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
+import { CaptureUpdateAction, Excalidraw, exportToBlob, serializeAsJSON } from "@excalidraw/excalidraw";
+import type { AppState, BinaryFileData, DataURL, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { ExcalidrawElement, FileId } from "@excalidraw/excalidraw/element/types";
 import "@excalidraw/excalidraw/index.css";
 import type {
@@ -24,8 +24,16 @@ import type { SpeechRecognitionInstance } from "./env.js";
 import { Animator, MIN_READABLE_ZOOM, type PenPosition } from "./animator.js";
 import { buildSkeleton, toElements, isClaude } from "./scene.js";
 import { describeUserBoard } from "./describe.js";
+import {
+  ANNOTATE_COLORS,
+  DEFAULT_ANNOTATE_COLOR,
+  describeAnnotations,
+  selectElementsForAnnotationExport,
+  type AnnotateTool,
+} from "./annotate.js";
 import { Speaker, Mic, voiceApi, browserVoices, type PreparedSpeech } from "./voice.js";
 import { getSession } from "./session.js";
+import { FINISH_PRESETS, buildDefaultFinishPrompt, type FinishPresetId } from "./finish.js";
 
 const CLOUD = new Set(["elevenlabs", "openai", "deepgram"]);
 const NAMES: Record<string, string> = {
@@ -62,6 +70,7 @@ interface ChatMessage {
   shown: number;
   drawingId?: string;
   drawingTitle?: string;
+  isAnnotation?: boolean;
 }
 
 const escapeRegex = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -180,10 +189,9 @@ export default function App() {
   const [vstatus, setVstatus] = useState<VoiceStatus | null>(null);
   const [staleServer, setStaleServer] = useState(false); // page is newer than the board server
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<"general" | "timing">("general");
   const [metrics, setMetrics] = useState<MetricsSnapshot | null>(null);
-  const [metricsOpen, setMetricsOpen] = useState(false);
   const [metricsCopied, setMetricsCopied] = useState(false);
-  const [chatOpen, setChatOpen] = useState(() => localStorage.getItem("wb-chat") !== "0");
   const [elevenVoices, setElevenVoices] = useState<ElevenVoice[]>([]);
   const [keyDraft, setKeyDraft] = useState<Record<string, string>>({});
   const [keyMsg, setKeyMsg] = useState<Record<string, string>>({});
@@ -195,6 +203,9 @@ export default function App() {
   const [recording, setRecording] = useState(false);
   const [micError, setMicError] = useState("");
   const [finishing, setFinishing] = useState(false);
+  const [finishModalOpen, setFinishModalOpen] = useState(false);
+  const [finishInstruction, setFinishInstruction] = useState("");
+  const [finishPreset, setFinishPreset] = useState<FinishPresetId | null>("plan");
   const [interrupted, setInterrupted] = useState(false);
   const [plan, setPlan] = useState<PlanState | null>(null);
   const [planSent, setPlanSent] = useState(false);
@@ -211,6 +222,13 @@ export default function App() {
   const [navHistory, setNavHistory] = useState<string[]>([]);
   const [addingDrawing, setAddingDrawing] = useState(false);
   const [newDrawingDraft, setNewDrawingDraft] = useState("");
+  const [annotating, setAnnotating] = useState(false);
+  const [annotateTool, setAnnotateTool] = useState<AnnotateTool>("freedraw");
+  const [annotateColor, setAnnotateColor] = useState<string>(DEFAULT_ANNOTATE_COLOR);
+  const [annotatePrompt, setAnnotatePrompt] = useState("");
+  const [annotateCount, setAnnotateCount] = useState(0);
+  const [annotateSubmitting, setAnnotateSubmitting] = useState(false);
+  const [hasSubmittedAnnotations, setHasSubmittedAnnotations] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const boardRef = useRef<HTMLDivElement | null>(null);
@@ -226,6 +244,25 @@ export default function App() {
   const viewedDrawingRef = useRef<string | null>(null);
   viewedDrawingRef.current = viewedDrawingId;
   const navigateRef = useRef<(id: string | "all", opts?: { recordBack?: boolean; notifyServer?: boolean }) => void>(() => {});
+  const annotatingRef = useRef(false);
+  annotatingRef.current = annotating;
+  const annotatePromptRef = useRef("");
+  annotatePromptRef.current = annotatePrompt;
+  const annotateCountRef = useRef(0);
+  annotateCountRef.current = annotateCount;
+  const annotatePromptBaseRef = useRef("");
+  const annotateBaselineIdsRef = useRef<Set<string>>(new Set());
+  const submittedAnnotationIdsRef = useRef<Set<string>>(new Set());
+  const preAnnotateRef = useRef<{
+    activeTool: AppState["activeTool"];
+    currentItemStrokeColor: AppState["currentItemStrokeColor"];
+    currentItemStrokeWidth: AppState["currentItemStrokeWidth"];
+    currentItemStrokeStyle: AppState["currentItemStrokeStyle"];
+    currentItemOpacity: AppState["currentItemOpacity"];
+    currentItemRoughness: AppState["currentItemRoughness"];
+  } | null>(null);
+  const annotateInputRef = useRef<HTMLInputElement | null>(null);
+  const finishTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const speakerRef = useRef<Speaker | null>(null);
   if (!speakerRef.current) speakerRef.current = new Speaker();
   const micRef = useRef<Mic | null>(null);
@@ -317,6 +354,16 @@ export default function App() {
     if (animRef.current) animRef.current.speed = speed;
   }, [speed]);
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages]);
+  useEffect(() => {
+    if (!finishModalOpen) return;
+    const t = setTimeout(() => {
+      const el = finishTextareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }, 0);
+    return () => clearTimeout(t);
+  }, [finishModalOpen]);
 
   const send = (msg: ClientToServerMessage): void => {
     const ws = wsRef.current;
@@ -406,8 +453,9 @@ export default function App() {
 
   const syncLayoutDrawings = (layout: BoardLayout, resetOrigins = false): void => {
     const list = layout.drawings || [];
+    const framed = list.length > 1 || list.some((d) => d.explicit);
     const nextOrigins = new Map(list.map((d) => [d.id, { x: d.x, y: d.y }]));
-    if (!resetOrigins && prevOriginsRef.current.size > 0) {
+    if (!resetOrigins && framed && prevOriginsRef.current.size > 0) {
       const shiftPin = (id: string, dId?: string): void => {
         const pin = pinsRef.current.get(id);
         const key = dId || layout.activeDrawing;
@@ -519,6 +567,15 @@ export default function App() {
     send({ type: "interrupt" });
   };
 
+  const clearSubmittedAnnotations = useCallback((): void => {
+    const ids = submittedAnnotationIdsRef.current;
+    if (ids.size === 0 || !api) return;
+    const kept = api.getSceneElementsIncludingDeleted().filter((e) => !ids.has(e.id));
+    ids.clear();
+    api.updateScene({ elements: kept, captureUpdate: CaptureUpdateAction.NEVER });
+    setHasSubmittedAnnotations(false);
+  }, [api]);
+
   const enqueue = (job: () => Promise<void>): Promise<unknown> => {
     queueRef.current = queueRef.current.then(job).catch((err) => console.error(err));
     return queueRef.current;
@@ -547,6 +604,7 @@ export default function App() {
         if (!msg.transcript.length) {
           setPlan(null);
           setFinishing(false);
+          setFinishModalOpen(false);
           setPlanSent(false);
           setCancelled(false);
           setCancelledOverlay(false);
@@ -567,10 +625,12 @@ export default function App() {
           shown: t.text.length,
           drawingId: t.drawingId,
           drawingTitle: t.drawingTitle,
+          isAnnotation: t.isAnnotation,
         })));
         pinsRef.current = new Map();
         syncLayoutDrawings(msg.layout, true);
         void enqueue(async () => {
+          clearSubmittedAnnotations();
           if (anim && api) {
             const hasUser = api.getSceneElements().some((e) => !isClaude(e));
             if (!hasUser && msg.userElements?.length) {
@@ -620,6 +680,7 @@ export default function App() {
             send({ type: "ack", seq: msg.seq, interrupted: true });
             return;
           }
+          clearSubmittedAnnotations();
           const queueWaitMs = Math.round(performance.now() - enqAt);
           let fontsMs = 0;
           let animateMs = 0;
@@ -697,6 +758,7 @@ export default function App() {
             shown: msg.entry.text.length,
             drawingId: msg.entry.drawingId,
             drawingTitle: msg.entry.drawingTitle,
+            isAnnotation: msg.entry.isAnnotation,
           },
         ]);
         break;
@@ -716,6 +778,7 @@ export default function App() {
         break;
       case "plan":
         setFinishing(false);
+        setFinishModalOpen(false);
         setPlan({ plan: msg.plan, files: msg.files });
         setPlanSent(true);
         // The session is over: close the tab if the browser lets a page do
@@ -724,6 +787,7 @@ export default function App() {
         break;
       case "cancelled":
         setFinishing(false);
+        setFinishModalOpen(false);
         setCancelled(true);
         setCancelledOverlay(true);
         setTimeout(() => { try { window.close(); } catch { /* ignore */ } }, 1200);
@@ -789,7 +853,11 @@ export default function App() {
       case "export":
         if (!api) break;
         void enqueue(async () => {
-          const elements = api.getSceneElements();
+          const elements = api.getSceneElements().filter((e) => {
+            if (submittedAnnotationIdsRef.current.has(e.id)) return false;
+            if (annotatingRef.current && !isClaude(e) && !annotateBaselineIdsRef.current.has(e.id)) return false;
+            return true;
+          });
           const appState = api.getAppState();
           const files = api.getFiles();
           const scene = JSON.parse(serializeAsJSON(elements, appState, files, "local")) as unknown;
@@ -811,7 +879,7 @@ export default function App() {
         });
         break;
     }
-  }, [api]);
+  }, [api, clearSubmittedAnnotations]);
 
   // WebSocket with reconnect.
   useEffect(() => {
@@ -868,8 +936,17 @@ export default function App() {
 
   // Tell the server what the user drew, and which of Claude's boxes they moved.
   const onBoardChange = useCallback((elements: readonly ExcalidrawElement[]) => {
+    if (annotatingRef.current) {
+      clearTimeout(reportTimer.current);
+      const count = elements.filter(
+        (e) => !e.isDeleted && !isClaude(e) && !annotateBaselineIdsRef.current.has(e.id),
+      ).length;
+      setAnnotateCount(count);
+      return;
+    }
     clearTimeout(reportTimer.current);
     reportTimer.current = setTimeout(() => {
+      if (annotatingRef.current) return;
       const anim = animRef.current;
       if (!anim || anim.busy) return;
       const moved: MovedItem[] = [];
@@ -886,9 +963,16 @@ export default function App() {
           anim.live.set(el.id, el);
         }
       }
-      const user = elements.filter((e) => !isClaude(e) && !e.isDeleted);
+      const user = elements.filter(
+        (e) => !isClaude(e) && !e.isDeleted && !submittedAnnotationIdsRef.current.has(e.id),
+      );
       if (user.length > 0) setHasBoardContent(true);
-      send({ type: "user_board", elements: user, summary: describeUserBoard(elements), moved });
+      send({
+        type: "user_board",
+        elements: user,
+        summary: describeUserBoard(elements, submittedAnnotationIdsRef.current),
+        moved,
+      });
     }, 700);
   }, []);
 
@@ -912,6 +996,7 @@ export default function App() {
   };
 
   const userSaid = (text: string, source?: "voice" | "typed", timing: ClientTiming | null = null): void => {
+    clearSubmittedAnnotations();
     setStartDismissed(true);
     setResumeMenuOpen(false);
     send({ type: "user_message", text, ...(source ? { source } : {}), ...(timing ? { timing } : {}) });
@@ -934,7 +1019,14 @@ export default function App() {
         else interim += r[0].transcript;
       }
       b.interim = interim;
-      if (recRef.current === state) setDraft((b.finalText + interim).trim());
+      const spoken = (b.finalText + interim).trim();
+      if (recRef.current === state) {
+        if (annotatingRef.current) {
+          setAnnotatePrompt([annotatePromptBaseRef.current, spoken].filter(Boolean).join(" "));
+        } else {
+          setDraft(spoken);
+        }
+      }
     };
     rec.onerror = (ev) => {
       if (!sendWhenDone) return;
@@ -954,8 +1046,17 @@ export default function App() {
       setRecording(false);
       const text = (b.finalText + " " + b.interim).trim();
       const sttMs = b.releasedAt ? Date.now() - b.releasedAt : 0;
-      if (b.stopMode === "send" && text) userSaid(text, "voice", { mode: "browser", sttMs, totalInputMs: sttMs });
-      else if (b.stopMode === "cancel") setDraft("");
+      if (annotatingRef.current) {
+        if (b.stopMode === "send" && text) {
+          setAnnotatePrompt([annotatePromptBaseRef.current, text].filter(Boolean).join(" "));
+        } else if (b.stopMode === "cancel") {
+          setAnnotatePrompt(annotatePromptBaseRef.current);
+        }
+      } else if (b.stopMode === "send" && text) {
+        userSaid(text, "voice", { mode: "browser", sttMs, totalInputMs: sttMs });
+      } else if (b.stopMode === "cancel") {
+        setDraft("");
+      }
     };
     try { rec.start(); } catch { return null; }
     return b;
@@ -966,6 +1067,7 @@ export default function App() {
     setMicError("");
     setStartDismissed(true);
     setResumeMenuOpen(false);
+    if (annotatingRef.current) annotatePromptBaseRef.current = annotatePromptRef.current;
     // Talking over Claude interrupts it, like in a real conversation.
     cutIn();
     const mode = sttRef.current;
@@ -1026,7 +1128,11 @@ export default function App() {
       const previewText = st.preview ? (st.preview.finalText + " " + st.preview.interim).trim() : "";
       if (recRef.current === st) recRef.current = null;
       setRecording(false);
-      if (mode !== "send" || !rec || rec.seconds < 0.5) { setDraft(""); return; }
+      if (mode !== "send" || !rec || rec.seconds < 0.5) {
+        if (annotatingRef.current) setAnnotatePrompt(annotatePromptBaseRef.current);
+        else setDraft("");
+        return;
+      }
       setTranscribing(true);
       const sttT0 = Date.now();
       try {
@@ -1045,9 +1151,15 @@ export default function App() {
           audioSeconds: Number(rec.seconds.toFixed(2)),
           audioBytes: rec.wav?.size || 0,
         };
-        if (text) userSaid(text, "voice", timing);
-        else if (!st.auto && previewText) userSaid(previewText, "voice", timing);
-        else setDraft("");
+        if (annotatingRef.current) {
+          const finalSpoken = text || (!st.auto ? previewText : "");
+          if (finalSpoken) setAnnotatePrompt([annotatePromptBaseRef.current, finalSpoken].filter(Boolean).join(" "));
+          else setAnnotatePrompt(annotatePromptBaseRef.current);
+        } else {
+          if (text) userSaid(text, "voice", timing);
+          else if (!st.auto && previewText) userSaid(previewText, "voice", timing);
+          else setDraft("");
+        }
       } catch (err) {
         const sttMs = Date.now() - sttT0;
         const timing: ClientTiming = {
@@ -1060,7 +1172,15 @@ export default function App() {
           fallback: "browser",
         };
         const errMsg = err instanceof Error ? err.message : String(err);
-        if (previewText) {
+        if (annotatingRef.current) {
+          if (previewText) {
+            setAnnotatePrompt([annotatePromptBaseRef.current, previewText].filter(Boolean).join(" "));
+            setMicError(`${NAMES[st.provider]} didn't answer (${errMsg.slice(0, 80)}), so I used the browser's transcription.`);
+          } else {
+            setAnnotatePrompt(annotatePromptBaseRef.current);
+            setMicError(`${NAMES[st.provider]} couldn't transcribe that: ${errMsg.slice(0, 120)}`);
+          }
+        } else if (previewText) {
           userSaid(previewText, "voice", timing);
           setMicError(`${NAMES[st.provider]} didn't answer (${errMsg.slice(0, 80)}), so I used the browser's transcription.`);
         } else {
@@ -1073,11 +1193,172 @@ export default function App() {
     }, 300);
   };
 
+  // ---- annotate mode: hand-drawn markup + optional prompt ---------------
+  const getActiveAnnotationElements = (): ExcalidrawElement[] => {
+    if (!api) return [];
+    return api.getSceneElements().filter(
+      (e) => !e.isDeleted && !isClaude(e) && !annotateBaselineIdsRef.current.has(e.id),
+    );
+  };
+
+  const restorePreAnnotateState = (): void => {
+    if (api && preAnnotateRef.current) {
+      const prev = preAnnotateRef.current;
+      api.updateScene({
+        appState: {
+          currentItemStrokeColor: prev.currentItemStrokeColor,
+          currentItemStrokeWidth: prev.currentItemStrokeWidth,
+          currentItemStrokeStyle: prev.currentItemStrokeStyle,
+          currentItemOpacity: prev.currentItemOpacity,
+          currentItemRoughness: prev.currentItemRoughness,
+        },
+        captureUpdate: CaptureUpdateAction.NEVER,
+      });
+      if (prev.activeTool.type !== "custom" && prev.activeTool.type !== "image") {
+        api.setActiveTool({ type: prev.activeTool.type, locked: prev.activeTool.locked });
+      } else {
+        api.setActiveTool({ type: "selection" });
+      }
+    }
+    preAnnotateRef.current = null;
+    annotatingRef.current = false;
+    setAnnotating(false);
+  };
+
+  const enterAnnotateMode = (): void => {
+    if (!api || annotatingRef.current || finishing || finishModalOpen || cancelled || sessionEnded) return;
+    cutIn();
+    setStartDismissed(true);
+    setResumeMenuOpen(false);
+    clearSubmittedAnnotations();
+    const s = api.getAppState();
+    preAnnotateRef.current = {
+      activeTool: s.activeTool,
+      currentItemStrokeColor: s.currentItemStrokeColor,
+      currentItemStrokeWidth: s.currentItemStrokeWidth,
+      currentItemStrokeStyle: s.currentItemStrokeStyle,
+      currentItemOpacity: s.currentItemOpacity,
+      currentItemRoughness: s.currentItemRoughness,
+    };
+    annotateBaselineIdsRef.current = new Set(
+      api.getSceneElements().filter((e) => !e.isDeleted).map((e) => e.id),
+    );
+    api.updateScene({
+      appState: {
+        currentItemStrokeColor: annotateColor,
+        currentItemStrokeWidth: 2,
+        currentItemStrokeStyle: "solid",
+        currentItemOpacity: 100,
+      },
+      captureUpdate: CaptureUpdateAction.NEVER,
+    });
+    api.setActiveTool({ type: "freedraw", locked: true });
+    annotatingRef.current = true;
+    setAnnotating(true);
+    setAnnotateTool("freedraw");
+    setAnnotateCount(0);
+    setAnnotatePrompt("");
+  };
+
+  const applyAnnotateTool = (tool: AnnotateTool): void => {
+    setAnnotateTool(tool);
+    if (!api) return;
+    api.setActiveTool({ type: tool, locked: tool !== "text" });
+  };
+
+  const applyAnnotateColor = (hex: string): void => {
+    setAnnotateColor(hex);
+    if (!api) return;
+    api.updateScene({
+      appState: { currentItemStrokeColor: hex },
+      captureUpdate: CaptureUpdateAction.NEVER,
+    });
+  };
+
+  const clearActiveAnnotations = (): void => {
+    if (!api) return;
+    const kept = api.getSceneElementsIncludingDeleted().filter(
+      (e) => isClaude(e) || annotateBaselineIdsRef.current.has(e.id),
+    );
+    api.updateScene({ elements: kept, captureUpdate: CaptureUpdateAction.NEVER });
+    setAnnotateCount(0);
+  };
+
+  const cancelAnnotate = (): void => {
+    if (recRef.current) stopTalk("cancel");
+    clearActiveAnnotations();
+    setAnnotatePrompt("");
+    restorePreAnnotateState();
+  };
+
+  const submitAnnotate = async (): Promise<void> => {
+    if (!api || annotateSubmitting) return;
+    if (recRef.current) stopTalk("cancel");
+    const annEls = getActiveAnnotationElements();
+    const prompt = annotatePrompt.trim();
+    if (annEls.length === 0 && !prompt) {
+      cancelAnnotate();
+      return;
+    }
+    if (annEls.length === 0 && prompt) {
+      restorePreAnnotateState();
+      setAnnotatePrompt("");
+      userSaid(prompt, "typed");
+      return;
+    }
+
+    setAnnotateSubmitting(true);
+    const allEls = api.getSceneElements();
+    const summary = describeAnnotations(allEls, annEls, layoutRef.current);
+
+    let png: string | null = null;
+    try {
+      const exportEls = selectElementsForAnnotationExport(allEls, annEls, layoutRef.current);
+      const blob = await exportToBlob({
+        elements: exportEls,
+        appState: { ...api.getAppState(), exportBackground: true, viewBackgroundColor: "#ffffff" },
+        files: api.getFiles(),
+        mimeType: "image/png",
+        exportPadding: 24,
+        maxWidthOrHeight: 1600,
+      });
+      const buf = new Uint8Array(await blob.arrayBuffer());
+      let bin = "";
+      for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+      png = btoa(bin);
+    } catch (err) {
+      console.error(err);
+    }
+
+    const annIds = new Set(annEls.map((e) => e.id));
+    submittedAnnotationIdsRef.current = annIds;
+    api.updateScene({
+      elements: api.getSceneElementsIncludingDeleted().map((e) =>
+        annIds.has(e.id) ? { ...e, opacity: 50, locked: true } : e,
+      ),
+      captureUpdate: CaptureUpdateAction.NEVER,
+    });
+    setHasSubmittedAnnotations(true);
+    restorePreAnnotateState();
+    setAnnotatePrompt("");
+    setAnnotateCount(0);
+    setAnnotateSubmitting(false);
+
+    send({
+      type: "user_annotation",
+      ...(prompt ? { prompt } : {}),
+      summary: summary.items,
+      targets: summary.targets,
+      drawingIds: summary.drawingIds,
+      png,
+    });
+  };
+
   // Hands-free: the mic stays open and a pause ends your turn.
   useEffect(() => {
     const mic = micRef.current!;
     mic.speakingOut = () => speakingRef.current;
-    if (!handsFree || !cloudStt || cancelled || planSent) { mic.onVoice = null; return; }
+    if (!handsFree || !cloudStt || cancelled || planSent || annotating || finishModalOpen) { mic.onVoice = null; return; }
     mic.ensureOpen().catch((err) => {
       const msg = err instanceof Error ? err.message : String(err);
       setMicError(`Couldn't open the microphone: ${msg}`);
@@ -1113,11 +1394,34 @@ export default function App() {
       return el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.tagName === "SELECT" || el.isContentEditable;
     };
     const down = (e: KeyboardEvent): void => {
+      const modalOpen = settingsOpen || finishModalOpen;
       if (e.code === "Escape") {
+        if (finishModalOpen) { e.preventDefault(); setFinishModalOpen(false); return; }
+        if (settingsOpen) { e.preventDefault(); setSettingsOpen(false); return; }
         if (recRef.current) { stopTalk("cancel"); return; }
+        if (annotatingRef.current) {
+          if (!api?.getAppState()?.editingTextElement) {
+            e.preventDefault();
+            cancelAnnotate();
+          }
+          return;
+        }
         if (!listeningRef.current) { cutIn(); return; }
       }
-      if (e.altKey && !e.metaKey && !e.ctrlKey && !typing(e.target)) {
+      if (annotatingRef.current && (e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        if (annotateCountRef.current > 0 || annotatePromptRef.current.trim()) {
+          e.preventDefault();
+          void submitAnnotate();
+          return;
+        }
+      }
+      if (e.altKey && !e.metaKey && !e.ctrlKey && !modalOpen && !typing(e.target)) {
+        if (e.key.toLowerCase() === "a") {
+          e.preventDefault();
+          if (!annotatingRef.current) enterAnnotateMode();
+          else if (annotateCountRef.current === 0 && !annotatePromptRef.current.trim()) cancelAnnotate();
+          return;
+        }
         if (e.key === "0") {
           e.preventDefault();
           navigateRef.current("all");
@@ -1132,13 +1436,14 @@ export default function App() {
           }
         }
       }
-      if (e.code !== "Space" || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
+      if (modalOpen || e.code !== "Space" || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
       if (!e.repeat) void startTalk();
     };
     const up = (e: KeyboardEvent): void => {
-      if (e.code !== "Space" || (!recRef.current && (e.metaKey || e.ctrlKey || e.altKey)) || typing(e.target)) return;
+      const modalOpen = settingsOpen || finishModalOpen;
+      if (modalOpen || e.code !== "Space" || (!recRef.current && (e.metaKey || e.ctrlKey || e.altKey)) || typing(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
       stopTalk("send");
@@ -1163,15 +1468,33 @@ export default function App() {
     cutIn();
   };
 
-  const finish = (): void => {
-    if (finishing) return;
+  const openFinishModal = (): void => {
+    if (!connected || finishing || cancelled) return;
+    if (recRef.current) stopTalk("cancel");
+    const defaultPrompt = buildDefaultFinishPrompt({ title, drawings, layout: layoutRef.current }, "plan");
+    setFinishPreset("plan");
+    setFinishInstruction(defaultPrompt);
+    setFinishModalOpen(true);
+  };
+
+  const pickFinishPreset = (preset: FinishPresetId): void => {
+    setFinishPreset(preset);
+    setFinishInstruction(buildDefaultFinishPrompt({ title, drawings, layout: layoutRef.current }, preset));
+    finishTextareaRef.current?.focus();
+  };
+
+  const confirmFinish = (): void => {
+    const instruction = finishInstruction.trim();
+    if (finishing || !instruction) return;
+    setFinishModalOpen(false);
     cutIn();
     setFinishing(true);
-    send({ type: "finish" });
+    send({ type: "finish", instruction });
   };
 
   const cancel = (): void => {
     if (finishing || cancelled) return;
+    setFinishModalOpen(false);
     if (recRef.current) stopTalk("cancel");
     genRef.current++;
     cutActiveRef.current = true;
@@ -1224,15 +1547,17 @@ export default function App() {
     : !connected
       ? { text: `Reconnecting to ${host}…`, cls: "off" }
     : finishing
-      ? { text: `${host} is writing up the plan…`, cls: "busy" }
+      ? { text: `${host} is wrapping up…`, cls: "busy" }
     : planSent && !listening
-      ? { text: `Plan sent to ${host}`, cls: "you" }
+      ? { text: `Sent to ${host}`, cls: "you" }
     : cancelled && !listening
       ? { text: `Cancelled — back in ${hostProduct}`, cls: "" }
     : recording
       ? { text: "Listening to you…", cls: "rec" }
     : transcribing
       ? { text: "Got it…", cls: "busy" }
+    : annotating
+      ? { text: "Annotating board…", cls: "annotate" }
     : interrupted
       ? { text: `Stopping ${host}…`, cls: "rec" }
     : drawing
@@ -1243,19 +1568,18 @@ export default function App() {
       ? { text: handsFree && cloudStt ? "Your turn, just talk" : "Your turn", cls: "you" }
       : { text: `${host} is thinking…`, cls: "think" };
 
-  const voiceLabel = tts === "off" ? "🔇 Voice off" : `🔊 ${NAMES[tts]}`;
   const bVoices = settingsOpen ? browserVoices() : [];
   const talkHint = handsFree && cloudStt
     ? "Hands-free: just talk, a pause sends it · Space still works · Enter sends typed text"
     : "Hold Space or the 🎤 to talk · Enter sends typed text";
 
-  const lastClaude = [...messages].reverse().find((m) => m.who === "claude");
   const showStartStrip =
     connected &&
     !sessionEnded &&
     !plan &&
     !cancelled &&
     !finishing &&
+    !finishModalOpen &&
     !startDismissed &&
     !hasBoardContent &&
     !recording &&
@@ -1295,9 +1619,8 @@ export default function App() {
     }).catch(() => {});
   };
 
-  // Showing or hiding the chat or drawings rail changes the board's width: refit the view.
+  // Showing or hiding the drawings rail changes the board's width: refit the view.
   useEffect(() => {
-    localStorage.setItem("wb-chat", chatOpen ? "1" : "0");
     const t = setTimeout(() => {
       const anim = animRef.current;
       const layout = layoutRef.current;
@@ -1308,7 +1631,7 @@ export default function App() {
       reportViewportRef.current();
     }, 120);
     return () => clearTimeout(t);
-  }, [chatOpen, drawingsOpen]);
+  }, [drawingsOpen]);
 
   const toggleDrawingsRail = (): void => {
     drawingsToggledRef.current = true;
@@ -1351,34 +1674,64 @@ export default function App() {
   return (
     <div className="app">
       <header>
-        <div className="title">{title}</div>
-        <div className={`status ${status.cls}`}><span className="dot" />{status.text}</div>
-        <label className="ctl" title="Animation speed">
-          Speed
-          <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
-            <option value={0.5}>slow</option>
-            <option value={1}>normal</option>
-            <option value={2}>fast</option>
-          </select>
-        </label>
         <button
+          type="button"
           className={`drawingsbtn ${drawingsOpen ? "on" : ""}`}
           onClick={toggleDrawingsRail}
-          title={drawingsOpen ? "Hide drawings list" : "Show drawings list (Alt+1..9 to jump)"}
+          aria-label={drawingsOpen ? "Hide structure sidebar" : "Show structure sidebar"}
+          aria-expanded={drawingsOpen}
+          title={drawingsOpen ? "Hide structure sidebar" : "Structure & drawings (Alt+1..9 to jump)"}
         >
-          ◫ Drawings{drawings.length > 1 ? ` (${drawings.length})` : ""}
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="2" y="2.5" width="12" height="11" rx="2" />
+            <line x1="6.25" y1="2.5" x2="6.25" y2="13.5" />
+            <line x1="8.75" y1="6" x2="11.75" y2="6" />
+            <line x1="8.75" y1="9" x2="11.75" y2="9" />
+          </svg>
+          {drawings.length > 1 && <span className="drawingsbtn-count">{drawings.length}</span>}
         </button>
-        <button className="chatbtn" onClick={() => setChatOpen((o) => !o)} title={chatOpen ? "Hide the chat to give the board more room" : "Show the chat"}>
-          {chatOpen ? "Hide chat" : "Show chat"}
-        </button>
+        <div className="title">{title}</div>
+        <div className={`status ${status.cls}`}><span className="dot" />{status.text}</div>
+        {annotating ? (
+          annotateCount > 0 || annotatePrompt.trim() ? (
+            <button
+              type="button"
+              className="annotatebtn send"
+              onClick={() => { void submitAnnotate(); }}
+              disabled={annotateSubmitting}
+              title="Send annotated markup to the assistant (Cmd/Ctrl+Enter)"
+            >
+              ✓ Send markup
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="annotatebtn on"
+              onClick={cancelAnnotate}
+              title="Exit annotate mode (Esc)"
+            >
+              ✕ Exit annotate
+            </button>
+          )
+        ) : (
+          <button
+            type="button"
+            className="annotatebtn"
+            onClick={enterAnnotateMode}
+            disabled={!connected || finishing || cancelled || sessionEnded}
+            title="Draw hand-drawn feedback on the board with an optional prompt (Alt+A)"
+          >
+            ✎ Annotate
+          </button>
+        )}
         <button
-          className="metricsbtn"
-          onClick={() => { setMetricsOpen((o) => !o); setSettingsOpen(false); }}
-          title="Step-by-step timing metrics for debugging"
+          className={`settingsbtn ${staleServer ? "warn" : ""}`}
+          data-voice={tts}
+          onClick={() => { setSettingsOpen(true); void loadVoiceStatus(); }}
+          title={`Settings — Voice: ${NAMES[tts]} · Speed: ${speed === 0.5 ? "slow" : speed === 2 ? "fast" : "normal"}`}
         >
-          ⏱{lastUserTurn?.totals?.totalMs ? ` ${(lastUserTurn.totals.totalMs / 1000).toFixed(1)}s` : ""}
+          ⚙ Settings{tts === "off" ? <span className="settingsbtn-badge" aria-label="Voice muted">🔇</span> : null}{staleServer ? " ⚠" : ""}
         </button>
-        <button className={`voicebtn ${staleServer ? "warn" : ""}`} onClick={() => { setSettingsOpen((o) => !o); setMetricsOpen(false); void loadVoiceStatus(); }} title="Voice settings">{voiceLabel}{staleServer ? " ⚠" : ""} ▾</button>
         <button
           className="cancelbtn"
           onClick={cancel}
@@ -1389,184 +1742,345 @@ export default function App() {
         </button>
         <button
           className="finish"
-          onClick={finish}
+          onClick={openFinishModal}
           disabled={!connected || finishing || cancelled}
-          title={`End the session: ${host} writes up the plan and hands it back to your ${hostProduct} conversation`}
+          title={`Finish the session and tell ${host} what to do with this drawing`}
         >
-          {finishing ? "Writing plan…" : planSent ? "✓ Plan sent" : "✓ Finish & send plan"}
+          {finishing ? "Finishing…" : planSent ? "✓ Sent" : "✓ Done"}
         </button>
       </header>
-      {metricsOpen && (
-        <div className="metricspanel" role="dialog" aria-label="Timing metrics">
-          <div className="mhead">
-            <span>Timing metrics</span>
-            <div className="mhead-actions">
-              <button className="small" onClick={copyMetricsJson} disabled={!metrics}>{metricsCopied ? "Copied ✓" : "Copy JSON"}</button>
-              <button className="small" onClick={() => setMetricsOpen(false)}>Done</button>
+      {settingsOpen && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => { if (e.target === e.currentTarget) setSettingsOpen(false); }}
+        >
+          <div className="settings-modal" role="dialog" aria-modal="true" aria-label="Settings">
+            <div className="modal-header">
+              <span className="modal-title">Settings</span>
+              <div className="modal-tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={settingsTab === "general"}
+                  className={`modal-tab ${settingsTab === "general" ? "active" : ""}`}
+                  onClick={() => setSettingsTab("general")}
+                >
+                  Settings
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={settingsTab === "timing"}
+                  className={`modal-tab ${settingsTab === "timing" ? "active" : ""}`}
+                  onClick={() => setSettingsTab("timing")}
+                >
+                  Timing
+                  {lastUserTurn?.totals?.totalMs ? (
+                    <span className="modal-tab-pill">{(lastUserTurn.totals.totalMs / 1000).toFixed(1)}s</span>
+                  ) : null}
+                </button>
+              </div>
+              <button
+                type="button"
+                className="modal-close"
+                onClick={() => setSettingsOpen(false)}
+                aria-label="Close settings"
+                title="Close (Esc)"
+              >
+                ×
+              </button>
             </div>
-          </div>
-          {metrics?.logFile && <div className="mpath" title={metrics.logFile}>Log: {metrics.logFile}</div>}
-          {metricTurns.length === 0 ? (
-            <div className="vnote">No steps recorded yet.</div>
-          ) : (
-            [...metricTurns].reverse().map((t) => {
-              const tot = t.totals || {};
-              const pills = [
-                tot.sttMs ? `STT ${fmtMs(tot.sttMs)}` : null,
-                tot.coalesceMs ? `Coalesce ${fmtMs(tot.coalesceMs)}` : null,
-                tot.llmMs ? `LLM ${fmtMs(tot.llmMs)}` : null,
-                tot.ttsWaitMs ? `TTS ${fmtMs(tot.ttsWaitMs)}` : null,
-                tot.drawMs ? `Draw ${fmtMs(tot.drawMs)}` : null,
-                tot.otherToolMs ? `Other ${fmtMs(tot.otherToolMs)}` : null,
-              ].filter((x): x is string => Boolean(x));
-              return (
-                <div className="mturn" key={t.turn}>
-                  <div className="mturnhead">
-                    <span className="mturnlabel">#{t.turn} {t.userText}</span>
-                    <span className="mturntotal">
-                      {t.firstActionMs !== null && t.firstActionMs !== undefined ? `TTFR ${fmtMs(t.firstActionMs)} · ` : ""}
-                      {fmtMs(tot.totalMs)}
-                    </span>
-                  </div>
-                  {pills.length > 0 && (
-                    <div className="mpills">
-                      {pills.map((p) => <span className="mpill" key={p}>{p}</span>)}
+            <div className="modal-body">
+              {settingsTab === "general" ? (
+                <>
+                  {staleServer && (
+                    <div className="vstale">
+                      {host === "Antigravity" ? (
+                        <>
+                          This board is still run by an older copy of the whiteboard plugin, from before voice was added, so ElevenLabs
+                          and keys aren't available here. Disable and re-enable the whiteboard plugin in Customizations (or reload Antigravity),
+                          then ask {host} to open the board again and use the new tab.
+                        </>
+                      ) : (
+                        <>
+                          This board is still run by an older copy of the whiteboard plugin, from before voice was added, so ElevenLabs
+                          and keys aren't available here. In Claude Code, run <b>/reload-plugins</b> (or <b>/mcp</b> and reconnect
+                          whiteboard), then ask Claude to open the board again and use the new tab.
+                        </>
+                      )}
                     </div>
                   )}
-                  <div className="msteps">
-                    {(t.steps || []).map((s, idx) => {
-                      const b = s.breakdown || {};
-                      const sub = [
-                        b.tailMs !== undefined ? `tail ${fmtMs(b.tailMs)}` : null,
-                        b.sttMs !== undefined ? `stt ${fmtMs(b.sttMs)}` : null,
-                        b.computeMs !== undefined ? `compute ${fmtMs(b.computeMs)}` : null,
-                        b.queueWaitMs !== undefined ? `queue ${fmtMs(b.queueWaitMs)}` : null,
-                        b.fontsMs !== undefined ? `fonts ${fmtMs(b.fontsMs)}` : null,
-                        b.animateMs !== undefined ? `anim ${fmtMs(b.animateMs)}` : null,
-                        b.waitPrevSpeechMs !== undefined ? `prevSpeech ${fmtMs(b.waitPrevSpeechMs)}` : null,
-                        b.ttsStartMs !== undefined ? `ttsStart ${fmtMs(b.ttsStartMs)}` : null,
-                        b.spokenMs !== undefined ? `spoken ${fmtMs(b.spokenMs)}` : null,
-                      ].filter((x): x is string => Boolean(x)).join(" · ");
-                      return (
-                        <div className={`mstep ${s.kind}`} key={idx}>
-                          <span className="mtime">+{fmtMs(s.offsetMs)}</span>
-                          <span className="mdetail">
-                            <strong>{s.name}</strong>{s.detail ? ` (${s.detail})` : ""}
-                            {sub ? <span className="msub"> — {sub}</span> : null}
-                          </span>
-                          <span className="mdur">{fmtMs(s.ms)}</span>
-                        </div>
-                      );
-                    })}
+                  <div className="settings-section">
+                    <div className="settings-section-title">Drawing</div>
+                    <div className="vrow">
+                      <label>Animation speed</label>
+                      <div className="speed-segment" role="group" aria-label="Animation speed">
+                        {([
+                          [0.5, "Slow"],
+                          [1, "Normal"],
+                          [2, "Fast"],
+                        ] as const).map(([val, label]) => (
+                          <button
+                            key={val}
+                            type="button"
+                            className={speed === val ? "active" : ""}
+                            aria-pressed={speed === val}
+                            onClick={() => setSpeed(val)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-      )}
-      {settingsOpen && (
-        <div className="voicepanel" role="dialog" aria-label="Voice settings">
-          {staleServer && (
-            <div className="vstale">
-              {host === "Antigravity" ? (
-                <>
-                  This board is still run by an older copy of the whiteboard plugin, from before voice was added, so ElevenLabs
-                  and keys aren't available here. Disable and re-enable the whiteboard plugin in Customizations (or reload Antigravity),
-                  then ask {host} to open the board again and use the new tab.
+                  <div className="settings-section">
+                    <div className="settings-section-title">Voice</div>
+                    <div className="vrow">
+                      <label>{host}'s voice</label>
+                      <select value={ttsPick} onChange={(e) => setTtsPick(e.target.value)}>
+                        <option value="auto">Best available ({NAMES[vstatus?.tts || "browser"]})</option>
+                        <option value="elevenlabs" disabled={!keys.elevenlabs}>ElevenLabs{keys.elevenlabs ? "" : vstatus?.hosted ? " (unavailable)" : " (add a key below)"}</option>
+                        <option value="openai" disabled={!keys.openai}>OpenAI{keys.openai ? "" : vstatus?.hosted ? " (unavailable)" : " (add a key below)"}</option>
+                        <option value="browser">Browser voice (free)</option>
+                        <option value="off">Off, captions only</option>
+                      </select>
+                      <button className="small" onClick={preview} disabled={tts === "off"}>Play</button>
+                    </div>
+                    {tts === "elevenlabs" && elevenVoices.length > 0 && (
+                      <div className="vrow">
+                        <label>Voice</label>
+                        <select value={(vstatus?.hosted ? (elevenVoicePick || vstatus?.elevenVoice) : vstatus?.elevenVoice) || ""} onChange={(e) => { void pickElevenVoice(e.target.value); }}>
+                          {!(elevenVoices.some((v) => v.id === (vstatus?.hosted ? (elevenVoicePick || vstatus?.elevenVoice) : vstatus?.elevenVoice))) && <option value={(vstatus?.hosted ? (elevenVoicePick || vstatus?.elevenVoice) : vstatus?.elevenVoice) || ""}>Default</option>}
+                          {elevenVoices.map((v) => <option key={v.id} value={v.id}>{v.name}{v.desc ? ` · ${v.desc}` : ""}</option>)}
+                        </select>
+                      </div>
+                    )}
+                    {tts === "openai" && (
+                      <div className="vrow">
+                        <label>Voice</label>
+                        <select value={voiceName.replace(/^openai:/, "") || "ash"} onChange={(e) => setVoiceName(`openai:${e.target.value}`)}>
+                          {(vstatus?.voices?.openai || []).map((v) => <option key={v} value={v}>{v}</option>)}
+                        </select>
+                      </div>
+                    )}
+                    {tts === "browser" && bVoices.length > 0 && (
+                      <div className="vrow">
+                        <label>Voice</label>
+                        <select value={voiceName.replace(/^browser:/, "")} onChange={(e) => setVoiceName(`browser:${e.target.value}`)}>
+                          <option value="">Most natural one</option>
+                          {bVoices.map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}
+                        </select>
+                      </div>
+                    )}
+                    <div className="vrow">
+                      <label>Hearing you</label>
+                      <select value={sttPick} onChange={(e) => setSttPick(e.target.value)}>
+                        <option value="auto">Best available ({NAMES[vstatus?.stt || "browser"]})</option>
+                        <option value="elevenlabs" disabled={!keys.elevenlabs}>ElevenLabs Scribe{keys.elevenlabs ? "" : vstatus?.hosted ? " (unavailable)" : " (add a key below)"}</option>
+                        <option value="openai" disabled={!keys.openai}>OpenAI{keys.openai ? "" : vstatus?.hosted ? " (unavailable)" : " (add a key below)"}</option>
+                        <option value="deepgram" disabled={!keys.deepgram}>Deepgram{keys.deepgram ? "" : vstatus?.hosted ? " (unavailable)" : " (add a key below)"}</option>
+                        <option value="browser">Browser (free, less accurate)</option>
+                      </select>
+                    </div>
+                    <label className="vcheck" title={cloudStt ? "" : "Needs a speech key"}>
+                      <input type="checkbox" checked={handsFree && cloudStt} disabled={!cloudStt} onChange={(e) => setHandsFree(e.target.checked)} />
+                      Hands-free: no Space needed, a pause ends your turn, and talking cuts {host} off. Best with headphones.
+                    </label>
+                  </div>
+                  {vstatus?.hosted ? (
+                    <div className="vnote">Hosted voice is included on Skiss — no API keys needed.</div>
+                  ) : (
+                    <div className="vkeys">
+                      <div className="vhead">API keys</div>
+                      {(["elevenlabs", "openai", "deepgram"] as const).map((p) => (
+                        <div className="vrow" key={p}>
+                          <label>{NAMES[p]}</label>
+                          {keys[p] ? (
+                            <>
+                              <span className="vok">✓ saved{vstatus?.fromEnv?.[p] ? " (from environment)" : ""}</span>
+                              {!vstatus?.fromEnv?.[p] && <button className="small link" onClick={() => { void saveKey(p, true); }}>Remove</button>}
+                            </>
+                          ) : (
+                            <>
+                              <input
+                                type="password"
+                                placeholder="Paste API key"
+                                value={keyDraft[p] || ""}
+                                onChange={(e) => setKeyDraft((d) => ({ ...d, [p]: e.target.value }))}
+                                onKeyDown={(e) => { if (e.key === "Enter") void saveKey(p); }}
+                              />
+                              <button className="small" onClick={() => { void saveKey(p); }} disabled={!keyDraft[p]}>Save</button>
+                            </>
+                          )}
+                          {keyMsg[p] && <div className="vmsg">{keyMsg[p]}</div>}
+                        </div>
+                      ))}
+                      <div className="vnote">Keys stay on this Mac in {vstatus?.configFile || "~/.config/whiteboard/voice.json"}, never in your project. Only the local board server uses them.</div>
+                    </div>
+                  )}
                 </>
               ) : (
                 <>
-                  This board is still run by an older copy of the whiteboard plugin, from before voice was added, so ElevenLabs
-                  and keys aren't available here. In Claude Code, run <b>/reload-plugins</b> (or <b>/mcp</b> and reconnect
-                  whiteboard), then ask Claude to open the board again and use the new tab.
+                  <div className="mhead">
+                    <span className="mpath" title={metrics?.logFile || ""}>
+                      {metrics?.logFile ? `Log: ${metrics.logFile}` : "Step-by-step timing breakdown"}
+                    </span>
+                    <div className="mhead-actions">
+                      <button className="small" onClick={copyMetricsJson} disabled={!metrics}>{metricsCopied ? "Copied ✓" : "Copy JSON"}</button>
+                    </div>
+                  </div>
+                  {metricTurns.length === 0 ? (
+                    <div className="vnote">No steps recorded yet.</div>
+                  ) : (
+                    [...metricTurns].reverse().map((t) => {
+                      const tot = t.totals || {};
+                      const pills = [
+                        tot.sttMs ? `STT ${fmtMs(tot.sttMs)}` : null,
+                        tot.coalesceMs ? `Coalesce ${fmtMs(tot.coalesceMs)}` : null,
+                        tot.llmMs ? `LLM ${fmtMs(tot.llmMs)}` : null,
+                        tot.ttsWaitMs ? `TTS ${fmtMs(tot.ttsWaitMs)}` : null,
+                        tot.drawMs ? `Draw ${fmtMs(tot.drawMs)}` : null,
+                        tot.otherToolMs ? `Other ${fmtMs(tot.otherToolMs)}` : null,
+                      ].filter((x): x is string => Boolean(x));
+                      return (
+                        <div className="mturn" key={t.turn}>
+                          <div className="mturnhead">
+                            <span className="mturnlabel">#{t.turn} {t.userText}</span>
+                            <span className="mturntotal">
+                              {t.firstActionMs !== null && t.firstActionMs !== undefined ? `TTFR ${fmtMs(t.firstActionMs)} · ` : ""}
+                              {fmtMs(tot.totalMs)}
+                            </span>
+                          </div>
+                          {pills.length > 0 && (
+                            <div className="mpills">
+                              {pills.map((p) => <span className="mpill" key={p}>{p}</span>)}
+                            </div>
+                          )}
+                          <div className="msteps">
+                            {(t.steps || []).map((s, idx) => {
+                              const b = s.breakdown || {};
+                              const sub = [
+                                b.tailMs !== undefined ? `tail ${fmtMs(b.tailMs)}` : null,
+                                b.sttMs !== undefined ? `stt ${fmtMs(b.sttMs)}` : null,
+                                b.computeMs !== undefined ? `compute ${fmtMs(b.computeMs)}` : null,
+                                b.queueWaitMs !== undefined ? `queue ${fmtMs(b.queueWaitMs)}` : null,
+                                b.fontsMs !== undefined ? `fonts ${fmtMs(b.fontsMs)}` : null,
+                                b.animateMs !== undefined ? `anim ${fmtMs(b.animateMs)}` : null,
+                                b.waitPrevSpeechMs !== undefined ? `prevSpeech ${fmtMs(b.waitPrevSpeechMs)}` : null,
+                                b.ttsStartMs !== undefined ? `ttsStart ${fmtMs(b.ttsStartMs)}` : null,
+                                b.spokenMs !== undefined ? `spoken ${fmtMs(b.spokenMs)}` : null,
+                              ].filter((x): x is string => Boolean(x)).join(" · ");
+                              return (
+                                <div className={`mstep ${s.kind}`} key={idx}>
+                                  <span className="mtime">+{fmtMs(s.offsetMs)}</span>
+                                  <span className="mdetail">
+                                    <strong>{s.name}</strong>{s.detail ? ` (${s.detail})` : ""}
+                                    {sub ? <span className="msub"> — {sub}</span> : null}
+                                  </span>
+                                  <span className="mdur">{fmtMs(s.ms)}</span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
                 </>
               )}
             </div>
-          )}
-          <div className="vrow">
-            <label>{host}'s voice</label>
-            <select value={ttsPick} onChange={(e) => setTtsPick(e.target.value)}>
-              <option value="auto">Best available ({NAMES[vstatus?.tts || "browser"]})</option>
-              <option value="elevenlabs" disabled={!keys.elevenlabs}>ElevenLabs{keys.elevenlabs ? "" : vstatus?.hosted ? " (unavailable)" : " (add a key below)"}</option>
-              <option value="openai" disabled={!keys.openai}>OpenAI{keys.openai ? "" : vstatus?.hosted ? " (unavailable)" : " (add a key below)"}</option>
-              <option value="browser">Browser voice (free)</option>
-              <option value="off">Off, captions only</option>
-            </select>
-            <button className="small" onClick={preview} disabled={tts === "off"}>Play</button>
+            <div className="modal-footer">
+              <span className="modal-summary">
+                Voice: {NAMES[tts]} · Speed: {speed === 0.5 ? "Slow" : speed === 2 ? "Fast" : "Normal"}
+              </span>
+              <button type="button" className="modal-done" onClick={() => setSettingsOpen(false)}>Done</button>
+            </div>
           </div>
-          {tts === "elevenlabs" && elevenVoices.length > 0 && (
-            <div className="vrow">
-              <label>Voice</label>
-              <select value={(vstatus?.hosted ? (elevenVoicePick || vstatus?.elevenVoice) : vstatus?.elevenVoice) || ""} onChange={(e) => { void pickElevenVoice(e.target.value); }}>
-                {!(elevenVoices.some((v) => v.id === (vstatus?.hosted ? (elevenVoicePick || vstatus?.elevenVoice) : vstatus?.elevenVoice))) && <option value={(vstatus?.hosted ? (elevenVoicePick || vstatus?.elevenVoice) : vstatus?.elevenVoice) || ""}>Default</option>}
-                {elevenVoices.map((v) => <option key={v.id} value={v.id}>{v.name}{v.desc ? ` · ${v.desc}` : ""}</option>)}
-              </select>
+        </div>
+      )}
+      {finishModalOpen && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => { if (e.target === e.currentTarget) setFinishModalOpen(false); }}
+        >
+          <div className="finish-modal" role="dialog" aria-modal="true" aria-label="Finish whiteboard session">
+            <div className="modal-header">
+              <span className="modal-title">Finish session</span>
+              <button
+                type="button"
+                className="modal-close"
+                onClick={() => setFinishModalOpen(false)}
+                aria-label="Close finish modal"
+                title="Close (Esc)"
+              >
+                ×
+              </button>
             </div>
-          )}
-          {tts === "openai" && (
-            <div className="vrow">
-              <label>Voice</label>
-              <select value={voiceName.replace(/^openai:/, "") || "ash"} onChange={(e) => setVoiceName(`openai:${e.target.value}`)}>
-                {(vstatus?.voices?.openai || []).map((v) => <option key={v} value={v}>{v}</option>)}
-              </select>
-            </div>
-          )}
-          {tts === "browser" && bVoices.length > 0 && (
-            <div className="vrow">
-              <label>Voice</label>
-              <select value={voiceName.replace(/^browser:/, "")} onChange={(e) => setVoiceName(`browser:${e.target.value}`)}>
-                <option value="">Most natural one</option>
-                {bVoices.map((v) => <option key={v.name} value={v.name}>{v.name}</option>)}
-              </select>
-            </div>
-          )}
-          <div className="vrow">
-            <label>Hearing you</label>
-            <select value={sttPick} onChange={(e) => setSttPick(e.target.value)}>
-              <option value="auto">Best available ({NAMES[vstatus?.stt || "browser"]})</option>
-              <option value="elevenlabs" disabled={!keys.elevenlabs}>ElevenLabs Scribe{keys.elevenlabs ? "" : vstatus?.hosted ? " (unavailable)" : " (add a key below)"}</option>
-              <option value="openai" disabled={!keys.openai}>OpenAI{keys.openai ? "" : vstatus?.hosted ? " (unavailable)" : " (add a key below)"}</option>
-              <option value="deepgram" disabled={!keys.deepgram}>Deepgram{keys.deepgram ? "" : vstatus?.hosted ? " (unavailable)" : " (add a key below)"}</option>
-              <option value="browser">Browser (free, less accurate)</option>
-            </select>
-          </div>
-          <label className="vcheck" title={cloudStt ? "" : "Needs a speech key"}>
-            <input type="checkbox" checked={handsFree && cloudStt} disabled={!cloudStt} onChange={(e) => setHandsFree(e.target.checked)} />
-            Hands-free: no Space needed, a pause ends your turn, and talking cuts {host} off. Best with headphones.
-          </label>
-          {vstatus?.hosted ? (
-            <div className="vnote">Hosted voice is included on Skiss — no API keys needed.</div>
-          ) : (
-            <div className="vkeys">
-              <div className="vhead">API keys</div>
-              {(["elevenlabs", "openai", "deepgram"] as const).map((p) => (
-                <div className="vrow" key={p}>
-                  <label>{NAMES[p]}</label>
-                  {keys[p] ? (
-                    <>
-                      <span className="vok">✓ saved{vstatus?.fromEnv?.[p] ? " (from environment)" : ""}</span>
-                      {!vstatus?.fromEnv?.[p] && <button className="small link" onClick={() => { void saveKey(p, true); }}>Remove</button>}
-                    </>
-                  ) : (
-                    <>
-                      <input
-                        type="password"
-                        placeholder="Paste API key"
-                        value={keyDraft[p] || ""}
-                        onChange={(e) => setKeyDraft((d) => ({ ...d, [p]: e.target.value }))}
-                        onKeyDown={(e) => { if (e.key === "Enter") void saveKey(p); }}
-                      />
-                      <button className="small" onClick={() => { void saveKey(p); }} disabled={!keyDraft[p]}>Save</button>
-                    </>
-                  )}
-                  {keyMsg[p] && <div className="vmsg">{keyMsg[p]}</div>}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                confirmFinish();
+              }}
+            >
+              <div className="modal-body">
+                <label className="finish-label" htmlFor="finish-instruction">
+                  What should {host} do with {drawings.length > 1 ? "these drawings" : "this drawing"}?
+                </label>
+                <textarea
+                  id="finish-instruction"
+                  ref={finishTextareaRef}
+                  className="finish-textarea"
+                  rows={4}
+                  value={finishInstruction}
+                  onChange={(e) => {
+                    setFinishInstruction(e.target.value);
+                    setFinishPreset(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                      e.preventDefault();
+                      confirmFinish();
+                    }
+                  }}
+                  placeholder={`e.g. Create a plan for ${title !== "Skiss" ? title : "this feature"} based on this drawing.`}
+                />
+                <div className="finish-presets" role="group" aria-label="Suggested actions">
+                  {FINISH_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={`finish-preset ${finishPreset === p.id ? "active" : ""}`}
+                      onClick={() => pickFinishPreset(p.id)}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
                 </div>
-              ))}
-              <div className="vnote">Keys stay on this Mac in {vstatus?.configFile || "~/.config/whiteboard/voice.json"}, never in your project. Only the local board server uses them.</div>
-            </div>
-          )}
-          <button className="small vclose" onClick={() => setSettingsOpen(false)}>Done</button>
+                <div className="vnote">
+                  Review or update the instruction before handing the board back to {hostProduct}.
+                </div>
+              </div>
+              <div className="modal-footer">
+                <span className="modal-summary">⌘↵ / Ctrl+Enter to send</span>
+                <div className="finish-actions">
+                  <button
+                    type="button"
+                    className="cancelbtn"
+                    onClick={() => setFinishModalOpen(false)}
+                  >
+                    Keep drawing
+                  </button>
+                  <button
+                    type="submit"
+                    className="finish finish-confirm"
+                    disabled={!finishInstruction.trim() || finishing}
+                  >
+                    Send to {host}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
         </div>
       )}
       {needsTap && tts !== "off" && (
@@ -1578,8 +2092,8 @@ export default function App() {
         <div className="donewrap">
           <div className="done">
             <div className="donecheck">✓</div>
-            <div className="donetitle">Plan sent to {host}</div>
-            <div className="donesub">It's waiting in your {hostProduct} conversation. You can close this tab.</div>
+            <div className="donetitle">Handed off to {host}</div>
+            <div className="donesub">Your board and instructions are waiting in your {hostProduct} conversation. You can close this tab.</div>
             <button className="doneback" onClick={() => setPlan(null)}>Back to the board</button>
           </div>
         </div>
@@ -1595,9 +2109,9 @@ export default function App() {
         </div>
       )}
       <main>
-        <aside className={`drawings-rail ${drawingsOpen ? "" : "closed"}`} aria-label="Drawings navigator">
+        <aside className={`drawings-rail ${drawingsOpen ? "" : "closed"}`} aria-label="Board structure">
           <div className="drawings-head">
-            <span className="drawings-title">Drawings {drawings.length > 0 ? <span className="drawings-count">{drawings.length}</span> : null}</span>
+            <span className="drawings-title">Structure {drawings.length > 0 ? <span className="drawings-count">{drawings.length}</span> : null}</span>
             <div className="drawings-head-actions">
               {drawings.length > 1 && (
                 <button
@@ -1613,8 +2127,8 @@ export default function App() {
                 type="button"
                 className="drawings-close"
                 onClick={toggleDrawingsRail}
-                title="Hide drawings list"
-                aria-label="Hide drawings list"
+                title="Hide structure sidebar"
+                aria-label="Hide structure sidebar"
               >
                 ×
               </button>
@@ -1705,7 +2219,7 @@ export default function App() {
             )}
           </div>
         </aside>
-        <div className="board" ref={boardRef}>
+        <div className={`board ${annotating ? "annotating" : ""}`} ref={boardRef}>
           <Excalidraw
             excalidrawAPI={(a) => { window.__wbApi = a; setApi(a); }}
             onChange={onBoardChange}
@@ -1721,6 +2235,110 @@ export default function App() {
             initialData={{ appState: { viewBackgroundColor: "#ffffff", currentItemFontFamily: 5 } }}
             UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false } }}
           />
+          {annotating && (
+            <div className="annotate-bar" role="region" aria-label="Annotate mode toolbar">
+              <div className="annotate-bar-top">
+                <span className="annotate-badge">
+                  ✎ Annotate
+                  {annotateCount > 0 && <span className="annotate-count">{annotateCount} {annotateCount === 1 ? "mark" : "marks"}</span>}
+                </span>
+                <div className="annotate-tools" role="group" aria-label="Annotation tools">
+                  {([
+                    ["freedraw", "Pen"],
+                    ["arrow", "Arrow"],
+                    ["text", "Text"],
+                    ["eraser", "Eraser"],
+                  ] as const).map(([toolId, label]) => (
+                    <button
+                      key={toolId}
+                      type="button"
+                      className={`annotate-tool ${annotateTool === toolId ? "active" : ""}`}
+                      aria-pressed={annotateTool === toolId}
+                      onClick={() => applyAnnotateTool(toolId)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="annotate-colors" role="group" aria-label="Annotation colors">
+                  {ANNOTATE_COLORS.map((c) => (
+                    <button
+                      key={c.hex}
+                      type="button"
+                      className={`annotate-color ${annotateColor.toLowerCase() === c.hex.toLowerCase() ? "active" : ""}`}
+                      style={{ backgroundColor: c.hex }}
+                      aria-label={c.name}
+                      aria-pressed={annotateColor.toLowerCase() === c.hex.toLowerCase()}
+                      title={c.name}
+                      onClick={() => applyAnnotateColor(c.hex)}
+                    />
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="annotate-clear"
+                  onClick={clearActiveAnnotations}
+                  disabled={annotateCount === 0}
+                  title="Clear current markup strokes"
+                >
+                  Clear
+                </button>
+              </div>
+              <form
+                className="annotate-bar-bottom"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void submitAnnotate();
+                }}
+              >
+                <input
+                  ref={annotateInputRef}
+                  type="text"
+                  className="annotate-prompt"
+                  value={transcribing ? (annotatePrompt || "Transcribing…") : annotatePrompt}
+                  onChange={(e) => setAnnotatePrompt(e.target.value)}
+                  placeholder="Optional note (e.g. 'make this async') — or just draw and hit Send"
+                  readOnly={recording || transcribing}
+                />
+                <button
+                  type="button"
+                  className={`annotate-mic ${recording ? "on" : ""}`}
+                  onPointerDown={onMicDown}
+                  onPointerUp={onMicUp}
+                  onPointerLeave={onMicUp}
+                  title="Hold to dictate note, or click to start and click again to finish"
+                  aria-label={recording ? "Stop dictation" : "Dictate note"}
+                >
+                  {recording ? "■" : "🎤"}
+                </button>
+                <button
+                  type="button"
+                  className="annotate-cancel"
+                  onClick={cancelAnnotate}
+                  title="Discard markup and exit (Esc)"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="annotate-send"
+                  disabled={annotateSubmitting || (annotateCount === 0 && !annotatePrompt.trim())}
+                >
+                  {annotateSubmitting ? "Sending…" : "Done & send"}
+                </button>
+              </form>
+            </div>
+          )}
+          {!annotating && hasSubmittedAnnotations && listening && (
+            <button
+              type="button"
+              className="clear-markup-pill"
+              onClick={clearSubmittedAnnotations}
+              title="Remove sent annotation markup from the canvas"
+            >
+              Clear markup ×
+            </button>
+          )}
           {showStartStrip && (
             <div className="startstrip" role="region" aria-label="Quick start options">
               <div className="startstrip-head">
@@ -1807,10 +2425,7 @@ export default function App() {
           )}
           {pen && <div className="pen" style={{ left: pen.x, top: pen.y }}>✏️</div>}
         </div>
-        {!chatOpen && lastClaude && (
-          <div className="caption">{lastClaude.text.slice(0, lastClaude.shown)}</div>
-        )}
-        <aside className={`chat ${chatOpen ? "" : "closed"}`}>
+        <aside className="chat">
           <div className="messages">
             {messages.length === 0 && <div className="empty">{host} will say hello here. You can type at any time.</div>}
             {messages.map((m, idx) => {
@@ -1822,21 +2437,28 @@ export default function App() {
                 drawings.some((d) => d.id === m.drawingId);
               const chipTitle = drawings.find((d) => d.id === m.drawingId)?.title || m.drawingTitle || m.drawingId;
               const shownText = m.text.slice(0, m.shown);
+              const continued = Boolean(prev && prev.who === m.who && !showDrawingChip && !m.isAnnotation);
               return (
-                <div key={m.key} className={`msg ${m.who}`}>
-                  <div className="who">
-                    <span>{m.who === "user" ? "You" : host}</span>
-                    {showDrawingChip && (
-                      <button
-                        type="button"
-                        className="chat-drawing-pill"
-                        onClick={() => navigateToDrawing(m.drawingId!, { recordBack: true })}
-                        title={`Jump to "${chipTitle}"`}
-                      >
-                        ◫ {chipTitle} ↗
-                      </button>
-                    )}
-                  </div>
+                <div
+                  key={m.key}
+                  className={`msg ${m.who} ${continued ? "continued" : ""}`}
+                >
+                  {(!continued || showDrawingChip || m.isAnnotation) && (
+                    <div className="who">
+                      <span>{m.who === "user" ? "You" : host}</span>
+                      {m.isAnnotation && <span className="chat-annotate-pill">✎ Annotated</span>}
+                      {showDrawingChip && (
+                        <button
+                          type="button"
+                          className="chat-drawing-pill"
+                          onClick={() => navigateToDrawing(m.drawingId!, { recordBack: true })}
+                          title={`Jump to "${chipTitle}"`}
+                        >
+                          ◫ {chipTitle} ↗
+                        </button>
+                      )}
+                    </div>
+                  )}
                   <div className="text">
                     {renderMessageText(shownText, drawings, (id) => navigateToDrawing(id, { recordBack: true }))}
                     {m.shown < m.text.length && <span className="caret">▍</span>}
@@ -1849,51 +2471,80 @@ export default function App() {
             )}
             <div ref={chatEndRef} />
           </div>
-          <form onSubmit={submit} className={recording ? "recording" : ""}>
-            <div className="inputrow">
-              <button
-                type="button"
-                className={`mic ${recording ? "on" : ""} ${listening && !recording && !speaking ? "invite" : ""}`}
-                onPointerDown={onMicDown}
-                onPointerUp={onMicUp}
-                onPointerLeave={onMicUp}
-                title="Hold to talk, or click to start and click again to send"
-                aria-label={recording ? "Stop and send" : "Talk"}
-                style={handsFree && cloudStt && !recording ? { boxShadow: `0 0 0 ${Math.min(8, Math.round(level * 160))}px #d0ebff` } : undefined}
-              >
-                {recording ? "■" : "🎤"}
-              </button>
-              {connected && !listening && !planSent && !cancelled && !recording && (
-                <button
-                  type="button"
-                  className="stopbtn"
-                  onClick={cutIn}
-                  title="Stop and listen to me (Esc)"
-                  aria-label="Stop assistant"
-                >
-                  ⏹
-                </button>
-              )}
-              <textarea
-                value={transcribing ? (draft || "Transcribing…") : draft}
-                onChange={onDraftChange}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    if (recRef.current) { e.preventDefault(); stopTalk("send"); } else submit(e);
-                  }
-                }}
-                placeholder={recording ? (recRef.current?.auto ? "Listening… pause to send" : "Listening… release to send") : listening ? "Your turn: hold Space to talk, or type and press Enter" : "Hold Space to talk, or type to cut in…"}
-                rows={3}
-                readOnly={recording || transcribing}
-                className={recording || transcribing ? "live" : ""}
-              />
-            </div>
-            <div className="hint">
-              {micError || (recording
-                ? (recRef.current?.auto ? "Pause to send · Esc to cancel" : "Release Space (or click ■) to send · Esc to cancel")
-                : talkHint)}
-            </div>
-          </form>
+          {!annotating && (
+            <form onSubmit={submit} className={recording ? "recording" : ""}>
+              <div className="composer-box">
+                <div className="inputrow">
+                  <button
+                    type="button"
+                    className={`mic ${recording ? "on" : ""} ${listening && !recording && !speaking ? "invite" : ""}`}
+                    onPointerDown={onMicDown}
+                    onPointerUp={onMicUp}
+                    onPointerLeave={onMicUp}
+                    title="Hold to talk, or click to start and click again to send"
+                    aria-label={recording ? "Stop and send" : "Talk"}
+                    style={handsFree && cloudStt && !recording ? { boxShadow: `0 0 0 ${Math.min(8, Math.round(level * 160))}px #d0ebff` } : undefined}
+                  >
+                    {recording ? (
+                      <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
+                        <rect x="2" y="2" width="10" height="10" rx="2.5" />
+                      </svg>
+                    ) : (
+                      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <rect x="5.5" y="1.75" width="5" height="8" rx="2.5" />
+                        <path d="M3.25 7.75a4.75 4.75 0 0 0 9.5 0" />
+                        <line x1="8" y1="12.5" x2="8" y2="14.5" />
+                        <line x1="5.75" y1="14.5" x2="10.25" y2="14.5" />
+                      </svg>
+                    )}
+                  </button>
+                  {connected && !listening && !planSent && !cancelled && !recording && (
+                    <button
+                      type="button"
+                      className="stopbtn"
+                      onClick={cutIn}
+                      title="Stop and listen to me (Esc)"
+                      aria-label="Stop assistant"
+                    >
+                      <svg width="13" height="13" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
+                        <rect x="2.25" y="2.25" width="9.5" height="9.5" rx="2" />
+                      </svg>
+                    </button>
+                  )}
+                  <textarea
+                    value={transcribing ? (draft || "Transcribing…") : draft}
+                    onChange={onDraftChange}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        if (recRef.current) { e.preventDefault(); stopTalk("send"); } else submit(e);
+                      }
+                    }}
+                    placeholder={recording ? (recRef.current?.auto ? "Listening… pause to send" : "Listening… release to send") : listening ? "Your turn: hold Space to talk, or type and press Enter" : "Hold Space to talk, or type to cut in…"}
+                    rows={2}
+                    readOnly={recording || transcribing}
+                    className={recording || transcribing ? "live" : ""}
+                  />
+                  <button
+                    type="submit"
+                    className="sendbtn"
+                    aria-label="Send message"
+                    title="Send (Enter)"
+                    disabled={!draft.trim() || recording || transcribing}
+                  >
+                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <line x1="8" y1="13" x2="8" y2="3" />
+                      <polyline points="3.5 7.5 8 3 12.5 7.5" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div className="hint">
+                {micError || (recording
+                  ? (recRef.current?.auto ? "Pause to send · Esc to cancel" : "Release Space (or click stop) to send · Esc to cancel")
+                  : talkHint)}
+              </div>
+            </form>
+          )}
         </aside>
       </main>
     </div>

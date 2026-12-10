@@ -9,7 +9,7 @@ const replies = [
   "no, keep it simple. one region is fine for now",
   "I'd rather use postgres, we already run it",
   "how should we generate the short codes? show me the options",
-  "__FINISH__", // press the Finish & send plan button
+  "__FINISH__", // press the Done button and confirm in modal
 ];
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 850 } });
@@ -25,7 +25,9 @@ for (const r of replies) {
   console.log(`[${Math.round((Date.now() - t0) / 1000)}s] user: ${r}`);
   if (r === "__FINISH__") {
     await page.click("button.finish");
-    await page.waitForSelector(".plan", { timeout: 300000 });
+    await page.waitForSelector(".finish-modal", { timeout: 10000 });
+    await page.click("button.finish-confirm");
+    await page.waitForSelector(".donewrap", { timeout: 300000 });
     await page.screenshot({ path: `${out}/plan.png` });
     break;
   }

@@ -263,6 +263,7 @@ export interface TranscriptEntry {
   at: number;
   drawingId?: string;
   drawingTitle?: string;
+  isAnnotation?: boolean;
 }
 
 export interface SavedFiles {
@@ -439,13 +440,21 @@ export type ClientToServerMessage =
   | { type: "viewport"; width: number; height: number; zoom: number; scrollX?: number; scrollY?: number }
   | { type: "user_message"; text: string; source?: "voice" | "typed"; timing?: ClientTiming | null }
   | { type: "interrupt" }
-  | { type: "finish" }
+  | { type: "finish"; instruction?: string }
   | { type: "cancel" }
   | { type: "resume_board"; id: string }
   | { type: "focus_drawing"; id: string }
   | { type: "create_drawing"; title: string }
   | { type: "metric"; kind: "speech_done"; textLen: number; ms: number; interrupted: boolean }
-  | { type: "user_board"; elements: unknown[]; summary: UserBoardSummaryEntry[]; moved: MovedItem[] };
+  | { type: "user_board"; elements: unknown[]; summary: UserBoardSummaryEntry[]; moved: MovedItem[] }
+  | {
+      type: "user_annotation";
+      prompt?: string;
+      summary: string[];
+      targets?: string[];
+      drawingIds?: string[];
+      png?: string | null;
+    };
 
 export type RelayHostToCloudMessage =
   | { type: "relay:broadcast"; payload: ServerToClientMessage }

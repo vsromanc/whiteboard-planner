@@ -6283,7 +6283,7 @@ var Board = class {
     const origin = this.drawingOrigins.get(dId) || { x: 0, y: 0 };
     this.pinned.set(id, { x: Math.round(worldX - origin.x), y: Math.round(worldY - origin.y) });
   }
-  addComponent({ id: rawId, label, kind = "service", near, importance, icon, look, place, drawing }) {
+  addComponent({ id: rawId, label, kind = "service", near, importance, icon, look, place, drawing, connections }) {
     const placeAnchorId = place?.relative_to ? this.resolve(place.relative_to, this.activeDrawing) : null;
     const placeAnchorDrawing = placeAnchorId ? this.drawingOf(placeAnchorId) : null;
     const targetDrawing = drawing ? this.ensureDrawing(drawing) : placeAnchorDrawing ? this.ensureDrawing(placeAnchorDrawing) : this.ensureDrawing(void 0);
@@ -6317,7 +6317,16 @@ var Board = class {
       if (nr2 && this.drawingOf(nr2) === targetDrawing.id) resolvedNear = nr2;
     } else {
       const oldNear = old.near && this.drawingOf(old.near) === targetDrawing.id ? old.near : void 0;
-      resolvedNear = oldNear || prev;
+      if (oldNear) {
+        resolvedNear = oldNear;
+      } else if (prev) {
+        const prevComp = this.components.get(prev);
+        const prevConnected = [...this.edges.values()].some((e) => e.from === prev || e.to === prev);
+        const coreInDrawing = [...this.components.values()].find(
+          (c) => c.id !== id && (c.drawing || this.activeDrawing) === targetDrawing.id && c.importance === "core"
+        );
+        resolvedNear = prevComp && prevComp.importance !== "core" && prevConnected && coreInDrawing ? coreInDrawing.id : prev;
+      }
     }
     const resolvedImp = importance && IMPORTANCE[importance] ? importance : old.importance || "normal";
     this.components.set(id, {
@@ -6331,11 +6340,29 @@ var Board = class {
       place: place ? this.normPlace(place, targetDrawing.id) : old.place,
       drawing: targetDrawing.id
     });
+    const connectedEdges = [];
+    if (connections?.length) {
+      for (const conn of connections) {
+        const from = conn.from || id;
+        const to = conn.to || id;
+        if (from === to) {
+          throw new Error("Each connection on add_component must specify either 'from' or 'to' pointing to another existing item on the board.");
+        }
+        const res = this.connect({ from, to, label: conn.label, style: conn.style, look: conn.look });
+        connectedEdges.push(res.id);
+      }
+    }
     if (!existed) {
       this.lastAdded = id;
       targetDrawing.lastAdded = id;
     }
-    return { id, existed, drawing: targetDrawing.id, ...renamedFrom ? { renamedFrom } : {} };
+    return {
+      id,
+      existed,
+      drawing: targetDrawing.id,
+      ...renamedFrom ? { renamedFrom } : {},
+      ...connectedEdges.length ? { connectedEdges } : {}
+    };
   }
   // Anything else you can draw on a whiteboard: text, a list, a sticky note,
   // a plain shape, an icon, a line, a freehand stroke or an image.
@@ -6775,7 +6802,7 @@ ${label}` : label;
         const s = natural(n);
         const same = s === "out" ? out : inn;
         const other = s === "out" ? inn : out;
-        this.sides.set(key, same - other >= 1 ? "flip" : "keep");
+        this.sides.set(key, same - other >= 3 ? "flip" : "keep");
       }
       for (const n of around) {
         if (this.sides.get(`${c}|${n}`) !== "flip") continue;
@@ -7670,6 +7697,10 @@ ${label}` : label;
   }
   layout() {
     this.ensureMigrated();
+    const prevWorldCompPos = /* @__PURE__ */ new Map();
+    for (const c of this.lastLayout?.components || []) {
+      prevWorldCompPos.set(c.id, { x: c.x, y: c.y });
+    }
     this.drawingOrigins.clear();
     if (this.drawings.size === 0 && this.components.size === 0 && this.items.size === 0) {
       this.lastLayout = {
@@ -7750,7 +7781,16 @@ ${label}` : label;
           const minY = Math.min(...validBounds.map((r) => r.y));
           const maxX = Math.max(...validBounds.map((r) => r.x + r.w));
           const maxY = Math.max(...validBounds.map((r) => r.y + r.h));
-          frame = { x: minX - PAD_X, y: minY - PAD_TOP, w: maxX - minX + PAD_X * 2, h: maxY - minY + PAD_TOP + PAD_BOTTOM };
+          const hasPinned = comps.some((c) => this.pinned.has(c.id)) || items.some((it2) => this.pinned.has(it2.id));
+          if (!hasPinned) {
+            const anchor = local.components.find((c) => c.core && prevWorldCompPos.has(c.id)) || local.components.find((c) => prevWorldCompPos.has(c.id));
+            if (anchor) {
+              const prevPos = prevWorldCompPos.get(anchor.id);
+              dx = Math.round(prevPos.x - anchor.x);
+              dy = Math.round(prevPos.y - anchor.y);
+            }
+          }
+          frame = { x: minX - PAD_X + dx, y: minY - PAD_TOP + dy, w: maxX - minX + PAD_X * 2, h: maxY - minY + PAD_TOP + PAD_BOTTOM };
         } else {
           frame = { x: 0, y: 0, w: 460, h: 300 };
         }
@@ -9485,6 +9525,7 @@ function install(server, S2) {
   S2.userDrawingEvents ??= [];
   S2.projectDir ??= null;
   S2.viewport ??= null;
+  S2.finishInstruction ??= null;
   board.viewport = S2.viewport;
   board.ensureMigrated(S2.title && S2.title !== "Whiteboard" ? S2.title : "Overview");
   function updateViewport(vp) {
@@ -9798,16 +9839,24 @@ function install(server, S2) {
         S2.cutIn = true;
         hub.interruptPending();
       } else if (msg.type === "finish") {
-        const entry = { who: "user", text: "(pressed Finish & send plan)", at: Date.now() };
+        const instruction = typeof msg.instruction === "string" ? msg.instruction.trim() : "";
+        const label = instruction ? `Done: ${instruction}` : "(pressed Done)";
+        const entry = { who: "user", text: label, at: Date.now() };
         transcript.push(entry);
         hub.broadcast({ type: "transcript", entry });
-        metrics.onUserMessage({ text: "(pressed Finish & send plan)", source: "button" });
+        metrics.onUserMessage({ text: label, source: "button" });
         pushMetrics();
-        pushInbox({ text: "(pressed Finish & send plan)", source: "button", finish: true });
+        S2.finishInstruction = instruction || null;
+        if (!S2.listening) {
+          S2.cutIn = true;
+          hub.interruptPending();
+        }
+        pushInbox({ text: label, source: "button", finish: true, ...instruction ? { instruction } : {} });
       } else if (msg.type === "cancel") {
         clearCloseTimer();
         S2.sessionActive = false;
         S2.closedReason = "cancel";
+        S2.finishInstruction = null;
         const entry = { who: "user", text: "(cancelled whiteboard)", at: Date.now() };
         transcript.push(entry);
         hub.broadcast({ type: "transcript", entry });
@@ -9901,6 +9950,57 @@ ${planExcerpt}`] : [],
         for (const m of msg.moved || []) {
           board.pin(m.id, m.x, m.y);
         }
+      } else if (msg.type === "user_annotation") {
+        const prompt = typeof msg.prompt === "string" ? msg.prompt.trim() : "";
+        const summary = Array.isArray(msg.summary) ? msg.summary.filter((s) => typeof s === "string" && s.trim().length > 0) : [];
+        const targets = Array.isArray(msg.targets) ? msg.targets.filter((s) => typeof s === "string" && s.trim().length > 0) : [];
+        const drawingIds = Array.isArray(msg.drawingIds) ? msg.drawingIds.filter((s) => typeof s === "string" && s.trim().length > 0) : [];
+        const png = typeof msg.png === "string" && msg.png.length > 0 ? msg.png : null;
+        if (!prompt && summary.length === 0 && !png) return;
+        const entry = {
+          who: "user",
+          text: prompt || "(annotated the board)",
+          at: Date.now(),
+          isAnnotation: true
+        };
+        transcript.push(entry);
+        hub.broadcast({ type: "transcript", entry });
+        metrics.onUserMessage({
+          text: prompt ? `[annotate] ${prompt}` : "[annotate] (visual markup)",
+          source: "annotate"
+        });
+        pushMetrics();
+        if (!S2.listening) {
+          S2.cutIn = true;
+          hub.interruptPending();
+        }
+        const lines = [
+          prompt ? `The user annotated the board by hand and wrote: "${prompt}"` : "The user annotated the board by hand (without an extra text prompt) to show what they want changed."
+        ];
+        if (drawingIds.length > 0) {
+          const dDesc = drawingIds.map((id) => {
+            const d = board.drawings.get(id);
+            return d ? `"${d.title}" (${d.id})` : id;
+          });
+          lines.push(`Annotated drawing(s): ${dDesc.join(", ")}`);
+        }
+        if (targets.length > 0) {
+          lines.push(`Board elements touched/referenced by annotations: ${targets.join(", ")}`);
+        }
+        if (summary.length > 0) {
+          lines.push(`Annotation strokes/marks:
+- ${summary.join("\n- ")}`);
+        }
+        if (png) {
+          lines.push(
+            "Inspect the attached annotated screenshot closely (look for colored freehand circles, cross-outs, arrows, sketches, or handwritten notes), briefly acknowledge what you see, and revise the board accordingly. (The user's temporary markup clears automatically when you draw.)"
+          );
+        }
+        pushInbox({
+          text: lines.join("\n\n"),
+          source: "annotate",
+          image: png ? { data: png, mimeType: "image/png" } : null
+        });
       }
     },
     onClientChange(count) {
@@ -10151,6 +10251,7 @@ ${planExcerpt}`] : [],
         S2.lastSeenUser = /* @__PURE__ */ new Map();
         S2.viewedDrawing = null;
         S2.userDrawingEvents = [];
+        S2.finishInstruction = null;
         S2.title = newTitle || "Whiteboard";
         board.defaultDrawingTitle = S2.title !== "Whiteboard" ? S2.title : "Overview";
         metrics.reset({ title: S2.title, host: hostName, projectDir: workDir() });
@@ -10218,7 +10319,7 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
   reg(
     "listen",
     {
-      description: "Wait for the user's next message (spoken with push-to-talk or typed in the board's chat box), and get any changes they drew on the board since the last listen(). Spoken messages come from speech-to-text, so read past small transcription errors. Blocks until they send something. Returns immediately if the user cancels or closes the whiteboard tab. Call it whenever it is the user's turn.",
+      description: "Wait for the user's next message (spoken with push-to-talk or typed in the board's chat box), hand-drawn board annotations (annotated screenshot + spatial summary + optional prompt), and any changes they drew on the board since the last listen(). Spoken messages come from speech-to-text, so read past small transcription errors. Blocks until they send something. Returns immediately if the user cancels or closes the whiteboard tab. Call it whenever it is the user's turn.",
       inputSchema: {
         timeout_seconds: z.number().int().min(5).max(1800).optional().describe("Give up waiting after this long (default 600, or 120 in Antigravity)")
       }
@@ -10261,6 +10362,7 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
       const coalesceMs = Date.now() - coalesceT0;
       S2.cutIn = false;
       const parts = [];
+      const images = [];
       const msgs = inbox.splice(0);
       if (msgs.some((m) => m.cancel)) {
         metrics.onListenReturned({ waitedMs, coalesceMs, hadUserMsg: true });
@@ -10272,10 +10374,23 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
       }
       if (msgs.length > 0) hub.broadcast({ type: "turn_started" });
       metrics.onListenReturned({ waitedMs, coalesceMs, hadUserMsg: msgs.length > 0 });
-      for (const m of msgs) if (!m.finish) parts.push(`User (${m.source || "typed"}): ${m.text}`);
-      if (msgs.some((m) => m.finish)) {
+      for (const m of msgs) {
+        if (m.image) images.push(m.image);
+        if (!m.finish) {
+          parts.push(m.source === "annotate" ? m.text : `User (${m.source || "typed"}): ${m.text}`);
+        }
+      }
+      const finishMsg = msgs.find((m) => m.finish);
+      if (finishMsg?.instruction) {
         parts.push(
-          "The user pressed the Finish & send plan button. Wrap up now: say() a one-sentence recap, then call finish_plan() with the full written plan. Don't ask more questions first."
+          `The user finished the whiteboard session with this instruction for what to do next:
+"${finishMsg.instruction}"
+
+Wrap up the whiteboard now: say() a one-sentence closing remark, then call finish_plan() with the written summary/plan from the board. Don't ask more questions on the whiteboard first. Once finish_plan() completes, follow the user's instruction above in the main conversation.`
+        );
+      } else if (finishMsg) {
+        parts.push(
+          "The user pressed Done to finish the whiteboard session. Wrap up now: say() a one-sentence recap, then call finish_plan() with the full written plan. Don't ask more questions first."
         );
       }
       const now = new Map(board.userSummary.map((u) => [u.id, u.desc]));
@@ -10292,8 +10407,12 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
         parts.push(`Drawing workspace changes:
 - ${events.join("\n- ")}`);
       }
-      if (!parts.length) return text("No reply yet. The user may be thinking or away; call listen() again to keep waiting.");
-      return text(parts.join("\n\n"));
+      if (!parts.length && images.length === 0) return text("No reply yet. The user may be thinking or away; call listen() again to keep waiting.");
+      const content = [{ type: "text", text: parts.join("\n\n") }];
+      for (const img of images) {
+        content.push({ type: "image", data: img.data, mimeType: img.mimeType });
+      }
+      return { content };
     })
   );
   reg(
@@ -10339,7 +10458,7 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
   reg(
     "add_component",
     {
-      description: `Draw one box on the board, such as a service, database or client. Layout is automatic: it puts core boxes in the middle, routes arrows around each other and places notes beside their box. Kinds: ${kindList}. Re-using an id updates that box.`,
+      description: `Draw one box on the board, such as a service, database or client (and optionally wire it to existing boxes in the same step). Layout is automatic: it puts core boxes in the middle, routes arrows around each other and places notes beside their box. Kinds: ${kindList}. Re-using an id updates that box.`,
       inputSchema: {
         id: z.string().describe("Short stable id, such as 'api' or 'orders-db'"),
         label: z.string().describe("Text in the box. Keep it to a few words; use \\n for a second line"),
@@ -10351,13 +10470,23 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
         icon: z.string().optional().describe(`A small picture above the label: a name (${Object.keys(ICONS).slice(0, 24).join(", ")}, ...) or any emoji`),
         place: place.describe("Pin this box at a spot relative to another thing instead of letting the layout choose"),
         look,
-        drawing: z.string().optional().describe("Optional drawing id (defaults to the active drawing)")
+        drawing: z.string().optional().describe("Optional drawing id (defaults to the active drawing)"),
+        connections: z.array(
+          z.object({
+            from: z.string().optional().describe("Source id (omit to connect FROM this new component)"),
+            to: z.string().optional().describe("Target id (omit to connect TO this new component)"),
+            label: z.string().optional().describe("A word or two on the arrow"),
+            style: z.enum(["solid", "dashed"]).optional(),
+            look
+          })
+        ).optional().describe("Connect this component in the same draw step so it lands directly in its final position without jumping (pass 'to' for an arrow from this box, or 'from' for an arrow into this box)")
       }
     },
     guard(async (args) => {
-      const { id, existed, renamedFrom } = board.addComponent(args);
+      const { id, existed, renamedFrom, connectedEdges } = board.addComponent(args);
       const renameHint = renamedFrom ? ` (scoped from "${renamedFrom}" to avoid colliding with another drawing)` : "";
-      return drawStep(`${existed ? "Updated" : "Drew"} ${id}${renameHint}.`);
+      const edgeHint = connectedEdges?.length ? ` and connected (${connectedEdges.join(", ")})` : "";
+      return drawStep(`${existed ? "Updated" : "Drew"} ${id}${renameHint}${edgeHint}.`);
     })
   );
   reg(
@@ -10723,7 +10852,7 @@ ${board.summary()}`);
   reg(
     "finish_plan",
     {
-      description: "End the whiteboard session and hand the plan back to this conversation. Saves the board (.excalidraw, .png), the transcript, and your plan as Markdown, closes the board (or shows a done screen) and brings the user back to this conversation. Call it when the user says they are done or presses Finish & send plan.",
+      description: "End the whiteboard session and hand the plan back to this conversation. Saves the board (.excalidraw, .png), the transcript, and your plan as Markdown, closes the board (or shows a done screen) and brings the user back to this conversation. Call it when the user says they are done or presses Done on the board.",
       inputSchema: {
         plan: z.string().describe(
           "The full plan in Markdown: # title, ## Goal, ## Components (and how they connect), ## Decisions (each with the options considered and why one won), ## Open questions, ## Next steps (concrete build steps in order)."
@@ -10733,16 +10862,20 @@ ${board.summary()}`);
     },
     guard(async ({ plan, project_dir }) => {
       const files = await saveBoard(void 0, plan, project_dir);
+      const handoffInstruction = S2.finishInstruction;
+      S2.finishInstruction = null;
       clearCloseTimer();
       S2.sessionActive = false;
       S2.closedReason = "finished";
       hub.broadcast({ type: "plan", plan, files });
       setTimeout(focusHost, 1500);
+      const handoffGuidance = handoffInstruction ? `The user's handoff instruction is: "${handoffInstruction}"
+The board page now shows a short done screen and the user has been brought back here. In this conversation (not with say), carry out the user's instruction above using the board and saved files, and link the saved plan/board files where relevant. From here on, work normally in this conversation.` : "The board page now shows a short done screen and the user has been brought back here. In this conversation (not with say), show the user the plan in full, link the plan file, and ask whether to start building it. From here on, work normally in this conversation.";
       return text(
         `Plan handed back. Files:
 ${Object.values(files).join("\n")}
 
-The board page now shows a short done screen and the user has been brought back here. In this conversation (not with say), show the user the plan in full, link the plan file, and ask whether to start building it. From here on, work normally in this conversation.
+${handoffGuidance}
 
 Board summary:
 ${board.summary()}`
@@ -10759,7 +10892,7 @@ ${board.summary()}`
       server.registerTool(
         "whiteboard",
         {
-          description: "Shared Excalidraw whiteboard tool. Pass action and optional params object.\nActions and params:\n- open_board: { title?, fresh?, project_dir?, mode?, url? } (mode: local|cloud)\n- new_drawing: { title, id?, direction?, link_from? }\n- switch_drawing: { id, title?, focus? }\n- focus_view: { ids?, drawing?, zoom? }\n- say: { text }\n- listen: { timeout_seconds? }\n- add_component: { id, label, kind?, near?, importance?, icon?, place?, look?, drawing? } (kinds: service, database, queue, cache, client, storage, external, generic, decision; importance: core|normal|detail)\n- draw: { type, id?, text?, title?, items?, icon?, points?, width?, height?, src?, place?, look?, drawing? } (types: text, list, sticky, rectangle, ellipse, diamond, icon, line, arrow, freedraw, image)\n- draw_raw: { elements, id?, relative_to?, drawing? }\n- connect: { from, to, label?, style?, look? } (style: solid|dashed)\n- group: { label, members, id?, look? }\n- annotate: { target, text, side? }\n- update: { id, label?, text?, title?, items?, kind?, importance?, icon? }\n- style: { ids, look?, layer? }\n- move: { id, relative_to, side?, align?, gap? }\n- mark: { target, mark, color? } (circle|strike|cross|underline|check|star|question|clear)\n- remove: { id }\n- highlight: { ids }\n- set_direction: { direction?, root?, reset_positions?, drawing? } (LR|TB|RL|BT)\n- read_board: {}\n- clear_board: { drawing? }\n- save_board: { path?, project_dir? }\n- finish_plan: { plan, project_dir? }\n- get_metrics: {}",
+          description: "Shared Excalidraw whiteboard tool. Pass action and optional params object.\nActions and params:\n- open_board: { title?, fresh?, project_dir?, mode?, url? } (mode: local|cloud)\n- new_drawing: { title, id?, direction?, link_from? }\n- switch_drawing: { id, title?, focus? }\n- focus_view: { ids?, drawing?, zoom? }\n- say: { text }\n- listen: { timeout_seconds? }\n- add_component: { id, label, kind?, near?, importance?, icon?, place?, look?, drawing?, connections?: [{ from?, to?, label?, style?, look? }] } (kinds: service, database, queue, cache, client, storage, external, generic, decision; importance: core|normal|detail; pass connections to draw + wire in one step)\n- draw: { type, id?, text?, title?, items?, icon?, points?, width?, height?, src?, place?, look?, drawing? } (types: text, list, sticky, rectangle, ellipse, diamond, icon, line, arrow, freedraw, image)\n- draw_raw: { elements, id?, relative_to?, drawing? }\n- connect: { from, to, label?, style?, look? } (style: solid|dashed)\n- group: { label, members, id?, look? }\n- annotate: { target, text, side? }\n- update: { id, label?, text?, title?, items?, kind?, importance?, icon? }\n- style: { ids, look?, layer? }\n- move: { id, relative_to, side?, align?, gap? }\n- mark: { target, mark, color? } (circle|strike|cross|underline|check|star|question|clear)\n- remove: { id }\n- highlight: { ids }\n- set_direction: { direction?, root?, reset_positions?, drawing? } (LR|TB|RL|BT)\n- read_board: {}\n- clear_board: { drawing? }\n- save_board: { path?, project_dir? }\n- finish_plan: { plan, project_dir? }\n- get_metrics: {}",
           inputSchema: {
             action: z.enum(actionNames).describe("Whiteboard action to perform"),
             params: z.record(z.string(), z.any()).optional().describe("Parameters for the action (omit or {} if none)")

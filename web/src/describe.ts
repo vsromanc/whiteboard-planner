@@ -7,8 +7,11 @@ import { isClaude } from "./scene.js";
 
 const SHAPE_NAMES: Record<string, string> = { rectangle: "box", ellipse: "ellipse", diamond: "diamond" };
 
-export function describeUserBoard(elements: readonly ExcalidrawElement[]): UserBoardSummaryEntry[] {
-  const live = elements.filter((e) => !e.isDeleted);
+export function describeUserBoard(
+  elements: readonly ExcalidrawElement[],
+  excludeIds?: ReadonlySet<string>,
+): UserBoardSummaryEntry[] {
+  const live = elements.filter((e) => !e.isDeleted && !excludeIds?.has(e.id));
   const byId = new Map(live.map((e) => [e.id, e]));
   const labelOf = (el: ExcalidrawElement | undefined): string | null => {
     if (!el) return null;

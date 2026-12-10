@@ -58,7 +58,7 @@ for (let i = 0; i < 50; i++) {
 }
 await page.goto(`http://localhost:${PORT}/`);
 await opened;
-await page.waitForFunction(() => document.querySelector(".voicebtn")?.textContent.includes("ElevenLabs"));
+await page.waitForFunction(() => document.querySelector(".settingsbtn")?.getAttribute("data-voice") === "elevenlabs");
 check(true, "page picks ElevenLabs when a key is available");
 
 // 1. say() returns as soon as the voice starts, not when it ends.
@@ -118,9 +118,9 @@ check(noHeader.status === 403, "speech API refuses requests without the page's h
 const evil = await fetch(`http://localhost:${PORT}/api/tts`, { method: "POST", headers: { origin: "https://evil.example", "x-wb": "1", "content-type": "application/json" }, body: "{}" });
 check(evil.status === 403, "speech API refuses other sites");
 
-// 7. Settings panel renders.
-await page.click(".voicebtn");
-await page.waitForSelector(".voicepanel");
+// 7. Settings modal renders.
+await page.click(".settingsbtn");
+await page.waitForSelector(".settings-modal");
 await page.screenshot({ path: `${out}/voice-2-settings.png` });
 
 await browser.close();

@@ -40,10 +40,12 @@ const log = (...a: unknown[]): void => console.error("[whiteboard]", ...a);
 
 export interface InboxItem {
   text: string;
-  source: "spoke" | "typed" | "button" | "tab";
+  source: "spoke" | "typed" | "button" | "tab" | "annotate";
   finish?: boolean;
+  instruction?: string;
   cancel?: boolean;
   closed?: boolean;
+  image?: { data: string; mimeType: string } | null;
 }
 
 export interface HubHandlers {
@@ -73,6 +75,7 @@ export interface ServerState {
   sessionActive?: boolean;
   closedReason?: "cancel" | "closed" | "finished" | null;
   closeTimer?: ReturnType<typeof setTimeout> | null;
+  finishInstruction?: string | null;
 }
 
 type ZodRawShape = Record<string, zodTypes.ZodTypeAny>;
@@ -127,6 +130,7 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
   S.userDrawingEvents ??= [];
   S.projectDir ??= null;
   S.viewport ??= null;
+  S.finishInstruction ??= null;
   board.viewport = S.viewport;
   board.ensureMigrated(S.title && S.title !== "Whiteboard" ? S.title : "Overview");
 
@@ -444,16 +448,24 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
         S.cutIn = true;
         hub.interruptPending();
       } else if (msg.type === "finish") {
-        const entry: TranscriptEntry = { who: "user", text: "(pressed Finish & send plan)", at: Date.now() };
+        const instruction = typeof msg.instruction === "string" ? msg.instruction.trim() : "";
+        const label = instruction ? `Done: ${instruction}` : "(pressed Done)";
+        const entry: TranscriptEntry = { who: "user", text: label, at: Date.now() };
         transcript.push(entry);
         hub.broadcast({ type: "transcript", entry });
-        metrics.onUserMessage({ text: "(pressed Finish & send plan)", source: "button" });
+        metrics.onUserMessage({ text: label, source: "button" });
         pushMetrics();
-        pushInbox({ text: "(pressed Finish & send plan)", source: "button", finish: true });
+        S.finishInstruction = instruction || null;
+        if (!S.listening) {
+          S.cutIn = true;
+          hub.interruptPending();
+        }
+        pushInbox({ text: label, source: "button", finish: true, ...(instruction ? { instruction } : {}) });
       } else if (msg.type === "cancel") {
         clearCloseTimer();
         S.sessionActive = false;
         S.closedReason = "cancel";
+        S.finishInstruction = null;
         const entry: TranscriptEntry = { who: "user", text: "(cancelled whiteboard)", at: Date.now() };
         transcript.push(entry);
         hub.broadcast({ type: "transcript", entry });
@@ -551,6 +563,67 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
         for (const m of msg.moved || []) {
           board.pin(m.id, m.x, m.y);
         }
+      } else if (msg.type === "user_annotation") {
+        const prompt = typeof msg.prompt === "string" ? msg.prompt.trim() : "";
+        const summary = Array.isArray(msg.summary)
+          ? msg.summary.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+          : [];
+        const targets = Array.isArray(msg.targets)
+          ? msg.targets.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+          : [];
+        const drawingIds = Array.isArray(msg.drawingIds)
+          ? msg.drawingIds.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+          : [];
+        const png = typeof msg.png === "string" && msg.png.length > 0 ? msg.png : null;
+
+        if (!prompt && summary.length === 0 && !png) return;
+
+        const entry: TranscriptEntry = {
+          who: "user",
+          text: prompt || "(annotated the board)",
+          at: Date.now(),
+          isAnnotation: true,
+        };
+        transcript.push(entry);
+        hub.broadcast({ type: "transcript", entry });
+        metrics.onUserMessage({
+          text: prompt ? `[annotate] ${prompt}` : "[annotate] (visual markup)",
+          source: "annotate",
+        });
+        pushMetrics();
+        if (!S.listening) {
+          S.cutIn = true;
+          hub.interruptPending();
+        }
+
+        const lines: string[] = [
+          prompt
+            ? `The user annotated the board by hand and wrote: "${prompt}"`
+            : "The user annotated the board by hand (without an extra text prompt) to show what they want changed.",
+        ];
+        if (drawingIds.length > 0) {
+          const dDesc = drawingIds.map((id) => {
+            const d = board.drawings.get(id);
+            return d ? `"${d.title}" (${d.id})` : id;
+          });
+          lines.push(`Annotated drawing(s): ${dDesc.join(", ")}`);
+        }
+        if (targets.length > 0) {
+          lines.push(`Board elements touched/referenced by annotations: ${targets.join(", ")}`);
+        }
+        if (summary.length > 0) {
+          lines.push(`Annotation strokes/marks:\n- ${summary.join("\n- ")}`);
+        }
+        if (png) {
+          lines.push(
+            "Inspect the attached annotated screenshot closely (look for colored freehand circles, cross-outs, arrows, sketches, or handwritten notes), briefly acknowledge what you see, and revise the board accordingly. (The user's temporary markup clears automatically when you draw.)",
+          );
+        }
+        pushInbox({
+          text: lines.join("\n\n"),
+          source: "annotate",
+          image: png ? { data: png, mimeType: "image/png" } : null,
+        });
       }
     },
     onClientChange(count: number): void {
@@ -823,6 +896,7 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
         S.lastSeenUser = new Map();
         S.viewedDrawing = null;
         S.userDrawingEvents = [];
+        S.finishInstruction = null;
         S.title = newTitle || "Whiteboard";
         board.defaultDrawingTitle = S.title !== "Whiteboard" ? S.title : "Overview";
         metrics.reset({ title: S.title, host: hostName, projectDir: workDir() });
@@ -899,7 +973,7 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
     "listen",
     {
       description:
-        "Wait for the user's next message (spoken with push-to-talk or typed in the board's chat box), and get any changes they drew on the board since the last listen(). Spoken messages come from speech-to-text, so read past small transcription errors. " +
+        "Wait for the user's next message (spoken with push-to-talk or typed in the board's chat box), hand-drawn board annotations (annotated screenshot + spatial summary + optional prompt), and any changes they drew on the board since the last listen(). Spoken messages come from speech-to-text, so read past small transcription errors. " +
         "Blocks until they send something. Returns immediately if the user cancels or closes the whiteboard tab. Call it whenever it is the user's turn.",
       inputSchema: {
         timeout_seconds: z.number().int().min(5).max(1800).optional().describe("Give up waiting after this long (default 600, or 120 in Antigravity)"),
@@ -939,6 +1013,7 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
       S.cutIn = false;
 
       const parts: string[] = [];
+      const images: Array<{ data: string; mimeType: string }> = [];
       const msgs = inbox.splice(0);
       if (msgs.some((m) => m.cancel)) {
         metrics.onListenReturned({ waitedMs, coalesceMs, hadUserMsg: true });
@@ -950,10 +1025,21 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
       }
       if (msgs.length > 0) hub.broadcast({ type: "turn_started" });
       metrics.onListenReturned({ waitedMs, coalesceMs, hadUserMsg: msgs.length > 0 });
-      for (const m of msgs) if (!m.finish) parts.push(`User (${m.source || "typed"}): ${m.text}`);
-      if (msgs.some((m) => m.finish)) {
+      for (const m of msgs) {
+        if (m.image) images.push(m.image);
+        if (!m.finish) {
+          parts.push(m.source === "annotate" ? m.text : `User (${m.source || "typed"}): ${m.text}`);
+        }
+      }
+      const finishMsg = msgs.find((m) => m.finish);
+      if (finishMsg?.instruction) {
         parts.push(
-          "The user pressed the Finish & send plan button. Wrap up now: say() a one-sentence recap, then call finish_plan() with the full written plan. Don't ask more questions first.",
+          `The user finished the whiteboard session with this instruction for what to do next:\n"${finishMsg.instruction}"\n\n` +
+            "Wrap up the whiteboard now: say() a one-sentence closing remark, then call finish_plan() with the written summary/plan from the board. Don't ask more questions on the whiteboard first. Once finish_plan() completes, follow the user's instruction above in the main conversation.",
+        );
+      } else if (finishMsg) {
+        parts.push(
+          "The user pressed Done to finish the whiteboard session. Wrap up now: say() a one-sentence recap, then call finish_plan() with the full written plan. Don't ask more questions first.",
         );
       }
 
@@ -970,8 +1056,12 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
         parts.push(`Drawing workspace changes:\n- ${events.join("\n- ")}`);
       }
 
-      if (!parts.length) return text("No reply yet. The user may be thinking or away; call listen() again to keep waiting.");
-      return text(parts.join("\n\n"));
+      if (!parts.length && images.length === 0) return text("No reply yet. The user may be thinking or away; call listen() again to keep waiting.");
+      const content: CallToolResult["content"] = [{ type: "text" as const, text: parts.join("\n\n") }];
+      for (const img of images) {
+        content.push({ type: "image" as const, data: img.data, mimeType: img.mimeType });
+      }
+      return { content };
     }),
   );
 
@@ -1022,7 +1112,7 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
     "add_component",
     {
       description:
-        `Draw one box on the board, such as a service, database or client. Layout is automatic: it puts core boxes in the middle, ` +
+        `Draw one box on the board, such as a service, database or client (and optionally wire it to existing boxes in the same step). Layout is automatic: it puts core boxes in the middle, ` +
         `routes arrows around each other and places notes beside their box. Kinds: ${kindList}. Re-using an id updates that box.`,
       inputSchema: {
         id: z.string().describe("Short stable id, such as 'api' or 'orders-db'"),
@@ -1036,12 +1126,25 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
         place: place.describe("Pin this box at a spot relative to another thing instead of letting the layout choose"),
         look,
         drawing: z.string().optional().describe("Optional drawing id (defaults to the active drawing)"),
+        connections: z
+          .array(
+            z.object({
+              from: z.string().optional().describe("Source id (omit to connect FROM this new component)"),
+              to: z.string().optional().describe("Target id (omit to connect TO this new component)"),
+              label: z.string().optional().describe("A word or two on the arrow"),
+              style: z.enum(["solid", "dashed"]).optional(),
+              look,
+            }),
+          )
+          .optional()
+          .describe("Connect this component in the same draw step so it lands directly in its final position without jumping (pass 'to' for an arrow from this box, or 'from' for an arrow into this box)"),
       },
     },
     guard(async (args) => {
-      const { id, existed, renamedFrom } = board.addComponent(args);
+      const { id, existed, renamedFrom, connectedEdges } = board.addComponent(args);
       const renameHint = renamedFrom ? ` (scoped from "${renamedFrom}" to avoid colliding with another drawing)` : "";
-      return drawStep(`${existed ? "Updated" : "Drew"} ${id}${renameHint}.`);
+      const edgeHint = connectedEdges?.length ? ` and connected (${connectedEdges.join(", ")})` : "";
+      return drawStep(`${existed ? "Updated" : "Drew"} ${id}${renameHint}${edgeHint}.`);
     }),
   );
 
@@ -1438,7 +1541,7 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
     {
       description:
         "End the whiteboard session and hand the plan back to this conversation. Saves the board (.excalidraw, .png), the transcript, and your plan as Markdown, " +
-        "closes the board (or shows a done screen) and brings the user back to this conversation. Call it when the user says they are done or presses Finish & send plan.",
+        "closes the board (or shows a done screen) and brings the user back to this conversation. Call it when the user says they are done or presses Done on the board.",
       inputSchema: {
         plan: z
           .string()
@@ -1450,15 +1553,20 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
     },
     guard(async ({ plan, project_dir }) => {
       const files = await saveBoard(undefined, plan, project_dir);
+      const handoffInstruction = S.finishInstruction;
+      S.finishInstruction = null;
       clearCloseTimer();
       S.sessionActive = false;
       S.closedReason = "finished";
       hub.broadcast({ type: "plan", plan, files });
       setTimeout(focusHost, 1500);
+      const handoffGuidance = handoffInstruction
+        ? `The user's handoff instruction is: "${handoffInstruction}"\n` +
+          "The board page now shows a short done screen and the user has been brought back here. In this conversation (not with say), carry out the user's instruction above using the board and saved files, and link the saved plan/board files where relevant. From here on, work normally in this conversation."
+        : "The board page now shows a short done screen and the user has been brought back here. In this conversation (not with say), show the user the plan in full, link the plan file, and ask whether to start building it. From here on, work normally in this conversation.";
       return text(
         `Plan handed back. Files:\n${Object.values(files).join("\n")}\n\n` +
-          "The board page now shows a short done screen and the user has been brought back here. In this conversation (not with say), show the user the plan in full, link the plan file, and ask whether to start building it. " +
-          "From here on, work normally in this conversation.\n\n" +
+          `${handoffGuidance}\n\n` +
           `Board summary:\n${board.summary()}`,
       );
     }),
@@ -1483,7 +1591,7 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
             "- focus_view: { ids?, drawing?, zoom? }\n" +
             "- say: { text }\n" +
             "- listen: { timeout_seconds? }\n" +
-            "- add_component: { id, label, kind?, near?, importance?, icon?, place?, look?, drawing? } (kinds: service, database, queue, cache, client, storage, external, generic, decision; importance: core|normal|detail)\n" +
+            "- add_component: { id, label, kind?, near?, importance?, icon?, place?, look?, drawing?, connections?: [{ from?, to?, label?, style?, look? }] } (kinds: service, database, queue, cache, client, storage, external, generic, decision; importance: core|normal|detail; pass connections to draw + wire in one step)\n" +
             "- draw: { type, id?, text?, title?, items?, icon?, points?, width?, height?, src?, place?, look?, drawing? } (types: text, list, sticky, rectangle, ellipse, diamond, icon, line, arrow, freedraw, image)\n" +
             "- draw_raw: { elements, id?, relative_to?, drawing? }\n" +
             "- connect: { from, to, label?, style?, look? } (style: solid|dashed)\n" +

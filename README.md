@@ -80,7 +80,7 @@ You can also give the topic up front, like `/whiteboard a URL shortener`, and it
 - **Watch it draw.** Claude adds one or two things per turn. Each box is traced with a pen, labels are written out, arrows are pulled from box to box, and the layout slides around as the diagram grows.
 - **Draw too.** Anything you add (boxes, arrows, text) is described to Claude on your next message. If you drag one of Claude's boxes, it stays where you put it.
 - **Speed** at the top slows the drawing down or speeds it up.
-- **Finish:** press **✓ Finish & send plan** at the top right, or just say "let's wrap up". Claude writes a structured plan (goal, components, decisions with the options it weighed, open questions, next steps) and hands it back to your Claude Code conversation. The plan also pops up on the board with a Copy button, and it's saved in `whiteboard/` in your project next to the board (`.excalidraw`, `.png`) and the transcript. Go back to the terminal and say "build it": the plan is already part of that conversation.
+- **Finish:** press **✓ Done** at the top right (or just say "let's wrap up"). Clicking **Done** opens a modal pre-filled with what the agent should do with the drawing (for example, creating a plan for the topic) so you can review or edit the instruction before sending. The board, transcript, and plan are saved in `whiteboard/` in your project (`.excalidraw`, `.png`, `-plan.md`), and the session hands back to your conversation.
 
 If the tab doesn't open, Claude prints the URL in the terminal. Set `SKISS_LOCAL=1` to always use `localhost`, `SKISS_URL=https://your-domain` to point at a self-hosted server, or `WHITEBOARD_PORT` to choose a local port. You can also pass `mode: "local"` or `mode: "cloud"` (with an optional `url`) to `open_board` to switch at runtime without restarting.
 
@@ -126,7 +126,7 @@ This is step 1 of the [build plan](docs/design.md#8-build-plan) plus the typed h
 - Automatic layout with dagre. Claude never deals with coordinates: it marks the boxes the design hangs on as core (drawn bigger and kept in the middle) and minor helpers as detail, and the layout routes arrows apart (two-way pairs included), puts notes right beside their box, and keeps the drawing centred in view.
 - Draws anything the editor can: text, bullet lists, sticky notes, shapes, icons, lines, freehand strokes, images and frames, placed below, above, beside, inside or over anything on the board. It can circle, strike, cross out or tick things, restyle them (colours, fill, stroke, sloppiness, fonts, arrowheads, opacity, layer), move them, and fall back to raw Excalidraw elements.
 - Ask for a tree and it redraws as one: the root on top, one row per level, each parent centred over its children, elbow connectors. Arrows never run through lists, notes or labels, and Claude's view of the board says where each thing actually sits.
-- Finish & send plan wraps up: the board shows a short done screen (or closes) and brings you back to Claude with the plan.
+- Done wraps up with a reviewable handoff modal: the board shows a short done screen (or closes) and brings you back to Claude with your instruction and saved files.
 - Voice: push-to-talk or hands-free, speech-to-text with ElevenLabs Scribe, OpenAI or Deepgram (the board's labels go along as key terms), Claude's voice from ElevenLabs or OpenAI, narrated in step with the drawing and interruptible. The browser's own speech is the free fallback.
 - Not yet: background research subagents.
 
