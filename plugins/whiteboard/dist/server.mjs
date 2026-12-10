@@ -7255,7 +7255,7 @@ var require_dist = __commonJS({
   }
 });
 
-// src/server/shim.js
+// src/server/shim.ts
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -36659,7 +36659,7 @@ var StdioServerTransport = class {
   }
 };
 
-// src/server/shim.js
+// src/server/shim.ts
 globalThis.__wbZod = external_exports;
 var here = path.dirname(fileURLToPath(import.meta.url));
 var corePath = path.join(here, "core.mjs");
@@ -36690,7 +36690,8 @@ async function load() {
   try {
     mod = await import(`${pathToFileURL(corePath).href}?v=${t}`);
   } catch (err) {
-    log(`new code failed to load, keeping the old one: ${err.stack || err}`);
+    const msg = err instanceof Error ? err.stack || err.message : String(err);
+    log(`new code failed to load, keeping the old one: ${msg}`);
     return;
   }
   const old = tools;
@@ -36701,7 +36702,8 @@ async function load() {
     loadedStamp = t;
     if (old.length) log("reloaded the board code");
   } catch (err) {
-    log(`new code failed to start, going back to the old one: ${err.stack || err}`);
+    const msg = err instanceof Error ? err.stack || err.message : String(err);
+    log(`new code failed to start, going back to the old one: ${msg}`);
     for (const tool of tools) try {
       tool.remove();
     } catch {
@@ -36713,13 +36715,15 @@ await load();
 await server.connect(new StdioServerTransport());
 log("MCP server ready");
 if (!process.env.WHITEBOARD_NO_WATCH) {
-  let timer = null;
+  let timer;
   fs.watchFile(corePath, { interval: 700 }, () => {
     clearTimeout(timer);
-    timer = setTimeout(load, 300);
+    timer = setTimeout(() => {
+      void load();
+    }, 300);
   });
   let pageStamp = stamp(pageIndex);
-  let pageTimer = null;
+  let pageTimer;
   fs.watchFile(pageIndex, { interval: 700 }, () => {
     clearTimeout(pageTimer);
     pageTimer = setTimeout(() => {

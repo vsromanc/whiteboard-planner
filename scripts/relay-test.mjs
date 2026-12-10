@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import WebSocket from "ws";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { createCloudServer } from "../src/cloud/server.js";
+import { createCloudServer } from "../dist/cloud/server.mjs";
 
 let failures = 0;
 const check = (ok, what) => {
@@ -17,7 +17,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CLOUD_PORT = 8789;
 const BASE = `http://127.0.0.1:${CLOUD_PORT}`;
 
-const cloud = spawn("node", ["src/cloud/server.js"], {
+const cloud = spawn("node", ["dist/cloud/server.mjs"], {
   env: {
     ...process.env,
     PORT: String(CLOUD_PORT),
@@ -206,6 +206,20 @@ try {
   });
   const sttJson = await sttRes.json();
   check(sttRes.status === 200 && typeof sttJson.text === "string" && sttJson.text.includes("128"), `POST /api/stt returns transcript (${sttJson.text})`);
+
+  // cancel -> cancelled broadcast + listen resolves cleanly
+  const cancelListenPromise = call1("listen", { timeout_seconds: 10 });
+  await sleep(100);
+  const cancelledMsgPromise = nextMsg((msg) => msg.type === "cancelled");
+  wsClient.send(JSON.stringify({ type: "cancel" }));
+  const cancelledMsg = await cancelledMsgPromise;
+  const cancelListenResult = await cancelListenPromise;
+  check(cancelledMsg.type === "cancelled", "client receives cancelled broadcast after cancel");
+  check(
+    cancelListenResult.includes("cancelled") &&
+      cancelListenResult.includes("Do not call say(), finish_plan(), or listen()"),
+    `listen resolves immediately on cancel (${cancelListenResult})`,
+  );
 
   // Fallback to localhost when relay is unreachable, then upgrade to relay once available
   const t2 = new StdioClientTransport({

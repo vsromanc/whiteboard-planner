@@ -3,6 +3,7 @@ node_modules
 whiteboard
 .claude-plugin
 plugins/whiteboard/dist
+dist
 scripts
 docs/design.md
 .env

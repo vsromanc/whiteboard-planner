@@ -44,6 +44,9 @@ textarea:focus { outline: 2px solid #a5d8ff; border-color: #74c0fc; }
 .stopbtn:hover { background: #ffe3e3; border-color: #ffa8a8; }
 form.recording textarea { border-color: #e03131; background: #fff5f5; }
 .hint { font-size: 12px; color: #868e96; margin-top: 6px; }
+button.cancelbtn { border: 1px solid #ced4da; border-radius: 8px; padding: 6px 12px; background: #fff; color: #495057; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+button.cancelbtn:hover:not(:disabled) { background: #fff5f5; border-color: #ffa8a8; color: #c92a2a; }
+button.cancelbtn:disabled { opacity: 0.5; cursor: default; }
 button.finish { border: none; border-radius: 8px; padding: 7px 14px; background: #2f9e44; color: #fff; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
 button.finish:hover:not(:disabled) { background: #2b8a3e; }
 button.finish:disabled { background: #adb5bd; cursor: default; }
@@ -51,6 +54,7 @@ button.finish:disabled { background: #adb5bd; cursor: default; }
 .donewrap { position: fixed; inset: 0; background: rgba(255, 255, 255, 0.92); z-index: 20; display: flex; align-items: center; justify-content: center; }
 .done { text-align: center; max-width: 420px; padding: 24px; }
 .donecheck { width: 64px; height: 64px; margin: 0 auto 16px; border-radius: 50%; background: #2f9e44; color: #fff; font-size: 34px; line-height: 64px; }
+.donecheck.cancelicon { background: #868e96; }
 .donetitle { font-size: 22px; font-weight: 700; color: #212529; }
 .donesub { font-size: 15px; color: #495057; margin-top: 8px; line-height: 1.4; }
 .doneback { margin-top: 20px; border: none; background: none; color: #868e96; font: inherit; font-size: 13px; text-decoration: underline; cursor: pointer; }

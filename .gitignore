@@ -1,4 +1,5 @@
 node_modules/
 /whiteboard/
+/dist/
 *.log
 .env

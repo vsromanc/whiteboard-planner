@@ -94,6 +94,8 @@ If `listen` returns "No reply yet", call `listen` again. After three empty waits
 
 The session ends when the user says they're done (for example "let's build it", "that's it", "wrap up") or presses the **Finish & send plan** button on the board (`listen` tells you when they do).
 
+If the user presses **Cancel** on the board (or says they want to cancel / go back without drawing or saving a plan), stop calling whiteboard tools immediately—do not call `say`, `finish_plan`, or `listen`—and reply briefly in this chat to continue normally.
+
 1. `say` a one-sentence recap and that you're writing it up.
 2. Call `finish_plan` with the full plan in Markdown (and `project_dir` if needed):
    - `# <title>`

@@ -3,8 +3,7 @@
 // Usage: node scripts/fixture-render.mjs [fixture.json] [out dir]
 import fs from "node:fs";
 import { createRequire } from "node:module";
-import { Board } from "../src/server/board.js";
-import { Hub } from "../src/server/hub.js";
+import { Board, Hub } from "../plugins/whiteboard/dist/core.mjs";
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || "playwright");
 

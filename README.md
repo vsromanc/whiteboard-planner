@@ -140,7 +140,7 @@ node scripts/smoke.mjs /tmp/out   # drives the tools and a headless browser, sav
 # next to: WHITEBOARD_NO_OPEN=1 claude -p "/whiteboard a URL shortener" --plugin-dir plugins/whiteboard
 ```
 
-Developing: run `npm run link-plugin` (Claude Code) or `npm run link-antigravity` (Antigravity) once so the host runs the plugin straight from this checkout, then `npm run dev`. Every save rebuilds; the running whiteboard server swaps in the new code without losing the board, and the open board tab reloads itself, so there's no need to restart. Only edits to the `/whiteboard` skill (`plugins/whiteboard/skills/whiteboard/SKILL.md`) or to the launcher (`src/server/shim.js`) need a plugin reload. `node scripts/reload-test.mjs` checks the live reload.
+Developing: run `npm run link-plugin` (Claude Code) or `npm run link-antigravity` (Antigravity) once so the host runs the plugin straight from this checkout, then `npm run dev`. Every save rebuilds; the running whiteboard server swaps in the new code without losing the board, and the open board tab reloads itself, so there's no need to restart. Only edits to the `/whiteboard` skill (`plugins/whiteboard/skills/whiteboard/SKILL.md`) or to the launcher (`src/server/shim.ts`) need a plugin reload. `node scripts/reload-test.mjs` checks the live reload.
 
 The source is in `src/server` (MCP server, board model and layout, local web server) and `web/src` (the Excalidraw page and the drawing animator). The built files in `plugins/whiteboard/dist` are committed so the plugin installs without a build step: run `npm run build` and commit them after changing the source.
 

@@ -3780,16 +3780,16 @@ var require_websocket_server = __commonJS({
   }
 });
 
-// src/server/index.js
+// src/server/index.ts
 import fs4 from "node:fs";
 import path4 from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-// src/server/zod.js
+// src/server/zod.ts
 var z = globalThis.__wbZod;
 
-// src/server/index.js
+// src/server/index.ts
 import crypto3 from "node:crypto";
 
 // node_modules/@dagrejs/dagre/dist/dagre.esm.js
@@ -5704,7 +5704,18 @@ function Ce(e) {
 var kr = { graphlib: ie, version: ue, layout: Oe, debug: Ce, util: { time: le, notime: q } };
 var $o = kr;
 
-// src/server/board.js
+// src/server/board.ts
+var KIND_NAMES = [
+  "service",
+  "database",
+  "queue",
+  "cache",
+  "client",
+  "storage",
+  "external",
+  "generic",
+  "decision"
+];
 var KINDS = {
   service: { shape: "rectangle", bg: "#d0ebff", stroke: "#1971c2" },
   database: { shape: "ellipse", bg: "#d3f9d8", stroke: "#2f9e44" },
@@ -5809,7 +5820,24 @@ function iconFor(icon) {
 }
 var FONT_SIZES = { small: 16, medium: 20, large: 28, xl: 36 };
 var SIDES = ["below", "above", "left", "right", "inside", "over"];
-var ITEM_TYPES = ["text", "list", "sticky", "rectangle", "ellipse", "diamond", "icon", "line", "arrow", "freedraw", "image"];
+var ITEM_TYPES = [
+  "text",
+  "list",
+  "sticky",
+  "rectangle",
+  "ellipse",
+  "diamond",
+  "icon",
+  "line",
+  "arrow",
+  "freedraw",
+  "image"
+];
+function resolveFontSize(v, fallback) {
+  if (typeof v === "number") return v;
+  if (v && v in FONT_SIZES) return FONT_SIZES[v];
+  return fallback;
+}
 function slug(s) {
   return String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "item";
 }
@@ -5865,9 +5893,16 @@ function edgeLabelSize(label) {
 }
 var overlaps = (a, b, pad = 0) => a.x < b.x + b.w + pad && b.x < a.x + a.w + pad && a.y < b.y + b.h + pad && b.y < a.y + a.h + pad;
 function segHitsRect([x1, y1], [x2, y2], r) {
-  let t0 = 0, t1 = 1;
-  const dx = x2 - x1, dy = y2 - y1;
-  const checks = [[-dx, x1 - r.x], [dx, r.x + r.w - x1], [-dy, y1 - r.y], [dy, r.y + r.h - y1]];
+  let t0 = 0;
+  let t1 = 1;
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const checks = [
+    [-dx, x1 - r.x],
+    [dx, r.x + r.w - x1],
+    [-dy, y1 - r.y],
+    [dy, r.y + r.h - y1]
+  ];
   for (const [p, q2] of checks) {
     if (p === 0) {
       if (q2 < 0) return false;
@@ -5886,7 +5921,8 @@ function segHitsRect([x1, y1], [x2, y2], r) {
 }
 function centerOn(points, label) {
   if (!label || points.length < 2) return points;
-  let best = 0, bd = Infinity;
+  let best = 0;
+  let bd = Infinity;
   points.forEach(([x, y], i) => {
     const d = Math.hypot(x - label.x, y - label.y);
     if (d < bd) {
@@ -5894,13 +5930,15 @@ function centerOn(points, label) {
       best = i;
     }
   });
-  let a, b;
+  let a;
+  let b;
   if (bd < 2 && best > 0 && best < points.length - 1) {
     a = points.slice(0, best + 1);
     b = points.slice(best);
   } else {
     const mid = [label.x, label.y];
-    let si = 0, sd = Infinity;
+    let si = 0;
+    let sd = Infinity;
     for (let i = 1; i < points.length; i++) {
       const d = Math.hypot((points[i][0] + points[i - 1][0]) / 2 - mid[0], (points[i][1] + points[i - 1][1]) / 2 - mid[1]);
       if (d < sd) {
@@ -5912,7 +5950,8 @@ function centerOn(points, label) {
     b = [mid, ...points.slice(si)];
   }
   const pad = (arr) => {
-    let li = 1, ld = -1;
+    let li = 1;
+    let ld = -1;
     for (let i = 1; i < arr.length; i++) {
       const d = Math.hypot(arr[i][0] - arr[i - 1][0], arr[i][1] - arr[i - 1][1]);
       if (d > ld) {
@@ -5945,8 +5984,10 @@ function placeRel(a, place, w, h, obstacles) {
   return at2(gap);
 }
 function clipRect(r, p) {
-  const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
-  const dx = p[0] - cx, dy = p[1] - cy;
+  const cx = r.x + r.w / 2;
+  const cy = r.y + r.h / 2;
+  const dx = p[0] - cx;
+  const dy = p[1] - cy;
   if (!dx && !dy) return [Math.round(cx), Math.round(cy)];
   const sx = dx ? (r.w / 2 + 4) / Math.abs(dx) : Infinity;
   const sy = dy ? (r.h / 2 + 4) / Math.abs(dy) : Infinity;
@@ -5958,9 +5999,36 @@ var textSize = (text, f) => {
   const longest = Math.max(1, ...lines.map((l) => [...l].length));
   return { w: Math.round(longest * f * 0.68 + 12), h: Math.round(lines.length * f * 1.25 + 8) };
 };
-var shapeKind = { rectangle: "generic", ellipse: "database", diamond: "decision" };
-var sizeImportance = { small: "detail", medium: "normal", large: "core", xl: "core" };
+var shapeKind = {
+  rectangle: "generic",
+  ellipse: "database",
+  diamond: "decision"
+};
+var sizeImportance = {
+  small: "detail",
+  medium: "normal",
+  large: "core",
+  xl: "core"
+};
 var Board = class {
+  components;
+  edges;
+  groups;
+  notes;
+  items;
+  marks;
+  order;
+  pinned;
+  highlights;
+  direction;
+  root;
+  lastLayout;
+  userElements;
+  userSummary;
+  files;
+  rev;
+  lastAdded;
+  sides;
   constructor() {
     this.reset();
   }
@@ -6000,7 +6068,7 @@ var Board = class {
     return r;
   }
   newId(base) {
-    let id = slug(base);
+    const id = slug(base);
     if (!this.has(id)) return id;
     let n = 2;
     while (this.has(`${id}-${n}`)) n++;
@@ -6009,24 +6077,24 @@ var Board = class {
   normPlace(place) {
     if (!place || !place.relative_to) return void 0;
     const anchor = this.must(place.relative_to, "the thing to place it next to");
-    const side = SIDES.includes(place.side) ? place.side : "below";
+    const side = place.side && SIDES.includes(place.side) ? place.side : "below";
     return { anchor, side, gap: Number.isFinite(place.gap) ? place.gap : void 0, align: place.align };
   }
   // ---- mutations -------------------------------------------------------
-  addComponent({ id, label, kind = "service", near, importance, icon, look, place }) {
-    id = id ? slug(id) : slug(label);
+  addComponent({ id: rawId, label, kind = "service", near, importance, icon, look, place }) {
+    const id = rawId ? slug(rawId) : slug(label);
     if (this.items.has(id) || this.groups.has(id)) throw new Error(`"${id}" is already used by something else on the board; pick another id.`);
     if (!KINDS[kind]) kind = "generic";
-    label = wrap(cleanText(label), KINDS[kind].shape === "rectangle" ? 18 : 14);
+    const wrappedLabel = wrap(cleanText(label), KINDS[kind].shape === "rectangle" ? 18 : 14);
     const existed = this.components.has(id);
-    const old = existed ? this.components.get(id) : {};
+    const old = existed ? this.components.get(id) ?? {} : {};
     const prev = this.lastAdded && this.lastAdded !== id ? this.lastAdded : void 0;
-    if (!IMPORTANCE[importance]) importance = old.importance || "normal";
+    const resolvedImp = importance && IMPORTANCE[importance] ? importance : old.importance || "normal";
     this.components.set(id, {
       id,
-      label,
+      label: wrappedLabel,
       kind,
-      importance,
+      importance: resolvedImp,
       near: near ? slug(near) : old.near || prev,
       icon: icon !== void 0 ? iconFor(icon) : old.icon || "",
       look: { ...old.look || {}, ...look || {} },
@@ -6037,13 +6105,13 @@ var Board = class {
   }
   // Anything else you can draw on a whiteboard: text, a list, a sticky note,
   // a plain shape, an icon, a line, a freehand stroke or an image.
-  drawItem({ id, type = "text", text, title, items, icon, points, width, height, src, place, look }, fileLoader) {
+  drawItem({ id: rawId, type = "text", text, title, items, icon, points, width, height, src, place, look }, fileLoader) {
     if (!ITEM_TYPES.includes(type)) throw new Error(`Unknown type "${type}". Use one of: ${ITEM_TYPES.join(", ")}.`);
-    const base = id || title || text || items && items[0] || type;
-    const existed = id && this.items.has(slug(id));
-    id = existed ? slug(id) : id ? slug(id) : this.newId(base);
+    const base = rawId || title || text || items && items[0] || type;
+    const existed = Boolean(rawId && this.items.has(slug(rawId)));
+    const id = existed ? slug(rawId) : rawId ? slug(rawId) : this.newId(base);
     if (!existed && this.has(id)) throw new Error(`"${id}" is already on the board; use update/style/move to change it, or pick another id.`);
-    const old = existed ? this.items.get(id) : {};
+    const old = existed ? this.items.get(id) ?? {} : {};
     const it2 = { ...old, id, type, look: { ...old.look || {}, ...look || {} } };
     if (text !== void 0) it2.text = cleanText(text);
     if (title !== void 0) it2.title = cleanText(title);
@@ -6062,11 +6130,13 @@ var Board = class {
       it2.points = type === "freedraw" ? [[0, 0], [40, -10], [80, 5], [120, -5]] : [[0, 0], [it2.width || 160, 0]];
     }
     if (type === "image") {
-      if (src !== void 0) {
+      if (src !== void 0 && fileLoader) {
         const file = fileLoader(src);
-        this.files.set(file.id, file);
-        it2.fileId = file.id;
-        it2.aspect = file.aspect || 1;
+        if (file) {
+          this.files.set(file.id, file);
+          it2.fileId = file.id;
+          it2.aspect = file.aspect || 1;
+        }
       }
       if (!it2.fileId) throw new Error("An image needs src: a local file path, an http(s) URL or a data: URL.");
     }
@@ -6075,33 +6145,36 @@ var Board = class {
   }
   // Raw Excalidraw elements, for anything the other tools don't cover.
   // Coordinates are relative to the top-left of relative_to, or absolute.
-  drawRaw({ id, elements, relative_to }) {
-    id = id ? slug(id) : this.newId("sketch");
+  drawRaw({ id: rawId, elements, relative_to }) {
+    const id = rawId ? slug(rawId) : this.newId("sketch");
     const anchor = relative_to ? this.must(relative_to, "the anchor") : void 0;
     const allowed = /* @__PURE__ */ new Set(["rectangle", "ellipse", "diamond", "text", "arrow", "line", "freedraw", "frame"]);
     const els = elements.map((e, i) => {
-      if (!allowed.has(e.type)) throw new Error(`Element ${i} has type "${e.type}"; use one of ${[...allowed].join(", ")}.`);
-      return { ...e };
+      const t = String(e.type || "");
+      if (!allowed.has(t)) throw new Error(`Element ${i} has type "${String(e.type)}"; use one of ${[...allowed].join(", ")}.`);
+      return { ...e, type: t };
     });
     this.items.set(id, { id, type: "raw", elements: els, anchor });
     return { id };
   }
-  connect({ from, to, label, style = "solid", look }) {
-    from = this.resolve(from);
-    to = this.resolve(to);
-    for (const [end, raw] of [[from, arguments[0].from], [to, arguments[0].to]]) {
+  connect({ from: rawFrom, to: rawTo, label, style = "solid", look }) {
+    const from = this.resolve(rawFrom);
+    const to = this.resolve(rawTo);
+    for (const [end, raw] of [[from, rawFrom], [to, rawTo]]) {
       if (!end || !(this.components.has(end) || this.items.has(end) || this.notes.has(end))) {
         throw new Error(`Unknown thing "${raw}". Draw it first (add_component or draw), then connect.`);
       }
     }
-    const id = `e-${from}-${to}`;
+    const f = from;
+    const t = to;
+    const id = `e-${f}-${t}`;
     const old = this.edges.get(id);
-    this.edges.set(id, { id, from, to, label, style, look: { ...old?.look || {}, ...look || {} } });
+    this.edges.set(id, { id, from: f, to: t, label, style, look: { ...old?.look || {}, ...look || {} } });
     return { id };
   }
-  group({ id, label, members, look }) {
-    id = slug(id || label);
-    members = members.map((m) => this.must(m, "a group member"));
+  group({ id: rawId, label, members: rawMembers, look }) {
+    const id = slug(rawId || label);
+    const members = rawMembers.map((m) => this.must(m, "a group member"));
     for (const m of members) {
       if (!this.components.has(m) && !this.items.has(m)) throw new Error(`"${m}" can't go in a group; only boxes and drawn items can.`);
     }
@@ -6112,9 +6185,9 @@ var Board = class {
     this.groups.set(id, { id, label, members, look: { ...old?.look || {}, ...look || {} } });
     return { id };
   }
-  annotate({ target, text, side }) {
-    target = this.must(target, "the thing the note is about");
-    text = wrap(cleanText(text), 26);
+  annotate({ target: rawTarget, text: rawText, side }) {
+    const target = this.must(rawTarget, "the thing the note is about");
+    const text = wrap(cleanText(rawText), 26);
     if (side) {
       const id2 = this.newId(`n-${target}`);
       this.items.set(id2, { id: id2, type: "sticky", text, look: {}, place: { anchor: target, side } });
@@ -6126,8 +6199,8 @@ var Board = class {
     this.notes.set(id, { id, target, text });
     return { id };
   }
-  mark({ target, mark, color }) {
-    target = this.must(target, "the thing to mark");
+  mark({ target: rawTarget, mark, color }) {
+    const target = this.must(rawTarget, "the thing to mark");
     if (mark === "clear") {
       for (const [k, m] of this.marks) if (m.target === target) this.marks.delete(k);
       return { id: null };
@@ -6136,9 +6209,10 @@ var Board = class {
     this.marks.set(id, { id, target, mark, color });
     return { id };
   }
-  move({ id, relative_to, side = "below", gap, align }) {
-    id = this.must(id, "the thing to move");
+  move({ id: rawId, relative_to, side = "below", gap, align }) {
+    const id = this.must(rawId, "the thing to move");
     const place = this.normPlace({ relative_to, side, gap, align });
+    if (!place) throw new Error("Missing relative_to target.");
     if (place.anchor === id) throw new Error("Can't place something relative to itself.");
     this.pinned.delete(id);
     if (this.components.has(id)) this.components.get(id).place = place;
@@ -6149,15 +6223,18 @@ var Board = class {
     } else if (this.notes.has(id)) this.notes.get(id).place = place;
     else throw new Error(`"${id}" can't be moved; move the things it connects instead.`);
   }
-  restyle(id, look) {
-    id = this.must(id, "the thing to style");
+  restyle(rawId, look) {
+    const id = this.must(rawId, "the thing to style");
     const target = this.components.get(id) || this.items.get(id) || this.edges.get(id) || this.groups.get(id) || this.notes.get(id);
+    if (!target) return;
     target.look = { ...target.look || {}, ...look };
-    for (const k of Object.keys(target.look)) if (target.look[k] === null) delete target.look[k];
+    for (const k of Object.keys(target.look)) {
+      if (target.look[k] === null) delete target.look[k];
+    }
     if (look.layer) this.order.set(id, look.layer);
   }
-  update({ id, label, kind, text, importance, icon, items, title }) {
-    id = this.must(id);
+  update({ id: rawId, label, kind, text, importance, icon, items, title }) {
+    const id = this.must(rawId);
     if (this.components.has(id)) {
       const c = this.components.get(id);
       if (importance && IMPORTANCE[importance]) c.importance = importance;
@@ -6264,7 +6341,7 @@ ${c.label}` : c.label;
     return sizeFor(this.componentLabel(c), c.kind, c.importance);
   }
   itemText(it2) {
-    const f = FONT_SIZES[it2.look?.font_size] || it2.look?.font_size_px || 20;
+    const f = resolveFontSize(it2.look?.font_size, it2.look?.font_size_px || 20);
     switch (it2.type) {
       case "text":
         return wrap(it2.text || "", f >= 28 ? 28 : 40);
@@ -6275,8 +6352,8 @@ ${c.label}` : c.label;
       case "sticky":
         return wrap(it2.text || "", 26);
       case "icon":
-        return it2.text ? `${it2.icon}
-${wrap(it2.text, 14)}` : it2.icon;
+        return it2.text ? `${it2.icon || ""}
+${wrap(it2.text, 14)}` : it2.icon || "";
       case "rectangle":
       case "ellipse":
       case "diamond": {
@@ -6289,7 +6366,7 @@ ${label}` : label;
     }
   }
   itemSize(it2) {
-    const f = FONT_SIZES[it2.look?.font_size] || 20;
+    const f = resolveFontSize(it2.look?.font_size, 20);
     const t = this.itemText(it2);
     switch (it2.type) {
       case "text":
@@ -6300,28 +6377,34 @@ ${label}` : label;
         return { w: Math.max(56, s.w), h: Math.max(56, s.h + 30) };
       }
       case "sticky": {
-        const s = textSize(t, FONT_SIZES[it2.look?.font_size] || 16);
+        const s = textSize(t, resolveFontSize(it2.look?.font_size, 16));
         return { w: Math.max(150, s.w + 24), h: s.h + 24 };
       }
       case "rectangle":
       case "ellipse":
       case "diamond": {
-        const s = sizeFor(t || " ", shapeKind[it2.type], sizeImportance[it2.look?.font_size] || "normal");
+        const fsKey = typeof it2.look?.font_size === "string" ? it2.look.font_size : void 0;
+        const imp = fsKey && fsKey in sizeImportance ? sizeImportance[fsKey] : "normal";
+        const s = sizeFor(t || " ", shapeKind[it2.type], imp);
         return { w: it2.width || s.w, h: it2.height || s.h };
       }
       case "line":
       case "arrow":
       case "freedraw": {
-        const xs = it2.points.map((p) => p[0]), ys = it2.points.map((p) => p[1]);
+        const pts = it2.points || [[0, 0]];
+        const xs = pts.map((p) => p[0]);
+        const ys = pts.map((p) => p[1]);
         return { w: Math.max(1, Math.max(...xs) - Math.min(...xs)), h: Math.max(1, Math.max(...ys) - Math.min(...ys)) };
       }
       case "image": {
-        const w = it2.width || (it2.height ? it2.height * it2.aspect : 220);
-        return { w: Math.round(w), h: Math.round(it2.height || w / it2.aspect) };
+        const aspect = it2.aspect || 1;
+        const w = it2.width || (it2.height ? it2.height * aspect : 220);
+        return { w: Math.round(w), h: Math.round(it2.height || w / aspect) };
       }
       case "raw": {
-        let x2 = 1, y2 = 1;
-        for (const e of it2.elements) {
+        let x2 = 1;
+        let y2 = 1;
+        for (const e of it2.elements || []) {
           x2 = Math.max(x2, (e.x || 0) + (e.width || 100));
           y2 = Math.max(y2, (e.y || 0) + (e.height || 30));
         }
@@ -6363,7 +6446,8 @@ ${label}` : label;
     for (const c of cores) {
       const around = [...nbrs.get(c) || []];
       const natural = (n) => {
-        let out = 0, inn = 0;
+        let out = 0;
+        let inn = 0;
         for (const [a, b] of links) {
           if (a === c && b === n) out++;
           if (a === n && b === c) inn++;
@@ -6377,15 +6461,17 @@ ${label}` : label;
       for (const n of around) {
         const key = `${c}|${n}`;
         if (this.sides.has(key)) continue;
-        if (nbrs.get(n).size !== 1) continue;
-        let out = 0, inn = 0;
+        if ((nbrs.get(n)?.size ?? 0) !== 1) continue;
+        let out = 0;
+        let inn = 0;
         for (const m of around) {
           if (m === n) continue;
-          const counted = this.sides.has(`${c}|${m}`) || nbrs.get(m).size > 1;
+          const counted = this.sides.has(`${c}|${m}`) || (nbrs.get(m)?.size ?? 0) > 1;
           if (counted) sideOf(m) === "out" ? out++ : inn++;
         }
         const s = natural(n);
-        const same = s === "out" ? out : inn, other = s === "out" ? inn : out;
+        const same = s === "out" ? out : inn;
+        const other = s === "out" ? inn : out;
         this.sides.set(key, same - other >= 1 ? "flip" : "keep");
       }
       for (const n of around) {
@@ -6417,14 +6503,24 @@ ${label}` : label;
   // own row, children evenly spaced, elbow connectors between levels. Works
   // in all four directions. Fills in the graph's node positions and edge
   // routes the same way dagre would.
-  treeLayout(g, { root, links, reversed, blocks, sizes, routed, nodeOf: nodeOfEnd }) {
+  treeLayout(g, {
+    root,
+    links,
+    reversed,
+    blocks,
+    sizes,
+    routed,
+    nodeOf: nodeOfEnd
+  }) {
     const vertical = this.direction === "TB" || this.direction === "BT";
     const nodes = g.nodes().filter((n) => !n.startsWith("grp:"));
     const dims = (n) => {
       const b = blocks.get(n);
       const s = sizes.get(n);
-      const bw = b ? b.w : s.w, bh = b ? b.h : s.h;
-      const ax = b ? b.ox + s.w / 2 : bw / 2, ay = b ? b.oy + s.h / 2 : bh / 2;
+      const bw = b ? b.w : s.w;
+      const bh = b ? b.h : s.h;
+      const ax = b ? b.ox + s.w / 2 : bw / 2;
+      const ay = b ? b.oy + s.h / 2 : bh / 2;
       return vertical ? { cross: bw, flow: bh, a: ax, boxStart: b ? b.oy : 0, boxEnd: b ? b.oy + s.h : bh } : { cross: bh, flow: bw, a: ay, boxStart: b ? b.ox : 0, boxEnd: b ? b.ox + s.w : bw };
     };
     const kids = new Map(nodes.map((n) => [n, []]));
@@ -6470,11 +6566,16 @@ ${label}` : label;
     const depth = /* @__PURE__ */ new Map();
     const setDepth = (n, d) => {
       depth.set(n, d);
-      for (const k of kids.get(n)) setDepth(k, d + 1);
+      for (const k of kids.get(n) || []) setDepth(k, d + 1);
     };
     for (const r of roots) setDepth(r, 0);
     const labelled = /* @__PURE__ */ new Set();
-    for (const e of this.edges.values()) if (e.label) labelled.add(`${e.from}|${e.to}`), labelled.add(`${e.to}|${e.from}`);
+    for (const e of this.edges.values()) {
+      if (e.label) {
+        labelled.add(`${e.from}|${e.to}`);
+        labelled.add(`${e.to}|${e.from}`);
+      }
+    }
     const rowFlow = [];
     for (const n of nodes) {
       const d = depth.get(n) || 0;
@@ -6488,19 +6589,20 @@ ${label}` : label;
     for (let d = 1; d < rowFlow.length; d++) rowStart[d] = rowStart[d - 1] + (rowFlow[d - 1] || 0) + gapAfter(d - 1);
     const sep = 90;
     const gapBetween = (a, b) => {
-      let g2 = sep;
+      let gGap = sep;
       for (const e of this.edges.values()) {
         const ends = [nodeOfEnd(e.from), nodeOfEnd(e.to)];
-        if (e.label && ends.includes(a) && ends.includes(b)) g2 = Math.max(g2, edgeLabelSize(e.label).w + 70);
+        if (e.label && ends.includes(a) && ends.includes(b)) gGap = Math.max(gGap, edgeLabelSize(e.label).w + 70);
       }
-      return g2;
+      return gGap;
     };
     const ext = /* @__PURE__ */ new Map();
     const measure = (n) => {
       const dm = dims(n);
-      const ks = kids.get(n);
+      const ks = kids.get(n) || [];
       const offs = /* @__PURE__ */ new Map();
-      let L = dm.a, R = dm.cross - dm.a;
+      let L = dm.a;
+      let R = dm.cross - dm.a;
       if (ks.length) {
         ks.forEach(measure);
         let pos = 0;
@@ -6545,13 +6647,18 @@ ${label}` : label;
     }
     routed.clear();
     for (const e of g.edges()) {
-      const v = e.v, w = e.w;
-      if (!treeEdges.has(`${v}>${w}`) || e.name?.startsWith("near-")) continue;
-      const dv = dims(v), dw = dims(w);
-      const pv = rowStart[depth.get(v)] + dv.boxEnd;
-      const cw = rowStart[depth.get(w)] + dw.boxStart;
-      const mid = rowStart[depth.get(w)] - gapAfter(depth.get(v)) / 2;
-      const a = centre.get(v), b = centre.get(w);
+      const v = e.v;
+      const w = e.w;
+      if (!treeEdges.has(`${v}>${w}`) || e.name?.startsWith("near-") || !e.name) continue;
+      const dv = dims(v);
+      const dw = dims(w);
+      const dvDepth = depth.get(v) || 0;
+      const dwDepth = depth.get(w) || 0;
+      const pv = rowStart[dvDepth] + dv.boxEnd;
+      const cw = rowStart[dwDepth] + dw.boxStart;
+      const mid = rowStart[dwDepth] - gapAfter(dvDepth) / 2;
+      const a = centre.get(v);
+      const b = centre.get(w);
       const label = this.edges.get(e.name)?.label;
       const lp = toXY(b, label ? (mid + cw) / 2 + 6 : (mid + cw) / 2);
       const pts = [toXY(a, pv), toXY(a, mid), toXY(b, mid), lp, toXY(b, cw)].filter((p, i, arr) => i === 0 || Math.hypot(p.x - arr[i - 1].x, p.y - arr[i - 1].y) > 1);
@@ -6574,7 +6681,7 @@ ${label}` : label;
     const attachSides = /* @__PURE__ */ new Set(["below", "above", "left", "right"]);
     const attachedTo = (it2) => it2.type !== "raw" && it2.place && attachSides.has(it2.place.side) && this.components.has(it2.place.anchor) && !this.pinned.has(it2.id) ? it2.place.anchor : null;
     const freeItem = (it2) => it2.type !== "raw" && !this.pinned.has(it2.id) && (!it2.place || it2.place.side === "inside" && this.groups.has(it2.place.anchor));
-    const movedComp = (c) => !!c.place && this.resolve(c.place.anchor) && c.place.anchor !== c.id;
+    const movedComp = (c) => Boolean(c.place && this.resolve(c.place.anchor) && c.place.anchor !== c.id);
     const sizes = /* @__PURE__ */ new Map();
     for (const c of comps) sizes.set(c.id, this.componentSize(c));
     for (const it2 of items) sizes.set(it2.id, this.itemSize(it2));
@@ -6590,13 +6697,14 @@ ${label}` : label;
     const cores = new Set(this.coreIds());
     const links = [];
     for (const e of this.edges.values()) {
-      const a = nodeOf(e.from), b = nodeOf(e.to);
+      const a = nodeOf(e.from);
+      const b = nodeOf(e.to);
       if (!a || !b || a === b) continue;
       links.push([a, b]);
     }
     const pairKey = (a, b) => a < b ? `${a}|${b}` : `${b}|${a}`;
     const depth = /* @__PURE__ */ new Map();
-    const root = this.root && nodeOf(this.root);
+    const root = this.root ? nodeOf(this.root) : null;
     if (root) {
       depth.set(root, 0);
       const queue = [root];
@@ -6628,28 +6736,33 @@ ${label}` : label;
       RL: { in: "right", out: "left" },
       TB: { in: "above", out: "below" },
       BT: { in: "below", out: "above" }
-    }[this.direction];
+    };
     const crossSide = vertical ? "right" : "below";
     const sideFor = (compId, side) => {
       const b = busy.get(compId);
-      if (b && (side === flowSide.in && b.has("in") || side === flowSide.out && b.has("out"))) return crossSide;
+      const fs5 = flowSide[this.direction];
+      if (b && (side === fs5.in && b.has("in") || side === fs5.out && b.has("out"))) return crossSide;
       return side;
     };
     const blocks = /* @__PURE__ */ new Map();
     for (const c of comps) {
       const { w, h } = sizes.get(c.id);
       const parts = /* @__PURE__ */ new Map();
-      let minX = 0, minY = 0, maxX = w, maxY = h;
+      let minX = 0;
+      let minY = 0;
+      let maxX = w;
+      let maxY = h;
       const stack = { below: h, above: 0, right: w, left: 0 };
       for (const it2 of items) {
-        if (attachedTo(it2) !== c.id) continue;
+        if (attachedTo(it2) !== c.id || !it2.place) continue;
         const s = sizes.get(it2.id);
         const gap = it2.place.gap ?? 24;
         const al = it2.place.align;
         const side = sideFor(c.id, it2.place.side);
         const alongX = al === "start" ? 0 : al === "end" ? w - s.w : (w - s.w) / 2;
         const alongY = al === "start" ? 0 : al === "end" ? h - s.h : (h - s.h) / 2;
-        let rx, ry;
+        let rx;
+        let ry;
         if (side === "below") {
           rx = alongX;
           ry = stack.below + gap;
@@ -6700,7 +6813,8 @@ ${label}` : label;
     }
     const routed = /* @__PURE__ */ new Map();
     for (const e of this.edges.values()) {
-      const a = nodeOf(e.from), b = nodeOf(e.to);
+      const a = nodeOf(e.from);
+      const b = nodeOf(e.to);
       if (!a || !b || a === b) continue;
       const rev = reversed(a, b);
       const { w, h } = edgeLabelSize(e.label);
@@ -6726,7 +6840,8 @@ ${label}` : label;
     const placeBlock = (c, bx, by) => {
       const b = blocks.get(c.id);
       const { w, h } = sizes.get(c.id);
-      const cx = bx + b.ox, cy = by + b.oy;
+      const cx = bx + b.ox;
+      const cy = by + b.oy;
       rects.set(c.id, { x: Math.round(cx), y: Math.round(cy), w, h });
       blockRects.set(c.id, { x: Math.round(bx), y: Math.round(by), w: b.w, h: b.h });
       for (const [iid, p] of b.parts) {
@@ -6748,7 +6863,8 @@ ${label}` : label;
       const pin = this.pinned.get(c.id);
       const r = rects.get(c.id);
       if (!pin || !r) continue;
-      const dx = pin.x - r.x, dy = pin.y - r.y;
+      const dx = pin.x - r.x;
+      const dy = pin.y - r.y;
       const b = blockRects.get(c.id);
       placeBlock(c, b.x + dx, b.y + dy);
     }
@@ -6760,9 +6876,10 @@ ${label}` : label;
       if (!ge2?.points) continue;
       let pts = ge2.points.map((p) => [Math.round(p.x), Math.round(p.y)]);
       const na = g.node(nodeOf(e.from));
-      const d0 = Math.hypot(pts[0][0] - na.x, pts[0][1] - na.y), d1 = Math.hypot(pts.at(-1)[0] - na.x, pts.at(-1)[1] - na.y);
+      const d0 = Math.hypot(pts[0][0] - na.x, pts[0][1] - na.y);
+      const d1 = Math.hypot(pts[pts.length - 1][0] - na.x, pts[pts.length - 1][1] - na.y);
       if (d1 < d0) pts.reverse();
-      const label = e.label && ge2.x != null ? { x: Math.round(ge2.x), y: Math.round(ge2.y) } : null;
+      const label = e.label && ge2.x != null && ge2.y != null ? { x: Math.round(ge2.x), y: Math.round(ge2.y) } : null;
       pts = centerOn(pts, label);
       edgeRoutes.set(e.id, { pts, label, elbow: !!ge2.elbow });
     }
@@ -6772,27 +6889,32 @@ ${label}` : label;
     for (const it2 of items) if (!rects.has(it2.id) && it2.type !== "raw") pending.push({ kind: "item", x: it2 });
     const frameRect = (gid) => {
       const grp = this.groups.get(gid);
-      const ms = grp.members.map((m) => blockRects.get(m) || rects.get(m)).filter(Boolean);
+      if (!grp) return null;
+      const ms = grp.members.map((m) => blockRects.get(m) || rects.get(m)).filter((m) => Boolean(m));
       if (!ms.length) return null;
-      const x1 = Math.min(...ms.map((m) => m.x)) - 32, y1 = Math.min(...ms.map((m) => m.y)) - 52;
-      const x2 = Math.max(...ms.map((m) => m.x + m.w)) + 32, y2 = Math.max(...ms.map((m) => m.y + m.h)) + 32;
+      const x1 = Math.min(...ms.map((m) => m.x)) - 32;
+      const y1 = Math.min(...ms.map((m) => m.y)) - 52;
+      const x2 = Math.max(...ms.map((m) => m.x + m.w)) + 32;
+      const y2 = Math.max(...ms.map((m) => m.y + m.h)) + 32;
       return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
     };
-    const anchorRect = (id) => rects.get(id) || (this.groups.has(id) ? frameRect(id) : null) || noteRects.get(id) || edgeLabelRect(id);
     const noteRects = /* @__PURE__ */ new Map();
     const edgeLabelRect = (id) => {
       const r = edgeRoutes.get(id);
       if (r?.label) {
-        const s = edgeLabelSize(this.edges.get(id).label);
+        const s = edgeLabelSize(this.edges.get(id)?.label);
         return { x: r.label.x - s.w / 2, y: r.label.y - s.h / 2, w: s.w, h: s.h };
       }
       const e = this.edges.get(id);
       if (!e) return null;
-      const a = rects.get(e.from), b = rects.get(e.to);
+      const a = rects.get(e.from);
+      const b = rects.get(e.to);
       if (!a || !b) return null;
-      const mx = (a.x + a.w / 2 + b.x + b.w / 2) / 2, my = (a.y + a.h / 2 + b.y + b.h / 2) / 2;
+      const mx = (a.x + a.w / 2 + b.x + b.w / 2) / 2;
+      const my = (a.y + a.h / 2 + b.y + b.h / 2) / 2;
       return { x: mx - 10, y: my - 10, w: 20, h: 20 };
     };
+    const anchorRect = (id) => rects.get(id) || (this.groups.has(id) ? frameRect(id) : null) || noteRects.get(id) || edgeLabelRect(id);
     for (let pass = 0; pass < 6 && pending.length; pass++) {
       for (let i = 0; i < pending.length; i++) {
         const p = pending[i];
@@ -6802,7 +6924,7 @@ ${label}` : label;
         }
         const pin = this.pinned.get(p.x.id);
         const place = p.x.place;
-        let ar2 = place ? anchorRect(place.anchor) : null;
+        const ar2 = place ? anchorRect(place.anchor) : null;
         if (place && !ar2 && !pin) continue;
         if (p.kind === "comp") {
           const b = blocks.get(p.x.id);
@@ -6813,7 +6935,7 @@ ${label}` : label;
           const s = sizes.get(p.x.id);
           let r;
           if (pin) r = { x: pin.x, y: pin.y };
-          else if (ar2) r = placeRel(ar2, place, s.w, s.h, obstacles(p.x.id));
+          else if (ar2 && place) r = placeRel(ar2, place, s.w, s.h, obstacles(p.x.id));
           else {
             const all = obstacles();
             const maxX = all.length ? Math.max(...all.map((o) => o.x + o.w)) : 40;
@@ -6830,7 +6952,8 @@ ${label}` : label;
       const s = sizes.get(it2.id);
       const ar2 = it2.anchor ? anchorRect(it2.anchor) : null;
       const pin = this.pinned.get(it2.id);
-      const x = pin ? pin.x : ar2 ? ar2.x : 0, y = pin ? pin.y : ar2 ? ar2.y : 0;
+      const x = pin ? pin.x : ar2 ? ar2.x : 0;
+      const y = pin ? pin.y : ar2 ? ar2.y : 0;
       rects.set(it2.id, { x, y, w: s.w, h: s.h });
     }
     const components = comps.filter((c) => rects.has(c.id)).map((c) => {
@@ -6848,17 +6971,24 @@ ${label}` : label;
     });
     const edges = [...this.edges.values()].map((e) => {
       const route = edgeRoutes.get(e.id);
-      const a = rects.get(e.from), b = rects.get(e.to);
+      const a = rects.get(e.from);
+      const b = rects.get(e.to);
       if (!route || !a || !b) return { ...e };
-      const pts = route.pts.map((p) => [...p]);
+      const pts = route.pts.map((p) => [p[0], p[1]]);
       if (pts.length >= 2) {
         pts[0] = clipRect(a, pts[1]);
         pts[pts.length - 1] = clipRect(b, pts[pts.length - 2]);
       }
       const label = route.label;
-      return { ...e, points: pts, elbow: route.elbow, labelBox: label ? (({ w, h }) => ({ x: label.x - w / 2, y: label.y - h / 2, w, h }))(edgeLabelSize(e.label)) : null };
+      return {
+        ...e,
+        points: pts,
+        elbow: route.elbow,
+        labelBox: label ? (({ w, h }) => ({ x: label.x - w / 2, y: label.y - h / 2, w, h }))(edgeLabelSize(e.label)) : null
+      };
     });
     const liveGroups = [...this.groups.values()].filter((grp) => grp.members.some((m) => rects.has(m)));
+    const groupOfAny = (id) => [...this.groups.values()].some((gItem) => gItem.members.includes(id));
     const tagAlong = (gid) => {
       const inside = new Set(this.groups.get(gid).members);
       let grew = true;
@@ -6874,22 +7004,26 @@ ${label}` : label;
       }
       return inside;
     };
-    const groupOfAny = (id) => [...this.groups.values()].some((g2) => g2.members.includes(id));
-    const frames = new Map(liveGroups.map((grp) => {
-      const ms = [...tagAlong(grp.id)].map((m) => blockRects.get(m) || rects.get(m)).filter(Boolean);
-      for (const it2 of items) if (it2.place?.side === "inside" && it2.place.anchor === grp.id && rects.has(it2.id)) ms.push(rects.get(it2.id));
-      const x1 = Math.min(...ms.map((m) => m.x)) - 32, y1 = Math.min(...ms.map((m) => m.y)) - 52;
-      const x2 = Math.max(...ms.map((m) => m.x + m.w)) + 32, y2 = Math.max(...ms.map((m) => m.y + m.h)) + 32;
-      return [grp.id, { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }];
-    }));
+    const frames = new Map(
+      liveGroups.map((grp) => {
+        const ms = [...tagAlong(grp.id)].map((m) => blockRects.get(m) || rects.get(m)).filter((m) => Boolean(m));
+        for (const it2 of items) if (it2.place?.side === "inside" && it2.place.anchor === grp.id && rects.has(it2.id)) ms.push(rects.get(it2.id));
+        const x1 = Math.min(...ms.map((m) => m.x)) - 32;
+        const y1 = Math.min(...ms.map((m) => m.y)) - 52;
+        const x2 = Math.max(...ms.map((m) => m.x + m.w)) + 32;
+        const y2 = Math.max(...ms.map((m) => m.y + m.h)) + 32;
+        return [grp.id, { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }];
+      })
+    );
     const groupOf = (id) => liveGroups.find((grp) => grp.members.includes(id))?.id;
-    const notes = this.placeNotes({ rects, components, edges, frames, groupOf, anchorRect });
+    const notes = this.placeNotes({ rects, edges, frames, groupOf, anchorRect });
     for (const n of notes) noteRects.set(n.id, n);
     for (const grp of liveGroups) {
       const f = frames.get(grp.id);
       for (const n of notes) {
         if (!grp.members.includes(n.target)) continue;
-        const x2 = Math.max(f.x + f.w, n.x + n.w + 16), y2 = Math.max(f.y + f.h, n.y + n.h + 16);
+        const x2 = Math.max(f.x + f.w, n.x + n.w + 16);
+        const y2 = Math.max(f.y + f.h, n.y + n.h + 16);
         f.x = Math.min(f.x, n.x - 16);
         f.y = Math.min(f.y, n.y - 16);
         f.w = x2 - f.x;
@@ -6906,8 +7040,8 @@ ${label}` : label;
     const marks = [...this.marks.values()].map((m) => {
       const r = anchorRect(m.target) || noteRects.get(m.target);
       return r ? { ...m, x: r.x, y: r.y, w: r.w, h: r.h } : null;
-    }).filter(Boolean);
-    return this.lastLayout = {
+    }).filter((m) => Boolean(m));
+    this.lastLayout = {
       rev: ++this.rev,
       direction: this.direction,
       root: this.root,
@@ -6920,13 +7054,20 @@ ${label}` : label;
       order: Object.fromEntries(this.order),
       files: [...this.files.values()]
     };
+    return this.lastLayout;
   }
   // A note goes right next to what it talks about, in the first free spot
   // around it, the way you'd scribble beside a box rather than in a corner.
-  placeNotes({ rects, components, edges, frames, groupOf, anchorRect }) {
+  placeNotes({
+    rects,
+    edges,
+    frames,
+    groupOf,
+    anchorRect
+  }) {
     const placed = [];
     const boxes = [...rects.values()];
-    const labels = edges.filter((e) => e.labelBox).map((e) => e.labelBox);
+    const labels = edges.filter((e) => Boolean(e.labelBox)).map((e) => e.labelBox);
     const segs = [];
     for (const e of edges) {
       if (!e.points) continue;
@@ -6949,16 +7090,18 @@ ${label}` : label;
         continue;
       }
       const ownGroup = this.components.has(n.target) || this.items.has(n.target) ? groupOf(n.target) : n.target;
-      const own = ownGroup && frames.get(ownGroup);
+      const own = ownGroup ? frames.get(ownGroup) : void 0;
       const members = new Set(ownGroup ? this.groups.get(ownGroup)?.members || [] : []);
       const stretchHits = (r) => {
         if (!own) return false;
-        const x1 = Math.min(own.x, r.x - 16), y1 = Math.min(own.y, r.y - 16);
+        const x1 = Math.min(own.x, r.x - 16);
+        const y1 = Math.min(own.y, r.y - 16);
         const f = { x: x1, y: y1, w: Math.max(own.x + own.w, r.x + r.w + 16) - x1, h: Math.max(own.y + own.h, r.y + r.h + 16) - y1 };
         return [...rects].some(([id, c]) => !members.has(id) && overlaps(f, c, 8) && !overlaps(own, c, 0)) || [...frames].some(([gid, g]) => gid !== ownGroup && overlaps(f, g, 8));
       };
       const blocked = (r) => boxes.some((b) => overlaps(r, b, 22)) || labels.some((b) => overlaps(r, b, 6)) || placed.some((b) => overlaps(r, b, 12)) || [...frames].some(([gid, f]) => gid !== ownGroup && overlaps(r, f, 10)) || segs.some(([p, q2]) => segHitsRect(p, q2, { x: r.x - 6, y: r.y - 6, w: r.w + 12, h: r.h + 12 })) || stretchHits(r);
-      const cx = t.x + t.w / 2, cy = t.y + t.h / 2;
+      const cx = t.x + t.w / 2;
+      const cy = t.y + t.h / 2;
       const spots = (d) => {
         const below = [[cx - w / 2, t.y + t.h + d], [t.x, t.y + t.h + d], [t.x + t.w - w, t.y + t.h + d]];
         const above = [[cx - w / 2, t.y - h - d], [t.x, t.y - h - d], [t.x + t.w - w, t.y - h - d]];
@@ -6989,7 +7132,7 @@ ${label}` : label;
     if (!this.components.size && !this.items.size && !this.userSummary.length) return "The board is empty.";
     const lookStr = (l) => {
       const keys = Object.entries(l || {}).filter(([k]) => k !== "layer");
-      return keys.length ? ` {${keys.map(([k, v]) => `${k}: ${v}`).join(", ")}}` : "";
+      return keys.length ? ` {${keys.map(([k, v]) => `${k}: ${String(v)}`).join(", ")}}` : "";
     };
     const placeStr = (p) => p ? ` ${p.side} ${p.anchor}` : "";
     const groupOf = (id) => [...this.groups.values()].find((g) => g.members.includes(id));
@@ -7003,7 +7146,7 @@ ${label}` : label;
     if (this.items.size) {
       lines.push("Drawn items:");
       for (const it2 of this.items.values()) {
-        const what = it2.type === "raw" ? `${it2.elements.length} raw elements` : it2.type === "image" ? "image" : `"${this.itemText(it2).replace(/\n/g, " / ")}"`;
+        const what = it2.type === "raw" ? `${(it2.elements || []).length} raw elements` : it2.type === "image" ? "image" : `"${this.itemText(it2).replace(/\n/g, " / ")}"`;
         const grp = groupOf(it2.id);
         lines.push(`- ${it2.id}: ${it2.type} ${what}${placeStr(it2.place)}${it2.anchor ? ` relative to ${it2.anchor}` : ""}${grp ? ` in group ${grp.id}` : ""}${lookStr(it2.look)}`);
       }
@@ -7031,14 +7174,18 @@ ${label}` : label;
       ...L.notes.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: n.h }))
     ].filter((r) => [r.x, r.y, r.w, r.h].every(Number.isFinite));
     if (placed.length) {
-      const x1 = Math.min(...placed.map((r) => r.x)), x2 = Math.max(...placed.map((r) => r.x + r.w));
-      const y1 = Math.min(...placed.map((r) => r.y)), y2 = Math.max(...placed.map((r) => r.y + r.h));
+      const x1 = Math.min(...placed.map((r) => r.x));
+      const x2 = Math.max(...placed.map((r) => r.x + r.w));
+      const y1 = Math.min(...placed.map((r) => r.y));
+      const y2 = Math.max(...placed.map((r) => r.y + r.h));
       const third = (v, a, b, names) => b - a < 1 ? names[1] : names[Math.min(2, Math.floor((v - a) / (b - a) * 3))];
       const mode = this.root ? `a tree hanging ${{ TB: "down", BT: "up", LR: "right", RL: "left" }[this.direction]} from ${this.root}` : `flowing ${{ LR: "left to right", RL: "right to left", TB: "top to bottom", BT: "bottom to top" }[this.direction]}`;
       lines.push(`Where things are, as drawn (layout: ${mode}; x grows right, y grows down):`);
       for (const r of placed) {
-        const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
-        const row = third(cy, y1, y2, ["top", "middle", "bottom"]), col = third(cx, x1, x2, ["left", "centre", "right"]);
+        const cx = r.x + r.w / 2;
+        const cy = r.y + r.h / 2;
+        const row = third(cy, y1, y2, ["top", "middle", "bottom"]);
+        const col = third(cx, x1, x2, ["left", "centre", "right"]);
         lines.push(`- ${r.id}: ${row === "middle" && col === "centre" ? "centre" : `${row} ${col}`} (x ${Math.round(r.x - x1)}, y ${Math.round(r.y - y1)}, ${Math.round(r.w)}x${Math.round(r.h)})`);
       }
     }
@@ -7050,7 +7197,7 @@ ${label}` : label;
   }
 };
 
-// src/server/hub.js
+// src/server/hub.ts
 import http from "node:http";
 import fs2 from "node:fs";
 import path2 from "node:path";
@@ -7067,13 +7214,17 @@ var import_websocket = __toESM(require_websocket(), 1);
 var import_websocket_server = __toESM(require_websocket_server(), 1);
 var wrapper_default = import_websocket.default;
 
-// src/server/voice.js
+// src/server/voice.ts
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 var CONFIG_FILE = process.env.WHITEBOARD_VOICE_CONFIG || path.join(os.homedir(), ".config", "whiteboard", "voice.json");
-var ENV_KEYS = { elevenlabs: "ELEVENLABS_API_KEY", openai: "OPENAI_API_KEY", deepgram: "DEEPGRAM_API_KEY" };
+var ENV_KEYS = {
+  elevenlabs: "ELEVENLABS_API_KEY",
+  openai: "OPENAI_API_KEY",
+  deepgram: "DEEPGRAM_API_KEY"
+};
 var PROVIDERS = Object.keys(ENV_KEYS);
 var isHosted = () => process.env.SKISS_HOSTED === "1";
 var TECH_TERMS = [
@@ -7140,7 +7291,8 @@ function writeConfig(cfg) {
 }
 var MOCK = !!process.env.WHITEBOARD_VOICE_MOCK;
 function mockWav(text) {
-  const rate = 16e3, secs = Math.min(6, 0.4 + text.length / 16);
+  const rate = 16e3;
+  const secs = Math.min(6, 0.4 + text.length / 16);
   const n = Math.round(rate * secs);
   const buf = Buffer.alloc(44 + n * 2);
   buf.write("RIFF", 0);
@@ -7195,10 +7347,11 @@ function voiceStatus(opts = {}) {
 function saveKey(provider, key) {
   if (isHosted()) throw hostedForbidden();
   if (!PROVIDERS.includes(provider)) throw new Error(`Unknown provider ${provider}`);
+  const p = provider;
   const cfg = readConfig();
   cfg.keys = { ...cfg.keys || {} };
-  if (key) cfg.keys[provider] = key.trim();
-  else delete cfg.keys[provider];
+  if (key) cfg.keys[p] = key.trim();
+  else delete cfg.keys[p];
   writeConfig(cfg);
 }
 async function providerError(res, provider) {
@@ -7227,7 +7380,11 @@ async function listElevenVoices() {
   const res = await fetch("https://api.elevenlabs.io/v1/voices", { headers: { "xi-api-key": key } });
   if (!res.ok) throw await providerError(res, "elevenlabs");
   const data = await res.json();
-  return (data.voices || []).map((v) => ({ id: v.voice_id, name: v.name, desc: [v.labels?.accent, v.labels?.gender, v.labels?.description || v.labels?.descriptive].filter(Boolean).join(", ") }));
+  return (data.voices || []).map((v) => ({
+    id: v.voice_id,
+    name: v.name,
+    desc: [v.labels?.accent, v.labels?.gender, v.labels?.description || v.labels?.descriptive].filter(Boolean).join(", ")
+  }));
 }
 function setElevenVoice(id) {
   if (isHosted()) throw hostedForbidden();
@@ -7241,7 +7398,7 @@ function sweepClips() {
   for (const [id, c] of clips) if (c.at < old) clips.delete(id);
 }
 async function ttsFetch(provider, text, opts) {
-  if (MOCK) return new Response(mockWav(text), { headers: { "content-type": "audio/wav" } });
+  if (MOCK) return new Response(new Uint8Array(mockWav(text)), { headers: { "content-type": "audio/wav" } });
   if (provider === "elevenlabs") {
     const voice = opts.voice || (isHosted() ? DEFAULT_ELEVEN_VOICE : readConfig().elevenlabs_voice || DEFAULT_ELEVEN_VOICE);
     const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice)}/stream?output_format=mp3_44100_128`, {
@@ -7264,7 +7421,7 @@ async function ttsFetch(provider, text, opts) {
       headers: { authorization: `Bearer ${keyFor("openai")}`, "content-type": "application/json" },
       body: JSON.stringify({
         model: opts.model || "gpt-4o-mini-tts",
-        voice: OPENAI_VOICES.includes(opts.voice) ? opts.voice : "ash",
+        voice: opts.voice && OPENAI_VOICES.includes(opts.voice) ? opts.voice : "ash",
         input: text,
         response_format: "mp3",
         instructions: "You are a friendly senior engineer thinking out loud at a whiteboard with a colleague. Speak casually and warmly at a relaxed conversational pace, with natural pauses, like a real person, not an announcer."
@@ -7277,23 +7434,26 @@ async function ttsFetch(provider, text, opts) {
 }
 function prepareClip(provider, text, opts = {}) {
   sweepClips();
-  if (!keyFor(provider)) throw new Error(`No ${provider} key saved`);
+  if (!PROVIDERS.includes(provider)) throw new Error(`No text-to-speech for ${provider}`);
+  const p = provider;
+  if (!keyFor(p)) throw new Error(`No ${p} key saved`);
   const id = crypto.randomBytes(12).toString("hex");
   const clip = { chunks: [], done: false, error: null, listeners: /* @__PURE__ */ new Set(), at: Date.now(), mime: "audio/mpeg" };
   clips.set(id, clip);
   const notify = () => {
     for (const l of clip.listeners) l();
   };
-  (async () => {
+  void (async () => {
     try {
-      const res = await ttsFetch(provider, text, opts);
+      const res = await ttsFetch(p, text, opts);
       clip.mime = res.headers.get("content-type") || "audio/mpeg";
+      if (!res.body) throw new Error("Empty response body");
       for await (const chunk of res.body) {
         clip.chunks.push(Buffer.from(chunk));
         notify();
       }
     } catch (err) {
-      clip.error = err;
+      clip.error = err instanceof Error ? err : new Error(String(err));
     }
     clip.done = true;
     notify();
@@ -7350,14 +7510,18 @@ function hintTerms(hints) {
   return out.slice(0, 80);
 }
 async function transcribe(provider, audio, mime, { hints, title, lang } = {}) {
-  const key = keyFor(provider);
-  if (!key) throw new Error(`No ${provider} key saved`);
+  if (!provider || !PROVIDERS.includes(provider)) {
+    throw new Error(`No speech-to-text for ${provider}`);
+  }
+  const p = provider;
+  const key = keyFor(p);
+  if (!key) throw new Error(`No ${p} key saved`);
   const terms = hintTerms(hints);
   if (MOCK) return `mock transcript of ${audio.length} bytes`;
   const ext = mime.includes("wav") ? "wav" : mime.includes("mp4") ? "mp4" : mime.includes("ogg") ? "ogg" : "webm";
-  const file = new Blob([audio], { type: mime });
+  const file = new Blob([new Uint8Array(audio)], { type: mime });
   const language = (lang || "").split("-")[0] || void 0;
-  if (provider === "elevenlabs") {
+  if (p === "elevenlabs") {
     const attempt = async (model, withTerms) => {
       const form = new FormData();
       form.append("model_id", model);
@@ -7374,7 +7538,7 @@ async function transcribe(provider, audio, mime, { hints, title, lang } = {}) {
     const data = await res.json();
     return (data.text || "").trim();
   }
-  if (provider === "openai") {
+  if (p === "openai") {
     const form = new FormData();
     form.append("model", "gpt-4o-transcribe");
     form.append("file", file, `speech.${ext}`);
@@ -7388,14 +7552,14 @@ async function transcribe(provider, audio, mime, { hints, title, lang } = {}) {
     const data = await res.json();
     return (data.text || "").trim();
   }
-  if (provider === "deepgram") {
+  if (p === "deepgram") {
     const q2 = new URLSearchParams({ model: "nova-3", smart_format: "true", punctuate: "true" });
     if (language) q2.set("language", language);
     for (const t of terms.slice(0, 50)) q2.append("keyterm", t);
     const res = await fetch(`https://api.deepgram.com/v1/listen?${q2}`, {
       method: "POST",
       headers: { authorization: `Token ${key}`, "content-type": mime },
-      body: audio
+      body: new Uint8Array(audio)
     });
     if (!res.ok) throw await providerError(res, "deepgram");
     const data = await res.json();
@@ -7404,7 +7568,7 @@ async function transcribe(provider, audio, mime, { hints, title, lang } = {}) {
   throw new Error(`No speech-to-text for ${provider}`);
 }
 
-// src/server/hub.js
+// src/server/hub.ts
 var MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript",
@@ -7415,6 +7579,30 @@ var MIME = {
   ".png": "image/png"
 };
 var Hub = class {
+  webRoot;
+  onMessage;
+  getSnapshot;
+  getMetrics;
+  onApiMetric;
+  log;
+  clients;
+  pending;
+  seq;
+  port;
+  starting;
+  mode;
+  remoteUrl;
+  relayWs;
+  remoteClientCount;
+  sessionId;
+  hostSecret;
+  viewToken;
+  closing;
+  _relayRetry;
+  _relayReconnectTimer;
+  _retryingRelay;
+  wss;
+  server;
   constructor({ webRoot: webRoot2, onMessage, getSnapshot, getMetrics, onApiMetric, log: log2 }) {
     this.webRoot = webRoot2;
     this.onMessage = onMessage;
@@ -7497,7 +7685,8 @@ var Hub = class {
       this.log(`board relay on ${baseUrl}/s/${this.sessionId}`);
       return this.remoteUrl;
     } catch (err) {
-      this.log(`relay ${baseUrl} still unavailable (${err.message}); staying on localhost`);
+      const msg = err instanceof Error ? err.message : String(err);
+      this.log(`relay ${baseUrl} still unavailable (${msg}); staying on localhost`);
       return this.url;
     }
   }
@@ -7511,7 +7700,8 @@ var Hub = class {
         this.log(`board relay on ${baseUrl}/s/${this.sessionId}`);
         return this.remoteUrl;
       } catch (err) {
-        this.log(`relay ${baseUrl} unavailable (${err.message}); falling back to localhost`);
+        const msg = err instanceof Error ? err.message : String(err);
+        this.log(`relay ${baseUrl} unavailable (${msg}); falling back to localhost`);
       }
     }
     return this._listenLocal();
@@ -7576,7 +7766,7 @@ var Hub = class {
       ws.on("message", (raw) => {
         let msg;
         try {
-          msg = JSON.parse(raw);
+          msg = JSON.parse(raw.toString());
         } catch {
           return;
         }
@@ -7674,11 +7864,13 @@ var Hub = class {
     });
   }
   _serve(req, res) {
-    let p = decodeURIComponent(new URL(req.url, "http://x").pathname);
+    let p = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
     if (p.startsWith("/api/")) {
       this._api(req, res, p).catch((err) => {
-        this.log(`voice api ${p}: ${err.message}`);
-        if (!res.headersSent) json(res, err.status === 401 ? 401 : 502, { error: err.message });
+        const he2 = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        this.log(`voice api ${p}: ${msg}`);
+        if (!res.headersSent) json(res, he2.status === 401 ? 401 : 502, { error: msg });
         else res.end();
       });
       return;
@@ -7729,7 +7921,7 @@ var Hub = class {
       try {
         list = await listElevenVoices();
       } catch (err) {
-        this.log(`voices: ${err.message}`);
+        this.log(`voices: ${err instanceof Error ? err.message : String(err)}`);
       }
       json(res, 200, { voices: list });
       return;
@@ -7772,13 +7964,14 @@ var Hub = class {
       return;
     }
     if (p === "/api/stt") {
-      const q2 = new URL(req.url, "http://x").searchParams;
+      const q2 = new URL(req.url ?? "/", "http://x").searchParams;
       const meta = JSON.parse(q2.get("meta") || "{}");
+      const provider = q2.get("provider");
       const t0 = Date.now();
-      const text = await transcribe(q2.get("provider"), body, req.headers["content-type"] || "audio/webm", meta);
+      const text = await transcribe(provider, body, req.headers["content-type"] || "audio/webm", meta);
       const ms = Date.now() - t0;
-      this.log(`stt ${q2.get("provider")} ${body.length} bytes in ${ms} ms`);
-      this.onApiMetric?.({ kind: "stt_api", provider: q2.get("provider"), bytes: body.length, ms });
+      this.log(`stt ${provider} ${body.length} bytes in ${ms} ms`);
+      this.onApiMetric?.({ kind: "stt_api", provider: provider || "", bytes: body.length, ms });
       json(res, 200, { text });
       return;
     }
@@ -7791,7 +7984,7 @@ var Hub = class {
     ws.on("message", (raw) => {
       let msg;
       try {
-        msg = JSON.parse(raw);
+        msg = JSON.parse(raw.toString());
       } catch {
         return;
       }
@@ -7873,7 +8066,7 @@ function readBody(req, limit) {
   });
 }
 
-// src/server/metrics.js
+// src/server/metrics.ts
 import fs3 from "node:fs";
 import os2 from "node:os";
 import path3 from "node:path";
@@ -7927,6 +8120,17 @@ function emptyTurn(turn, source, userText, startedAt) {
   };
 }
 var Metrics = class {
+  sessionId;
+  startedAt;
+  host;
+  title;
+  projectDir;
+  logFile;
+  events;
+  turns;
+  lastToolEndAt;
+  lastToolName;
+  listenReturnedAt;
   constructor({ host = "Claude", title = "Whiteboard", projectDir = null } = {}) {
     this.sessionId = makeStamp();
     this.startedAt = Date.now();
@@ -8028,7 +8232,11 @@ var Metrics = class {
       toolCount
     };
   }
-  onUserMessage({ text, source = "typed", clientTiming = null }) {
+  onUserMessage({
+    text,
+    source = "typed",
+    clientTiming = null
+  }) {
     const now = Date.now();
     const rawInputMs = Number(clientTiming?.totalInputMs);
     const clampedInputMs = Number.isFinite(rawInputMs) ? Math.min(12e4, Math.max(0, Math.round(rawInputMs))) : 0;
@@ -8051,7 +8259,7 @@ var Metrics = class {
     this.record({ type: "turn_start", turn: t.turn, source, userText: t.userText, clientTiming });
   }
   onApiMetric(ev) {
-    this.record({ type: ev.kind, ...ev });
+    this.record({ ...ev, type: ev.kind });
     if (ev.kind === "tts_api") {
       const t = this.currentTurn();
       const now = Date.now();
@@ -8080,7 +8288,11 @@ var Metrics = class {
       });
     }
   }
-  onListenReturned({ waitedMs, coalesceMs, hadUserMsg }) {
+  onListenReturned({
+    waitedMs,
+    coalesceMs,
+    hadUserMsg
+  }) {
     const now = Date.now();
     this.listenReturnedAt = now;
     this.lastToolEndAt = now;
@@ -8202,7 +8414,7 @@ var Metrics = class {
         t.totals.ttsWaitMs ? `TTS wait: ${fmtMs(t.totals.ttsWaitMs)}` : null,
         t.totals.drawMs ? `Draw: ${fmtMs(t.totals.drawMs)}` : null,
         t.totals.otherToolMs ? `Other: ${fmtMs(t.totals.otherToolMs)}` : null
-      ].filter(Boolean);
+      ].filter((x) => x !== null);
       lines.push(summary.join(" \xB7 "));
       lines.push("");
       if (t.steps.length) {
@@ -8222,7 +8434,7 @@ var Metrics = class {
             b.ttsStartMs !== void 0 ? `ttsStart ${fmtMs(b.ttsStartMs)}` : null,
             b.spokenMs !== void 0 ? `spoken ${fmtMs(b.spokenMs)}` : null,
             b.error ? `error: ${b.error}` : null
-          ].filter(Boolean).join(", ");
+          ].filter((x) => x !== null).join(", ");
           lines.push(`| +${fmtMs(s.offsetMs)} | ${s.kind} | ${label.replace(/\|/g, "\\|")} | ${fmtMs(s.ms)} | ${notes} |`);
         }
         lines.push("");
@@ -8232,7 +8444,7 @@ var Metrics = class {
   }
 };
 
-// src/server/index.js
+// src/server/index.ts
 var here = path4.dirname(fileURLToPath(import.meta.url));
 var webRoot = path4.resolve(process.env.WHITEBOARD_WEB_ROOT || path4.join(here, "web"));
 var log = (...a) => console.error("[whiteboard]", ...a);
@@ -8301,15 +8513,15 @@ function install(server, S2) {
   let currentBreakdown = null;
   const toolDetail = (name, a = {}) => {
     if (name === "say") return String(a.text || "").slice(0, 50);
-    if (name === "connect") return `${a.from || ""}->${a.to || ""}`;
-    if (name === "draw") return a.id ? `${a.type}:${a.id}` : a.type || "";
-    if (name === "open_board") return a.title || (a.fresh ? "fresh" : "");
-    if (name === "group") return a.label || a.id || "";
-    if (name === "annotate") return a.target || "";
-    if (name === "mark") return `${a.target || ""}:${a.mark || ""}`;
+    if (name === "connect") return `${String(a.from || "")}->${String(a.to || "")}`;
+    if (name === "draw") return a.id ? `${String(a.type)}:${String(a.id)}` : String(a.type || "");
+    if (name === "open_board") return String(a.title || (a.fresh ? "fresh" : ""));
+    if (name === "group") return String(a.label || a.id || "");
+    if (name === "annotate") return String(a.target || "");
+    if (name === "mark") return `${String(a.target || "")}:${String(a.mark || "")}`;
     if (name === "style" || name === "highlight") return Array.isArray(a.ids) ? a.ids.join(",") : "";
-    if (name === "set_direction") return a.root ? `${a.direction || "TB"}:${a.root}` : a.direction || "";
-    return a.id || a.target || "";
+    if (name === "set_direction") return a.root ? `${String(a.direction || "TB")}:${String(a.root)}` : String(a.direction || "");
+    return String(a.id || a.target || "");
   };
   const DRAW_TOOLS2 = /* @__PURE__ */ new Set([
     "add_component",
@@ -8327,8 +8539,11 @@ function install(server, S2) {
     "set_direction",
     "clear_board"
   ]);
-  const reg = (name, config, handler) => {
+  function reg(name, config, handler) {
     const timedHandler = async (args) => {
+      if (DRAW_TOOLS2.has(name) && consumeCancel()) {
+        return text(CANCELLED_MSG);
+      }
       if (DRAW_TOOLS2.has(name) && (S2.cutIn || inbox.length > 0)) {
         return text("Stopped: the user cut in and is talking over you. Stop drawing and call listen() now to hear their correction.");
       }
@@ -8343,13 +8558,13 @@ function install(server, S2) {
       }
     };
     defs.set(name, { config, handler: timedHandler });
-  };
+  }
   S2.handlers = {
     getSnapshot: () => ({
       layout: board.layout(),
       userElements: board.userElements,
       transcript,
-      listening: S2.listening,
+      listening: Boolean(S2.listening),
       title: S2.title,
       host: hostName,
       hostProduct,
@@ -8362,25 +8577,38 @@ function install(server, S2) {
     },
     onMessage(msg) {
       if (msg.type === "user_message" && typeof msg.text === "string" && msg.text.trim()) {
-        const text2 = msg.text.trim();
-        transcript.push({ who: "user", text: text2, at: Date.now() });
-        hub.broadcast({ type: "transcript", entry: transcript.at(-1) });
-        metrics.onUserMessage({ text: text2, source: msg.source === "voice" ? "voice" : "typed", clientTiming: msg.timing || null });
+        const userText = msg.text.trim();
+        const entry = { who: "user", text: userText, at: Date.now() };
+        transcript.push(entry);
+        hub.broadcast({ type: "transcript", entry });
+        metrics.onUserMessage({ text: userText, source: msg.source === "voice" ? "voice" : "typed", clientTiming: msg.timing || null });
         pushMetrics();
         if (!S2.listening) {
           S2.cutIn = true;
           hub.interruptPending();
         }
-        pushInbox({ text: text2, source: msg.source === "voice" ? "spoke" : "typed" });
+        pushInbox({ text: userText, source: msg.source === "voice" ? "spoke" : "typed" });
       } else if (msg.type === "interrupt") {
         S2.cutIn = true;
         hub.interruptPending();
       } else if (msg.type === "finish") {
-        transcript.push({ who: "user", text: "(pressed Finish & send plan)", at: Date.now() });
-        hub.broadcast({ type: "transcript", entry: transcript.at(-1) });
+        const entry = { who: "user", text: "(pressed Finish & send plan)", at: Date.now() };
+        transcript.push(entry);
+        hub.broadcast({ type: "transcript", entry });
         metrics.onUserMessage({ text: "(pressed Finish & send plan)", source: "button" });
         pushMetrics();
         pushInbox({ text: "(pressed Finish & send plan)", source: "button", finish: true });
+      } else if (msg.type === "cancel") {
+        const entry = { who: "user", text: "(cancelled whiteboard)", at: Date.now() };
+        transcript.push(entry);
+        hub.broadcast({ type: "transcript", entry });
+        metrics.onUserMessage({ text: "(cancelled whiteboard)", source: "button" });
+        pushMetrics();
+        S2.cutIn = true;
+        pushInbox({ text: "(cancelled whiteboard)", source: "button", cancel: true });
+        hub.interruptPending();
+        hub.broadcast({ type: "cancelled" });
+        setTimeout(focusHost, 400);
       } else if (msg.type === "metric" && msg.kind === "speech_done") {
         metrics.onSpeechDone(msg);
         pushMetrics();
@@ -8396,7 +8624,15 @@ function install(server, S2) {
   function focusHost() {
     if (process.env.WHITEBOARD_NO_OPEN || process.platform !== "darwin") return;
     const bundle = process.env.__CFBundleIdentifier;
-    const app = { Apple_Terminal: "Terminal", "iTerm.app": "iTerm", vscode: "Visual Studio Code", WezTerm: "WezTerm", ghostty: "Ghostty" }[process.env.TERM_PROGRAM];
+    const termProgram = process.env.TERM_PROGRAM || "";
+    const appMap = {
+      Apple_Terminal: "Terminal",
+      "iTerm.app": "iTerm",
+      vscode: "Visual Studio Code",
+      WezTerm: "WezTerm",
+      ghostty: "Ghostty"
+    };
+    const app = appMap[termProgram];
     const args = bundle ? ["-b", bundle] : app ? ["-a", app] : null;
     if (!args) return;
     try {
@@ -8426,6 +8662,13 @@ function install(server, S2) {
     return res.noPage ? ` (No board tab is open, so nothing was shown. Ask the user to open ${hub.url} or call open_board.)` : "";
   }
   const CUT_IN = " The user has started talking over you, so stop here and call listen() now to hear them.";
+  const CANCELLED_MSG = "The user cancelled the whiteboard session and returned to the chat without saving a plan. Do not call say(), finish_plan(), or listen(). Stop using whiteboard tools and respond briefly in the chat to continue normally.";
+  function consumeCancel() {
+    if (!inbox.some((m) => m.cancel)) return false;
+    inbox.length = 0;
+    S2.cutIn = false;
+    return true;
+  }
   async function drawStep(note, computeMs = 0) {
     await hub.start();
     const layoutT0 = Date.now();
@@ -8440,6 +8683,7 @@ function install(server, S2) {
       pageAckMs,
       ...res.timing || {}
     };
+    if (consumeCancel()) return text(CANCELLED_MSG);
     return text(`${note}${noPageHint(res)}${res.interrupted || S2.cutIn ? CUT_IN : ""}`);
   }
   function guard(fn2) {
@@ -8447,7 +8691,7 @@ function install(server, S2) {
       try {
         return await fn2(args);
       } catch (err) {
-        return fail(err.message || String(err));
+        return fail(err instanceof Error ? err.message : String(err));
       }
     };
   }
@@ -8480,7 +8724,8 @@ function install(server, S2) {
     gap: z.number().optional().describe("Space between them in pixels (default about 16-20)")
   }).optional().describe("Where to put it, relative to something already on the board. Things placed on a box's side move with that box.");
   async function loadImage(src) {
-    let buf, mime;
+    let buf;
+    let mime;
     if (/^data:/.test(src)) {
       const m = /^data:([^;,]+)((?:;[^;,]*)*),(.*)$/s.exec(src);
       if (!m) throw new Error("Bad data: URL.");
@@ -8495,17 +8740,26 @@ function install(server, S2) {
       const p = path4.resolve(workDir(), src.replace(/^~(?=\/)/, process.env.HOME || "~"));
       buf = fs4.readFileSync(p);
       const ext = path4.extname(p).toLowerCase();
-      mime = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".svg": "image/svg+xml", ".webp": "image/webp" }[ext];
+      const mimeMap = {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".gif": "image/gif",
+        ".svg": "image/svg+xml",
+        ".webp": "image/webp"
+      };
+      mime = mimeMap[ext];
     }
     if (buf.length > 4 * 1024 * 1024) throw new Error("That image is over 4 MB; use a smaller one.");
     if (!mime || !mime.startsWith("image/")) {
       if (buf[0] === 137 && buf[1] === 80) mime = "image/png";
       else if (buf[0] === 255 && buf[1] === 216) mime = "image/jpeg";
-      else if (buf.slice(0, 3).toString() === "GIF") mime = "image/gif";
-      else if (/<svg/i.test(buf.slice(0, 500).toString())) mime = "image/svg+xml";
+      else if (buf.subarray(0, 3).toString() === "GIF") mime = "image/gif";
+      else if (/<svg/i.test(buf.subarray(0, 500).toString())) mime = "image/svg+xml";
       else throw new Error("That file doesn't look like an image.");
     }
-    let w = 0, h = 0;
+    let w = 0;
+    let h = 0;
     if (mime === "image/png") {
       w = buf.readUInt32BE(16);
       h = buf.readUInt32BE(20);
@@ -8515,7 +8769,8 @@ function install(server, S2) {
     } else if (mime === "image/jpeg") {
       for (let i = 2; i < buf.length - 9; ) {
         if (buf[i] !== 255) break;
-        const marker = buf[i + 1], len = buf.readUInt16BE(i + 2);
+        const marker = buf[i + 1];
+        const len = buf.readUInt16BE(i + 2);
         if (marker >= 192 && marker <= 207 && ![196, 200, 204].includes(marker)) {
           h = buf.readUInt16BE(i + 5);
           w = buf.readUInt16BE(i + 7);
@@ -8557,14 +8812,14 @@ function install(server, S2) {
         S2.cutIn = false;
         S2.lastSeenUser = /* @__PURE__ */ new Map();
         metrics.reset({ title: newTitle || "Whiteboard", host: hostName, projectDir: workDir() });
-        hub.broadcast({ type: "snapshot", layout: board.layout(), userElements: [], transcript, listening: S2.listening, host: hostName, hostProduct, metrics: metrics.snapshot() });
+        hub.broadcast({ type: "snapshot", layout: board.layout(), userElements: [], transcript, listening: Boolean(S2.listening), host: hostName, hostProduct, metrics: metrics.snapshot() });
       }
       if (newTitle) {
         S2.title = newTitle;
         metrics.title = S2.title;
         hub.broadcast({ type: "title", title: S2.title });
       }
-      const opened = hub.connected ? "already open" : openBrowser(url) ? "opening in the browser" : "could not open a browser";
+      const opened = hub.connected ? "already open" : url && openBrowser(url) ? "opening in the browser" : "could not open a browser";
       for (let i = 0; i < 40 && !hub.connected; i++) await new Promise((r) => setTimeout(r, 250));
       return text(
         `Whiteboard at ${url} (${opened}; ${hub.connected ? "page connected" : "page not connected yet"}).
@@ -8580,11 +8835,14 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
     },
     guard(async ({ text: t }) => {
       await hub.start();
+      if (consumeCancel()) return text(CANCELLED_MSG);
       if (S2.cutIn || inbox.length > 0) return text("Not said: the user cut in and is talking over you. Call listen() now to hear them.");
-      transcript.push({ who: "claude", text: t, at: Date.now() });
+      const entry = { who: "claude", text: t, at: Date.now() };
+      transcript.push(entry);
       const ackT0 = Date.now();
-      const res = await hub.request({ type: "say", entry: transcript.at(-1) }, 6e4);
+      const res = await hub.request({ type: "say", entry }, 6e4);
       currentBreakdown = { pageAckMs: Date.now() - ackT0, ...res.timing || {} };
+      if (consumeCancel()) return text(CANCELLED_MSG);
       if (res.interrupted || S2.cutIn) return text("The user cut in while you were talking. Call listen() now to hear them.");
       if (inbox.length) return text(`Said.${noPageHint(res)} The user has sent a message meanwhile; call listen() to read it.`);
       return text(`Saying it.${noPageHint(res)}`);
@@ -8622,12 +8880,17 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
         S2.listening = false;
         hub.broadcast({ type: "listening", on: false });
       }
+      const hasCancel = inbox.some((m) => m.cancel);
       const coalesceT0 = Date.now();
-      await new Promise((r) => setTimeout(r, hadPending ? 150 : 400));
+      if (!hasCancel) await new Promise((r) => setTimeout(r, hadPending ? 150 : 400));
       const coalesceMs = Date.now() - coalesceT0;
       S2.cutIn = false;
       const parts = [];
       const msgs = inbox.splice(0);
+      if (msgs.some((m) => m.cancel)) {
+        metrics.onListenReturned({ waitedMs, coalesceMs, hadUserMsg: true });
+        return text(CANCELLED_MSG);
+      }
       if (msgs.length > 0) hub.broadcast({ type: "turn_started" });
       metrics.onListenReturned({ waitedMs, coalesceMs, hadUserMsg: msgs.length > 0 });
       for (const m of msgs) if (!m.finish) parts.push(`User (${m.source || "typed"}): ${m.text}`);
@@ -8637,9 +8900,10 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
         );
       }
       const now = new Map(board.userSummary.map((u) => [u.id, u.desc]));
-      const added = [...now].filter(([id]) => !S2.lastSeenUser.has(id)).map(([, d]) => `added ${d}`);
-      const changed = [...now].filter(([id, d]) => S2.lastSeenUser.has(id) && S2.lastSeenUser.get(id) !== d).map(([, d]) => `changed to ${d}`);
-      const removed = [...S2.lastSeenUser].filter(([id]) => !now.has(id)).map(([, d]) => `removed ${d}`);
+      const lastSeen = S2.lastSeenUser;
+      const added = [...now].filter(([id]) => !lastSeen.has(id)).map(([, d]) => `added ${d}`);
+      const changed = [...now].filter(([id, d]) => lastSeen.has(id) && lastSeen.get(id) !== d).map(([, d]) => `changed to ${d}`);
+      const removed = [...lastSeen].filter(([id]) => !now.has(id)).map(([, d]) => `removed ${d}`);
       S2.lastSeenUser = now;
       const boardChanges = [...added, ...changed, ...removed];
       if (boardChanges.length) parts.push(`User's board changes:
@@ -8655,7 +8919,7 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
       inputSchema: {
         id: z.string().describe("Short stable id, such as 'api' or 'orders-db'"),
         label: z.string().describe("Text in the box. Keep it to a few words; use \\n for a second line"),
-        kind: z.enum(Object.keys(KINDS)).optional().describe("Shape and color (default service)"),
+        kind: z.enum(KIND_NAMES).optional().describe("Shape and color (default service)"),
         near: z.string().optional().describe("Id of a component this one belongs next to, if it is not connected to anything yet"),
         importance: z.enum(["core", "normal", "detail"]).optional().describe(
           "core: the one or two boxes the whole design hangs on; drawn bigger and kept in the middle. detail: a minor helper, drawn smaller. Default normal (an existing box keeps its importance)."
@@ -8768,7 +9032,7 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
         text: z.string().optional(),
         title: z.string().optional(),
         items: z.array(z.string()).optional().describe("For a list: the new bullets"),
-        kind: z.enum(Object.keys(KINDS)).optional(),
+        kind: z.enum(KIND_NAMES).optional(),
         importance: z.enum(["core", "normal", "detail"]).optional().describe("For a component: core boxes are bigger and central, detail boxes smaller"),
         icon: z.string().optional()
       }
@@ -8894,14 +9158,16 @@ ${board.summary()}`);
     const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
     const base = path4.resolve(workDir(projectDir), p || path4.join("whiteboard", `board-${stamp}`));
     fs4.mkdirSync(path4.dirname(base), { recursive: true });
-    const files = { excalidraw: `${base}.excalidraw` };
+    const files = {
+      excalidraw: `${base}.excalidraw`,
+      transcript: `${base}-transcript.md`
+    };
     fs4.writeFileSync(files.excalidraw, JSON.stringify(res.scene, null, 2));
     if (res.png) {
       files.png = `${base}.png`;
       fs4.writeFileSync(files.png, Buffer.from(res.png, "base64"));
     }
     const md = transcript.map((t) => `**${t.who === "user" ? "You" : hostName}:** ${t.text}`).join("\n\n");
-    files.transcript = `${base}-transcript.md`;
     fs4.writeFileSync(files.transcript, `# Whiteboard session
 
 ${md}
@@ -8912,7 +9178,7 @@ ${md}
       const links = [
         files.png ? `![Board](${rel(files.png)})` : null,
         `Board: [${path4.basename(files.excalidraw)}](${rel(files.excalidraw)}) (open at excalidraw.com) \xB7 Transcript: [${path4.basename(files.transcript)}](${rel(files.transcript)})`
-      ].filter(Boolean).join("\n\n");
+      ].filter((x) => x !== null).join("\n\n");
       fs4.writeFileSync(files.plan, `${plan.trim()}
 
 ---
@@ -9007,6 +9273,8 @@ ${board.summary()}`
   return tools;
 }
 export {
+  Board,
+  Hub,
   install
 };
 /*! Bundled license information:

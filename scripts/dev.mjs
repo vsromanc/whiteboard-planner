@@ -7,11 +7,11 @@ import * as esbuild from "esbuild";
 const banner = { js: "import { createRequire } from 'module'; const require = createRequire(import.meta.url);" };
 const common = { bundle: true, platform: "node", format: "esm", target: "node18", banner, logLevel: "info" };
 
-const core = await esbuild.context({ ...common, entryPoints: ["src/server/index.js"], outfile: "plugins/whiteboard/dist/core.mjs" });
-const shim = await esbuild.context({ ...common, entryPoints: ["src/server/shim.js"], outfile: "plugins/whiteboard/dist/server.mjs" });
+const core = await esbuild.context({ ...common, entryPoints: ["src/server/index.ts"], outfile: "plugins/whiteboard/dist/core.mjs" });
+const shim = await esbuild.context({ ...common, entryPoints: ["src/server/shim.ts"], outfile: "plugins/whiteboard/dist/server.mjs" });
 await core.watch();
 await shim.watch();
-console.log("Watching src/server (core.mjs reloads live; a change to shim.js needs /reload-plugins).");
+console.log("Watching src/server (core.mjs reloads live; a change to shim.ts needs /reload-plugins).");
 
 const web = spawn("npx", ["vite", "build", "--watch"], { stdio: "inherit" });
 const stop = async () => { web.kill(); await core.dispose(); await shim.dispose(); process.exit(0); };
