@@ -7437,6 +7437,9 @@ var Hub = class {
     this.closing = false;
     this._relayRetry = 500;
     this._relayReconnectTimer = null;
+    this._retryingRelay = null;
+    this.wss = null;
+    this.server = null;
   }
   get url() {
     return this.mode === "relay" ? this.remoteUrl : this.port ? `http://localhost:${this.port}/` : null;
@@ -7444,14 +7447,62 @@ var Hub = class {
   get connected() {
     return this.mode === "relay" ? this.remoteClientCount > 0 : this.clients.size > 0;
   }
-  start() {
-    if (this.starting) return this.starting;
-    this.starting = this._listen();
-    return this.starting;
+  _wantLocal() {
+    return process.env.SKISS_LOCAL === "1" || process.env.WHITEBOARD_LOCAL === "1" || Boolean(process.env.WHITEBOARD_PORT) && !process.env.SKISS_URL;
+  }
+  closeLocal() {
+    for (const ws of this.clients) {
+      try {
+        ws.close();
+      } catch {
+      }
+    }
+    this.clients.clear();
+    try {
+      this.wss?.close();
+    } catch {
+    }
+    try {
+      this.server?.close();
+    } catch {
+    }
+    this.wss = null;
+    this.server = null;
+    this.port = null;
+  }
+  async start({ retryRelay = false } = {}) {
+    if (!this.starting) {
+      this.starting = this._listen();
+      return this.starting;
+    }
+    await this.starting;
+    if (retryRelay && this.mode === "local" && !this._wantLocal()) {
+      if (!this._retryingRelay) {
+        this._retryingRelay = this._upgradeToRelay().finally(() => {
+          this._retryingRelay = null;
+        });
+      }
+      return this._retryingRelay;
+    }
+    return this.url;
+  }
+  async _upgradeToRelay() {
+    const baseUrl = (process.env.SKISS_URL || "https://skiss.dev").replace(/\/+$/, "");
+    try {
+      await this._connectRelay(baseUrl);
+      this.closeLocal();
+      this.mode = "relay";
+      this.remoteUrl = `${baseUrl}/s/${this.sessionId}#${this.viewToken}`;
+      this.starting = Promise.resolve(this.remoteUrl);
+      this.log(`board relay on ${baseUrl}/s/${this.sessionId}`);
+      return this.remoteUrl;
+    } catch (err) {
+      this.log(`relay ${baseUrl} still unavailable (${err.message}); staying on localhost`);
+      return this.url;
+    }
   }
   async _listen() {
-    const wantLocal = process.env.SKISS_LOCAL === "1" || process.env.WHITEBOARD_LOCAL === "1" || Boolean(process.env.WHITEBOARD_PORT) && !process.env.SKISS_URL;
-    if (!wantLocal) {
+    if (!this._wantLocal()) {
       const baseUrl = (process.env.SKISS_URL || "https://skiss.dev").replace(/\/+$/, "");
       try {
         await this._connectRelay(baseUrl);
@@ -7616,6 +7667,7 @@ var Hub = class {
         server.removeListener("error", reject);
         const wss = new import_websocket_server.default({ server, path: "/ws" });
         wss.on("connection", (ws) => this._onConnection(ws));
+        this.wss = wss;
         this.server = server;
         resolve();
       });
@@ -8221,6 +8273,19 @@ function install(server, S2) {
       w();
     }
   }
+  if (S2.hub && typeof S2.hub.closeLocal !== "function") {
+    for (const ws of S2.hub.clients || []) {
+      try {
+        ws.close();
+      } catch {
+      }
+    }
+    try {
+      S2.hub.server?.close();
+    } catch {
+    }
+    S2.hub = null;
+  }
   S2.hub ??= new Hub({
     webRoot,
     log,
@@ -8480,7 +8545,7 @@ function install(server, S2) {
       }
     },
     guard(async ({ title: newTitle, fresh, project_dir }) => {
-      const url = await hub.start();
+      const url = await hub.start({ retryRelay: Boolean(fresh) || !hub.connected });
       if (project_dir && project_dir.trim()) {
         S2.projectDir = resolveDir(project_dir.trim());
         metrics.setProjectDir(S2.projectDir);

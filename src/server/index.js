@@ -69,6 +69,13 @@ export function install(server, S) {
   }
 
   // The web server outlives reloads; it asks the current code what to do.
+  if (S.hub && typeof S.hub.closeLocal !== "function") {
+    for (const ws of S.hub.clients || []) {
+      try { ws.close(); } catch { /* ignore */ }
+    }
+    try { S.hub.server?.close(); } catch { /* ignore */ }
+    S.hub = null;
+  }
   S.hub ??= new Hub({
     webRoot,
     log,
@@ -326,7 +333,7 @@ export function install(server, S) {
       },
     },
     guard(async ({ title: newTitle, fresh, project_dir }) => {
-      const url = await hub.start();
+      const url = await hub.start({ retryRelay: Boolean(fresh) || !hub.connected });
       if (project_dir && project_dir.trim()) {
         S.projectDir = resolveDir(project_dir.trim());
         metrics.setProjectDir(S.projectDir);

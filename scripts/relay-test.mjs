@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import WebSocket from "ws";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { createCloudServer } from "../src/cloud/server.js";
 
 let failures = 0;
 const check = (ok, what) => {
@@ -32,6 +33,7 @@ cloud.stderr.on("data", (d) => process.stderr.write(`[cloud-err] ${d}`));
 
 let client1 = null;
 let client2 = null;
+let cloud2 = null;
 let wsBadToken = null;
 let wsMissing = null;
 let wsClient = null;
@@ -205,13 +207,13 @@ try {
   const sttJson = await sttRes.json();
   check(sttRes.status === 200 && typeof sttJson.text === "string" && sttJson.text.includes("128"), `POST /api/stt returns transcript (${sttJson.text})`);
 
-  // Fallback to localhost when relay is unreachable
+  // Fallback to localhost when relay is unreachable, then upgrade to relay once available
   const t2 = new StdioClientTransport({
     command: "node",
     args: ["plugins/whiteboard/dist/server.mjs"],
     env: {
       ...process.env,
-      SKISS_URL: "http://127.0.0.1:1",
+      SKISS_URL: "http://127.0.0.1:8790",
       WHITEBOARD_PORT: "3798",
       WHITEBOARD_NO_OPEN: "1",
       WHITEBOARD_NO_WATCH: "1",
@@ -222,12 +224,21 @@ try {
   await client2.connect(t2);
   const fallbackText = (await client2.callTool({ name: "open_board", arguments: { title: "Fallback" } })).content[0].text;
   check(fallbackText.includes("http://localhost:3798/"), `unreachable relay falls back to localhost (${fallbackText.split("\n")[0]})`);
+
+  cloud2 = createCloudServer();
+  await new Promise((resolve) => cloud2.server.listen(8790, "127.0.0.1", resolve));
+  const recoveredText = (await client2.callTool({ name: "open_board", arguments: { title: "Recovered", fresh: true } })).content[0].text;
+  check(
+    /http:\/\/127\.0\.0\.1:8790\/s\/[A-Za-z0-9_-]+#[A-Za-z0-9]+/.test(recoveredText),
+    `fresh open_board upgrades from localhost fallback to relay (${recoveredText.split("\n")[0]})`,
+  );
 } finally {
   try { wsClient?.close(); } catch { /* ignore */ }
   try { wsBadToken?.close(); } catch { /* ignore */ }
   try { wsMissing?.close(); } catch { /* ignore */ }
   try { await client1?.close(); } catch { /* ignore */ }
   try { await client2?.close(); } catch { /* ignore */ }
+  try { await cloud2?.close(); } catch { /* ignore */ }
   try { cloud.kill("SIGTERM"); } catch { /* ignore */ }
 }
 
