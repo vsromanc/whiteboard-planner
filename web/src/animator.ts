@@ -14,6 +14,8 @@ import type {
 import type { Point, Rect } from "../../src/shared/types.js";
 import { isClaude } from "./scene.js";
 
+export const MIN_READABLE_ZOOM = 0.78;
+
 const ease = (t: number): number => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 const rand = (): number => Math.floor(Math.random() * 2 ** 31);
@@ -307,13 +309,29 @@ export class Animator {
       await this.writeText(e);
     }
 
+    const highlighted = moving.filter(
+      (e) => e.strokeColor === "#e8590c" && prev.get(e.id)?.strokeColor !== "#e8590c",
+    );
     const reshaped = removed.length || moving.some((e) => {
       const p = prev.get(e.id)!;
       return p.x !== e.x || p.y !== e.y || p.width !== e.width || p.height !== e.height;
     });
     if (!added.length) {
       this.rendered = finalById;
-      if (reshaped) await this.ensureVisible(finalEls, moving, activeBounds);
+      if (reshaped) {
+        await this.ensureVisible(finalEls, moving, activeBounds);
+      } else if (highlighted.length > 0) {
+        const s = this.api.getAppState();
+        const z = s.zoom.value || 1;
+        const offScreen = highlighted.some((e) => {
+          const sx1 = (e.x + s.scrollX) * z;
+          const sy1 = (e.y + s.scrollY) * z;
+          const sx2 = (e.x + e.width + s.scrollX) * z;
+          const sy2 = (e.y + e.height + s.scrollY) * z;
+          return sx1 < 40 || sy1 < 40 || sx2 > s.width - 40 || sy2 > s.height - 40;
+        });
+        if (offScreen) await this.ensureVisible(finalEls, highlighted, activeBounds);
+      }
       return;
     }
 
@@ -438,12 +456,24 @@ export class Animator {
   focusBounds(
     bounds: Rect,
     {
-      pad = 64,
-      topPad = 84,
-      minZoom = 0.2,
+      pad = 36,
+      topPad = 76,
+      bottomPad = 48,
+      minZoom = MIN_READABLE_ZOOM,
       maxZoom = 1,
+      fixedZoom,
+      anchor = "center",
       durationMs = 420,
-    }: { pad?: number; topPad?: number; minZoom?: number; maxZoom?: number; durationMs?: number } = {},
+    }: {
+      pad?: number;
+      topPad?: number;
+      bottomPad?: number;
+      minZoom?: number;
+      maxZoom?: number;
+      fixedZoom?: number;
+      anchor?: "center" | "start";
+      durationMs?: number;
+    } = {},
   ): Promise<void> {
     this._cancelCamera?.();
     const s = this.api.getAppState();
@@ -451,11 +481,20 @@ export class Animator {
     const minX = bounds.x - pad;
     const minY = bounds.y - topPad;
     const maxX = bounds.x + bounds.w + pad;
-    const maxY = bounds.y + bounds.h + pad;
+    const maxY = bounds.y + bounds.h + bottomPad;
     const fit = Math.min(s.width / Math.max(1, maxX - minX), s.height / Math.max(1, maxY - minY));
-    const z1 = Math.max(minZoom, Math.min(maxZoom, fit));
-    const cx = (minX + maxX) / 2;
-    const cy = (minY + maxY) / 2;
+    const z1 =
+      fixedZoom !== undefined && Number.isFinite(fixedZoom)
+        ? Math.max(0.2, Math.min(2, fixedZoom))
+        : Math.max(minZoom, Math.min(maxZoom, fit));
+    let cx = (minX + maxX) / 2;
+    let cy = (minY + maxY) / 2;
+    if (anchor === "start" && fixedZoom === undefined) {
+      const hw = s.width / (2 * z1);
+      const hh = s.height / (2 * z1);
+      if (maxX - minX > 2 * hw) cx = minX + hw;
+      if (maxY - minY > 2 * hh) cy = minY + hh;
+    }
     const sx1 = s.width / (2 * z1) - cx;
     const sy1 = s.height / (2 * z1) - cy;
     const sx0 = s.scrollX;
@@ -504,7 +543,7 @@ export class Animator {
   // drawn, the way you walk along a long whiteboard instead of squinting at
   // it from across the room.
   async ensureVisible(els: readonly ExcalidrawElement[], focus?: readonly ExcalidrawElement[], activeBounds?: Rect | null): Promise<void> {
-    const MIN_ZOOM = 0.6;
+    const MIN_ZOOM = MIN_READABLE_ZOOM;
     const box = (list: readonly ExcalidrawElement[]): { minX: number; minY: number; maxX: number; maxY: number } | null => {
       let minX = Infinity;
       let minY = Infinity;
@@ -518,12 +557,11 @@ export class Animator {
       return Number.isFinite(minX) ? { minX, minY, maxX, maxY } : null;
     };
     const all = activeBounds
-      ? { minX: activeBounds.x - 64, minY: activeBounds.y - 84, maxX: activeBounds.x + activeBounds.w + 64, maxY: activeBounds.y + activeBounds.h + 64 }
+      ? { minX: activeBounds.x - 28, minY: activeBounds.y - 76, maxX: activeBounds.x + activeBounds.w + 28, maxY: activeBounds.y + activeBounds.h + 48 }
       : (() => {
           const b = box([...els, ...this.api.getSceneElements().filter((e) => !isClaude(e))]);
           if (!b) return null;
-          const pad = 70;
-          return { minX: b.minX - pad, minY: b.minY - pad, maxX: b.maxX + pad, maxY: b.maxY + pad };
+          return { minX: b.minX - 44, minY: b.minY - 76, maxX: b.maxX + 44, maxY: b.maxY + 48 };
         })();
     if (!all) return;
     const s = this.api.getAppState();

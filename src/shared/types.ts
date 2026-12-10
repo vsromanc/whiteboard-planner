@@ -12,6 +12,14 @@ export interface Size {
   h: number;
 }
 
+export interface ViewportInfo {
+  width: number;
+  height: number;
+  zoom: number;
+  scrollX?: number;
+  scrollY?: number;
+}
+
 export type Direction = "LR" | "TB" | "RL" | "BT";
 export type Side = "below" | "above" | "left" | "right" | "inside" | "over";
 export type Align = "start" | "center" | "end";
@@ -412,6 +420,7 @@ export type ServerToClientMessage =
   | { type: "cancelled" }
   | { type: "title"; title: string }
   | { type: "focus_drawing"; id: string }
+  | { type: "focus_view"; seq: number; bounds?: Rect; zoom?: number; minZoom?: number; maxZoom?: number; all?: boolean }
   | { type: "export"; seq: number };
 
 export interface AckMessage {
@@ -420,12 +429,14 @@ export interface AckMessage {
   interrupted?: boolean;
   started?: boolean;
   timing?: Record<string, unknown>;
+  viewport?: ViewportInfo;
   scene?: unknown;
   png?: string | null;
 }
 
 export type ClientToServerMessage =
   | AckMessage
+  | { type: "viewport"; width: number; height: number; zoom: number; scrollX?: number; scrollY?: number }
   | { type: "user_message"; text: string; source?: "voice" | "typed"; timing?: ClientTiming | null }
   | { type: "interrupt" }
   | { type: "finish" }

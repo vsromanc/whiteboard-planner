@@ -71,6 +71,10 @@ export class Hub {
   remoteUrl: string | null;
   relayWs: WebSocket | null;
   remoteClientCount: number;
+  preferredMode: "local" | "cloud" | null;
+  preferredRelayUrl: string | null;
+  activeRelayBaseUrl: string | null;
+  _switching: Promise<string | null> | null;
   sessionId: string;
   hostSecret: string;
   viewToken: string;
@@ -98,6 +102,10 @@ export class Hub {
     this.remoteUrl = null;
     this.relayWs = null;
     this.remoteClientCount = 0;
+    this.preferredMode = null;
+    this.preferredRelayUrl = null;
+    this.activeRelayBaseUrl = null;
+    this._switching = null;
     this.sessionId = crypto.randomBytes(9).toString("base64url");
     this.hostSecret = crypto.randomBytes(24).toString("hex");
     this.viewToken = crypto.randomBytes(16).toString("hex");
@@ -125,6 +133,16 @@ export class Hub {
     );
   }
 
+  _effectiveWantLocal(): boolean {
+    if (this.preferredMode === "local") return true;
+    if (this.preferredMode === "cloud") return false;
+    return this._wantLocal();
+  }
+
+  _effectiveRelayBaseUrl(): string {
+    return (this.preferredRelayUrl || process.env.SKISS_URL || "https://skiss.dev").replace(/\/+$/, "");
+  }
+
   closeLocal(): void {
     for (const ws of this.clients) {
       try { ws.close(); } catch { /* ignore */ }
@@ -137,41 +155,88 @@ export class Hub {
     this.port = null;
   }
 
-  closeAll(): void {
-    this.closing = true;
+  closeRelay(): void {
     if (this._relayReconnectTimer) {
       clearTimeout(this._relayReconnectTimer);
       this._relayReconnectTimer = null;
     }
-    try { this.relayWs?.close(); } catch { /* ignore */ }
+    const oldWs = this.relayWs;
     this.relayWs = null;
     this.remoteClientCount = 0;
+    this.remoteUrl = null;
+    this.activeRelayBaseUrl = null;
+    for (const [seq, entry] of this.pending) {
+      this.pending.delete(seq);
+      entry.done({ seq, dropped: true });
+    }
+    if (oldWs) {
+      try {
+        if (oldWs.readyState === 1) oldWs.close(4000);
+        else oldWs.terminate();
+      } catch { /* ignore */ }
+    }
+  }
+
+  closeAll(): void {
+    this.closing = true;
+    this.closeRelay();
     this.closeLocal();
   }
 
-  async start({ retryRelay = false }: { retryRelay?: boolean } = {}): Promise<string | null> {
+  async start({
+    retryRelay = false,
+    mode,
+    url,
+  }: { retryRelay?: boolean; mode?: "local" | "cloud"; url?: string } = {}): Promise<string | null> {
+    if (typeof url === "string") {
+      const trimmed = url.trim().replace(/\/+$/, "");
+      if (trimmed) {
+        this.preferredRelayUrl = trimmed;
+        if (!mode) mode = "cloud";
+      } else if (url === "") {
+        this.preferredRelayUrl = null;
+      }
+    }
+    if (mode === "local" || mode === "cloud") {
+      this.preferredMode = mode;
+    }
     if (!this.starting) {
       this.starting = this._listen();
       return this.starting;
     }
     await this.starting;
-    if (retryRelay && this.mode === "local" && !this._wantLocal()) {
-      if (!this._retryingRelay) {
-        this._retryingRelay = this._upgradeToRelay().finally(() => {
-          this._retryingRelay = null;
+    if (this._switching) await this._switching;
+    if (this._effectiveWantLocal()) {
+      if (this.mode !== "local") {
+        this._switching = this._switchToLocal().finally(() => {
+          this._switching = null;
         });
+        return this._switching;
       }
-      return this._retryingRelay;
+    } else {
+      const targetBase = this._effectiveRelayBaseUrl();
+      if (this.mode === "local" && (retryRelay || mode === "cloud" || Boolean(url && url.trim()))) {
+        this._switching = this._upgradeToRelay(targetBase).finally(() => {
+          this._switching = null;
+        });
+        return this._switching;
+      }
+      if (this.mode === "relay" && this.activeRelayBaseUrl !== targetBase) {
+        this._switching = this._switchRelay(targetBase).finally(() => {
+          this._switching = null;
+        });
+        return this._switching;
+      }
     }
     return this.url;
   }
 
-  async _upgradeToRelay(): Promise<string | null> {
-    const baseUrl = (process.env.SKISS_URL || "https://skiss.dev").replace(/\/+$/, "");
+  async _upgradeToRelay(baseUrl = this._effectiveRelayBaseUrl()): Promise<string | null> {
     try {
       await this._connectRelay(baseUrl);
       this.closeLocal();
       this.mode = "relay";
+      this.activeRelayBaseUrl = baseUrl;
       this.remoteUrl = `${baseUrl}/s/${this.sessionId}#${this.viewToken}`;
       this.starting = Promise.resolve(this.remoteUrl);
       this.log(`board relay on ${baseUrl}/s/${this.sessionId}`);
@@ -183,12 +248,39 @@ export class Hub {
     }
   }
 
+  async _switchToLocal(): Promise<string | null> {
+    this.closeRelay();
+    const url = await this._listenLocal();
+    this.starting = Promise.resolve(url);
+    return url;
+  }
+
+  async _switchRelay(baseUrl: string): Promise<string | null> {
+    this.closeRelay();
+    try {
+      await this._connectRelay(baseUrl);
+      this.mode = "relay";
+      this.activeRelayBaseUrl = baseUrl;
+      this.remoteUrl = `${baseUrl}/s/${this.sessionId}#${this.viewToken}`;
+      this.starting = Promise.resolve(this.remoteUrl);
+      this.log(`board relay on ${baseUrl}/s/${this.sessionId}`);
+      return this.remoteUrl;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.log(`relay ${baseUrl} unavailable (${msg}); falling back to localhost`);
+      const url = await this._listenLocal();
+      this.starting = Promise.resolve(url);
+      return url;
+    }
+  }
+
   async _listen(): Promise<string | null> {
-    if (!this._wantLocal()) {
-      const baseUrl = (process.env.SKISS_URL || "https://skiss.dev").replace(/\/+$/, "");
+    if (!this._effectiveWantLocal()) {
+      const baseUrl = this._effectiveRelayBaseUrl();
       try {
         await this._connectRelay(baseUrl);
         this.mode = "relay";
+        this.activeRelayBaseUrl = baseUrl;
         this.remoteUrl = `${baseUrl}/s/${this.sessionId}#${this.viewToken}`;
         this.log(`board relay on ${baseUrl}/s/${this.sessionId}`);
         return this.remoteUrl;
@@ -318,16 +410,17 @@ export class Hub {
 
       ws.on("close", (code: number) => {
         cleanup();
-        if (this.relayWs === ws) this.relayWs = null;
+        const isCurrent = this.relayWs === ws;
+        if (isCurrent) this.relayWs = null;
         if (!settled) {
           fail(new Error(`closed (${code})`));
           return;
         }
-        if (code === 4404 && this.remoteClientCount > 0) {
+        if (isCurrent && code === 4404 && this.remoteClientCount > 0) {
           this.remoteClientCount = 0;
           if (!this.closing) this.onClientChange?.(0);
         }
-        if (!this.closing && this.mode === "relay" && code !== 4000 && code !== 4404) {
+        if (isCurrent && !this.closing && this.mode === "relay" && code !== 4000 && code !== 4404) {
           this._scheduleRelayReconnect(baseUrl);
         }
       });
@@ -340,7 +433,7 @@ export class Hub {
     this._relayRetry = Math.min(5000, this._relayRetry * 1.5);
     this._relayReconnectTimer = setTimeout(() => {
       this._relayReconnectTimer = null;
-      if (this.closing) return;
+      if (this.closing || this.mode !== "relay" || this.activeRelayBaseUrl !== baseUrl) return;
       this._connectRelay(baseUrl, { initial: false }).catch(() => {
         this._scheduleRelayReconnect(baseUrl);
       });

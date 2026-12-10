@@ -35,6 +35,7 @@ import type {
   Side,
   Size,
   UserBoardSummaryEntry,
+  ViewportInfo,
 } from "../shared/types.js";
 
 export const KIND_NAMES = [
@@ -138,6 +139,12 @@ export function cleanText(t: string | undefined | null): string {
     .join("\n");
 }
 
+function formatEdgeLabel(label: string | undefined): string | undefined {
+  if (!label) return undefined;
+  const cleaned = cleanText(label).trim();
+  return cleaned ? wrap(cleaned, 14) : undefined;
+}
+
 // Wrap on word boundaries so the board never breaks a word in half.
 export function wrap(text: string, max: number): string {
   const out: string[] = [];
@@ -180,7 +187,7 @@ function sizeFor(label: string, kind: Kind, importance: Importance = "normal"): 
   // diamond, about 70% for an ellipse.
   if (shape === "diamond") return { w: Math.round(Math.max(190 * s, tw * 2 + 40)), h: Math.round(Math.max(110 * s, th * 2 + 40)) };
   if (shape === "ellipse") return { w: Math.round(Math.max(170 * s, tw * 1.45 + 40)), h: Math.round(Math.max(86 * s, th * 1.45 + 34)) };
-  return { w: Math.round(Math.max(150 * s, tw + 64 * s)), h: Math.round(Math.max(66 * s, th + 40 * s)) };
+  return { w: Math.round(Math.max(140 * s, tw + 48 * s)), h: Math.round(Math.max(64 * s, th + 36 * s)) };
 }
 
 function noteSize(text: string): Size {
@@ -552,12 +559,15 @@ export class Board {
   lastAdded!: string | null;
   sides!: Map<string, "flip" | "keep">;
   defaultDrawingTitle!: string;
+  viewport!: ViewportInfo | null;
 
   constructor() {
+    this.viewport = null;
     this.reset();
   }
 
   reset(): void {
+    this.viewport ??= null;
     this.drawings = new Map();
     this.activeDrawing = "main";
     this.drawingOrigins = new Map();
@@ -584,6 +594,7 @@ export class Board {
 
   /** Migrate state left behind by an older hot-reloaded Board instance. */
   ensureMigrated(defaultTitle?: string): void {
+    if (this.viewport === undefined) this.viewport = null;
     if (!(this.drawings instanceof Map)) this.drawings = new Map();
     if (!this.activeDrawing) this.activeDrawing = "main";
     if (!(this.drawingOrigins instanceof Map)) this.drawingOrigins = new Map();
@@ -850,7 +861,7 @@ export class Board {
       }
     }
     if (!KINDS[kind]) kind = "generic";
-    const wrappedLabel = wrap(cleanText(label), KINDS[kind].shape === "rectangle" ? 18 : 14);
+    const wrappedLabel = wrap(cleanText(label), KINDS[kind].shape === "rectangle" ? 16 : 14);
     const existed = this.components.has(id);
     const old: Partial<BoardComponent> = existed ? (this.components.get(id) ?? {}) : {};
     // Without a hint, a new box goes next to the one drawn just before it
@@ -1090,7 +1101,7 @@ export class Board {
       const c = this.components.get(id)!;
       if (importance && IMPORTANCE[importance]) c.importance = importance;
       if (kind && KINDS[kind]) c.kind = kind;
-      if (label) c.label = wrap(cleanText(label), KINDS[c.kind].shape === "rectangle" ? 18 : 14);
+      if (label) c.label = wrap(cleanText(label), KINDS[c.kind].shape === "rectangle" ? 16 : 14);
       if (icon !== undefined) c.icon = iconFor(icon);
       return;
     }
@@ -1459,7 +1470,8 @@ export class Board {
       let gGap = sep;
       for (const e of edges) {
         const ends = [nodeOfEnd(e.from), nodeOfEnd(e.to)];
-        if (e.label && ends.includes(a) && ends.includes(b)) gGap = Math.max(gGap, edgeLabelSize(e.label).w + 70);
+        const fl = formatEdgeLabel(e.label);
+        if (fl && ends.includes(a) && ends.includes(b)) gGap = Math.max(gGap, edgeLabelSize(fl).w + 70);
       }
       return gGap;
     };
@@ -1531,7 +1543,7 @@ export class Board {
       const mid = rowStart[dwDepth] - gapAfter(dvDepth) / 2;
       const a = centre.get(v)!;
       const b = centre.get(w)!;
-      const label = this.edges.get(e.name)?.label;
+      const label = formatEdgeLabel(this.edges.get(e.name)?.label);
       const lp = toXY(b, label ? (mid + cw) / 2 + 6 : (mid + cw) / 2);
       const pts = [toXY(a, pv), toXY(a, mid), toXY(b, mid), lp, toXY(b, cw)]
         .filter((p, i, arr) => i === 0 || Math.hypot(p.x - arr[i - 1].x, p.y - arr[i - 1].y) > 1);
@@ -1540,6 +1552,358 @@ export class Board {
       ge.elbow = true;
       if (label) { ge.x = lp.x; ge.y = lp.y; } else { delete ge.x; delete ge.y; }
       routed.set(e.name, [v, w]);
+    }
+  }
+
+  effectiveViewport(): { width: number; height: number; zoom: number | null; known: boolean } {
+    if (
+      this.viewport &&
+      Number.isFinite(this.viewport.width) &&
+      Number.isFinite(this.viewport.height) &&
+      this.viewport.width >= 300 &&
+      this.viewport.height >= 200
+    ) {
+      return {
+        width: Math.round(this.viewport.width),
+        height: Math.round(this.viewport.height),
+        zoom: Number.isFinite(this.viewport.zoom) ? this.viewport.zoom : null,
+        known: true,
+      };
+    }
+    return { width: 1100, height: 720, zoom: null, known: false };
+  }
+
+  viewportReport(drawingId?: string): {
+    drawingId: string;
+    drawingW: number;
+    drawingH: number;
+    viewportW: number;
+    viewportH: number;
+    viewportKnown: boolean;
+    currentZoom: number | null;
+    fitZoom: number;
+    crowded: boolean;
+    tooWide: boolean;
+    tooTall: boolean;
+    elementCount: number;
+  } | null {
+    const L = this.lastLayout || this.layout();
+    const targetId = drawingId || this.activeDrawing;
+    const d = L.drawings.find((x) => x.id === targetId) || L.drawings[0];
+    if (!d || d.elementCount === 0) return null;
+    const vp = this.effectiveViewport();
+    const usableW = Math.max(320, vp.width - 72);
+    const usableH = Math.max(240, vp.height - 124);
+    const fitZoom = Math.min(1, usableW / Math.max(1, d.w), usableH / Math.max(1, d.h));
+    const crowded = fitZoom < 0.78;
+    const tooWide = d.w > usableW / 0.78 && d.w > d.h * 1.6;
+    const tooTall = d.h > usableH / 0.78 && d.h >= d.w * 0.9;
+    return {
+      drawingId: d.id,
+      drawingW: Math.round(d.w),
+      drawingH: Math.round(d.h),
+      viewportW: vp.width,
+      viewportH: vp.height,
+      viewportKnown: vp.known,
+      currentZoom: vp.zoom,
+      fitZoom,
+      crowded,
+      tooWide,
+      tooTall,
+      elementCount: d.elementCount,
+    };
+  }
+
+  // Fold overly wide horizontal chains (LR/RL) into serpentine snake rows so
+  // they stay readable inside the user's browser viewport without shrinking
+  // into tiny pixels.
+  private foldHorizontalLayout(
+    g: graphlib.Graph,
+    {
+      dir,
+      drawingEdges,
+      drawingGroups,
+      routed,
+    }: {
+      dir: Direction;
+      drawingEdges: BoardEdge[];
+      drawingGroups: BoardGroup[];
+      routed: Map<string, [string, string]>;
+    },
+  ): void {
+    const nodes = g.nodes().filter((n) => !n.startsWith("grp:"));
+    if (nodes.length < 4) return;
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const id of nodes) {
+      const n = g.node(id);
+      minX = Math.min(minX, n.x - n.width / 2);
+      maxX = Math.max(maxX, n.x + n.width / 2);
+      minY = Math.min(minY, n.y - n.height / 2);
+      maxY = Math.max(maxY, n.y + n.height / 2);
+    }
+    const layoutW = maxX - minX;
+    const layoutH = maxY - minY;
+    const vp = this.effectiveViewport();
+    const usableW = Math.max(420, vp.width - 120);
+    const usableH = Math.max(280, vp.height - 140);
+    const maxRowW = Math.round(usableW / 0.82);
+    const unfoldedFit = Math.min(1, usableW / Math.max(1, layoutW), usableH / Math.max(1, layoutH));
+
+    if (layoutW <= maxRowW * 1.04 || layoutW / Math.max(1, layoutH) < 1.65) return;
+
+    const sorted = [...nodes].sort((a, b) =>
+      dir === "RL" ? g.node(b).x - g.node(a).x : g.node(a).x - g.node(b).x,
+    );
+
+    interface Col {
+      nodes: string[];
+      minX: number;
+      maxX: number;
+      minY: number;
+      maxY: number;
+      cx: number;
+    }
+    const cols: Col[] = [];
+    for (const id of sorted) {
+      const n = g.node(id);
+      const nx1 = n.x - n.width / 2;
+      const nx2 = n.x + n.width / 2;
+      const ny1 = n.y - n.height / 2;
+      const ny2 = n.y + n.height / 2;
+      const last = cols[cols.length - 1];
+      if (last && nx1 <= last.maxX + 8 && nx2 >= last.minX - 8) {
+        last.nodes.push(id);
+        last.minX = Math.min(last.minX, nx1);
+        last.maxX = Math.max(last.maxX, nx2);
+        last.minY = Math.min(last.minY, ny1);
+        last.maxY = Math.max(last.maxY, ny2);
+        last.cx = (last.minX + last.maxX) / 2;
+      } else {
+        cols.push({ nodes: [id], minX: nx1, maxX: nx2, minY: ny1, maxY: ny2, cx: (nx1 + nx2) / 2 });
+      }
+    }
+    if (cols.length < 4) return;
+
+    const colOf = new Map<string, number>();
+    cols.forEach((col, ci) => {
+      for (const id of col.nodes) colOf.set(id, ci);
+    });
+
+    const nodeSet = new Set(nodes);
+    const pairKey = (a: string, b: string): string => (a < b ? `${a}|${b}` : `${b}|${a}`);
+    const validCut = (k: number): boolean => {
+      for (const grp of drawingGroups) {
+        const ms = grp.members.filter((m) => colOf.has(m));
+        if (ms.length < 2) continue;
+        const hasLeft = ms.some((m) => colOf.get(m)! < k);
+        const hasRight = ms.some((m) => colOf.get(m)! >= k);
+        if (hasLeft && hasRight) return false;
+      }
+      const pairs = new Set<string>();
+      for (const [u, v] of routed.values()) {
+        if (!nodeSet.has(u) || !nodeSet.has(v)) continue;
+        const cu = colOf.get(u);
+        const cv = colOf.get(v);
+        if (cu === undefined || cv === undefined) continue;
+        if (Math.min(cu, cv) < k && Math.max(cu, cv) >= k) {
+          if (Math.abs(cu - cv) !== 1) return false;
+          pairs.add(pairKey(u, v));
+        }
+      }
+      return pairs.size <= 2;
+    };
+
+    const rows: number[][] = [];
+    let start = 0;
+    while (start < cols.length) {
+      if (rows.length >= 3) {
+        const last: number[] = [];
+        for (let i = start; i < cols.length; i++) last.push(i);
+        rows.push(last);
+        break;
+      }
+      let end = start;
+      let spanMinX = cols[start]!.minX;
+      let spanMaxX = cols[start]!.maxX;
+      let splitAt: number | null = null;
+      while (end + 1 < cols.length) {
+        const nextCol = cols[end + 1]!;
+        const nextMinX = Math.min(spanMinX, nextCol.minX);
+        const nextMaxX = Math.max(spanMaxX, nextCol.maxX);
+        if (nextMaxX - nextMinX > maxRowW) {
+          let kFound: number | null = null;
+          for (let k = end + 1; k >= start + 1; k--) {
+            if (validCut(k)) { kFound = k; break; }
+          }
+          if (kFound === null) {
+            for (let k = end + 2; k < cols.length; k++) {
+              if (validCut(k)) { kFound = k; break; }
+            }
+          }
+          splitAt = kFound;
+          break;
+        }
+        end++;
+        spanMinX = nextMinX;
+        spanMaxX = nextMaxX;
+      }
+      if (splitAt === null) {
+        const rest: number[] = [];
+        for (let i = start; i < cols.length; i++) rest.push(i);
+        rows.push(rest);
+        break;
+      }
+      const row: number[] = [];
+      for (let i = start; i < splitAt; i++) row.push(i);
+      rows.push(row);
+      start = splitAt;
+    }
+    if (rows.length < 2) return;
+
+    const edgeById = new Map(drawingEdges.map((e) => [e.id, e]));
+    const rowOf = new Map<string, number>();
+    rows.forEach((rowCols, r) => {
+      for (const ci of rowCols) {
+        for (const id of cols[ci]!.nodes) rowOf.set(id, r);
+      }
+    });
+
+    const rowTransforms: Array<{ mapX: (x: number) => number; mapY: (y: number) => number }> = [];
+    const tentative = new Map<string, { x: number; y: number; w: number; h: number }>();
+    let cursorY = 0;
+    let prevExitX: number | null = null;
+
+    for (let r = 0; r < rows.length; r++) {
+      const rowCols = rows[r]!;
+      const origMinX = Math.min(...rowCols.map((ci) => cols[ci]!.minX));
+      const origMaxX = Math.max(...rowCols.map((ci) => cols[ci]!.maxX));
+      const origMinY = Math.min(...rowCols.map((ci) => cols[ci]!.minY));
+      const origMaxY = Math.max(...rowCols.map((ci) => cols[ci]!.maxY));
+      const rowH = origMaxY - origMinY;
+      const mirror = r % 2 === 1;
+      const rawX = (x: number): number => (mirror ? origMinX + origMaxX - x : x);
+      const shiftX = r === 0 ? -origMinX : prevExitX! - rawX(cols[rowCols[0]!]!.cx);
+      const mapX = (x: number): number => rawX(x) + shiftX;
+      const mapY = (y: number): number => y - origMinY + cursorY;
+      prevExitX = mapX(cols[rowCols[rowCols.length - 1]!]!.cx);
+      rowTransforms.push({ mapX, mapY });
+
+      const rowNodeIds = new Set<string>();
+      for (const ci of rowCols) {
+        for (const id of cols[ci]!.nodes) {
+          rowNodeIds.add(id);
+          const gn = g.node(id);
+          tentative.set(id, { x: mapX(gn.x), y: mapY(gn.y), w: gn.width, h: gn.height });
+        }
+      }
+
+      if (r < rows.length - 1) {
+        const nextRowNodeIds = new Set<string>();
+        for (const ci of rows[r + 1]!) {
+          for (const id of cols[ci]!.nodes) nextRowNodeIds.add(id);
+        }
+        let hasLabel = false;
+        let maxLabelH = 0;
+        for (const [eid, [u, v]] of routed) {
+          const inCurrAndNext =
+            (rowNodeIds.has(u) && nextRowNodeIds.has(v)) || (rowNodeIds.has(v) && nextRowNodeIds.has(u));
+          if (!inCurrAndNext) continue;
+          const lbl = formatEdgeLabel(edgeById.get(eid)?.label);
+          if (lbl) {
+            hasLabel = true;
+            maxLabelH = Math.max(maxLabelH, edgeLabelSize(lbl).h);
+          }
+        }
+        const hasGroup = drawingGroups.some((grp) =>
+          grp.members.some((m) => rowNodeIds.has(m) || nextRowNodeIds.has(m)),
+        );
+        const rowGap = (hasLabel ? Math.max(108, maxLabelH + 74) : 78) + (hasGroup ? 36 : 0);
+        cursorY += rowH + rowGap;
+      }
+    }
+
+    let fMinX = Infinity;
+    let fMinY = Infinity;
+    let fMaxX = -Infinity;
+    let fMaxY = -Infinity;
+    for (const rect of tentative.values()) {
+      fMinX = Math.min(fMinX, rect.x - rect.w / 2);
+      fMaxX = Math.max(fMaxX, rect.x + rect.w / 2);
+      fMinY = Math.min(fMinY, rect.y - rect.h / 2);
+      fMaxY = Math.max(fMaxY, rect.y + rect.h / 2);
+    }
+    const fW = fMaxX - fMinX;
+    const fH = fMaxY - fMinY;
+    const foldedFit = Math.min(1, usableW / Math.max(1, fW), usableH / Math.max(1, fH));
+    if (foldedFit <= unfoldedFit + 0.05) return;
+
+    for (const [id, pos] of tentative) {
+      const gn = g.node(id);
+      gn.x = pos.x;
+      gn.y = pos.y;
+    }
+
+    const turnGroups = new Map<string, Array<{ eid: string; v: string; w: string }>>();
+    for (const [eid, [v, w]] of routed) {
+      const rv = rowOf.get(v);
+      const rw = rowOf.get(w);
+      if (rv === undefined || rw === undefined) continue;
+      const ge = g.edge({ v, w, name: eid }) as DagreEdgeData | undefined;
+      if (!ge) continue;
+      if (rv === rw) {
+        const { mapX, mapY } = rowTransforms[rv]!;
+        if (ge.points) {
+          ge.points = ge.points.map((p) => ({ x: mapX(p.x), y: mapY(p.y) }));
+        }
+        if (ge.x != null && ge.y != null) {
+          ge.x = mapX(ge.x);
+          ge.y = mapY(ge.y);
+        }
+      } else {
+        const key = pairKey(v, w);
+        if (!turnGroups.has(key)) turnGroups.set(key, []);
+        turnGroups.get(key)!.push({ eid, v, w });
+      }
+    }
+
+    for (const group of turnGroups.values()) {
+      const count = group.length;
+      group.forEach(({ eid, v, w }, idx) => {
+        const ge = g.edge({ v, w, name: eid }) as DagreEdgeData | undefined;
+        if (!ge) return;
+        const rv = rowOf.get(v)!;
+        const rw = rowOf.get(w)!;
+        const topNode = rv < rw ? v : w;
+        const botNode = topNode === v ? w : v;
+        const tN = g.node(topNode);
+        const bN = g.node(botNode);
+        const offset = (idx - (count - 1) / 2) * 36;
+        const tBottom = tN.y + tN.height / 2;
+        const bTop = bN.y - bN.height / 2;
+        const midY = (tBottom + bTop) / 2;
+        const tx = tN.x + offset;
+        const bx = bN.x + offset;
+        const rawPts =
+          Math.abs(tx - bx) <= 2
+            ? [{ x: tx, y: tBottom }, { x: tx, y: midY }, { x: bx, y: bTop }]
+            : [{ x: tx, y: tBottom }, { x: tx, y: midY }, { x: (tx + bx) / 2, y: midY }, { x: bx, y: midY }, { x: bx, y: bTop }];
+        const pts = rawPts.filter((p, i, arr) => i === 0 || Math.hypot(p.x - arr[i - 1]!.x, p.y - arr[i - 1]!.y) > 1);
+        if (pts.length < 2) pts.push({ x: bx, y: bTop });
+        ge.points = pts;
+        ge.elbow = true;
+        const lbl = formatEdgeLabel(edgeById.get(eid)?.label);
+        if (lbl) {
+          ge.x = (tx + bx) / 2;
+          ge.y = midY;
+        } else {
+          delete ge.x;
+          delete ge.y;
+        }
+      });
     }
   }
 
@@ -1694,7 +2058,7 @@ export class Board {
     }
 
     const g = new dagre.graphlib.Graph({ compound: true, multigraph: true });
-    g.setGraph({ rankdir: dir, nodesep: 90, edgesep: 40, ranksep: 100, marginx: 40, marginy: 40 });
+    g.setGraph({ rankdir: dir, nodesep: 68, edgesep: 32, ranksep: 72, marginx: 24, marginy: 24 });
     g.setDefaultEdgeLabel(() => ({}));
     for (const c of comps) if (!movedComp(c)) g.setNode(c.id, { width: blocks.get(c.id)!.w, height: blocks.get(c.id)!.h });
     for (const it of items) if (freeItem(it)) g.setNode(it.id, { width: sizes.get(it.id)!.w, height: sizes.get(it.id)!.h });
@@ -1714,7 +2078,7 @@ export class Board {
       const b = nodeOf(e.to);
       if (!a || !b || a === b) continue;
       const rev = reversed(a, b);
-      const { w, h } = edgeLabelSize(e.label);
+      const { w, h } = edgeLabelSize(formatEdgeLabel(e.label));
       const weight = cores.has(a) || cores.has(b) ? 3 : 2;
       const [v, wv] = rev ? [b, a] : [a, b];
       g.setEdge(v, wv, { weight, minlen: 1, width: w, height: h, labelpos: "c" }, e.id);
@@ -1730,7 +2094,15 @@ export class Board {
     }
 
     if (root) this.treeLayout(g, { direction: dir, root, links, reversed, blocks, sizes, routed, nodeOf, edges: drawingEdges });
-    else if (g.nodeCount() > 0) dagre.layout(g);
+    else if (g.nodeCount() > 0) {
+      dagre.layout(g);
+      const hasCustomPlaced =
+        comps.some((c) => movedComp(c) || this.pinned.has(c.id)) ||
+        items.some((it) => freeItem(it) && this.pinned.has(it.id));
+      if (!hasCustomPlaced && (dir === "LR" || dir === "RL")) {
+        this.foldHorizontalLayout(g, { dir, drawingEdges, drawingGroups, routed });
+      }
+    }
 
     const rects = new Map<string, Rect>(); // drawable id -> {x,y,w,h}
     const blockRects = new Map<string, Rect>(); // comp id -> rect of the whole block
@@ -1782,7 +2154,8 @@ export class Board {
       const d0 = Math.hypot(pts[0][0] - na.x, pts[0][1] - na.y);
       const d1 = Math.hypot(pts[pts.length - 1][0] - na.x, pts[pts.length - 1][1] - na.y);
       if (d1 < d0) pts.reverse();
-      const label = e.label && ge.x != null && ge.y != null ? { x: Math.round(ge.x), y: Math.round(ge.y) } : null;
+      const formattedLbl = formatEdgeLabel(e.label);
+      const label = formattedLbl && ge.x != null && ge.y != null ? { x: Math.round(ge.x), y: Math.round(ge.y) } : null;
       pts = centerOn(pts, label);
       edgeRoutes.set(e.id, { pts, label, elbow: !!ge.elbow });
     }
@@ -1809,7 +2182,7 @@ export class Board {
     const edgeLabelRect = (id: string): Rect | null => {
       const r = edgeRoutes.get(id);
       if (r?.label) {
-        const s = edgeLabelSize(edgeById.get(id)?.label);
+        const s = edgeLabelSize(formatEdgeLabel(edgeById.get(id)?.label));
         return { x: r.label.x - s.w / 2, y: r.label.y - s.h / 2, w: s.w, h: s.h };
       }
       const e = edgeById.get(id);
@@ -1896,11 +2269,13 @@ export class Board {
         pts[pts.length - 1] = clipRect(b, pts[pts.length - 2]);
       }
       const label = route.label;
+      const formattedLbl = formatEdgeLabel(e.label);
       return {
         ...e,
+        ...(formattedLbl !== undefined ? { label: formattedLbl } : {}),
         points: pts,
         elbow: route.elbow,
-        labelBox: label ? (({ w, h }) => ({ x: label.x - w / 2, y: label.y - h / 2, w, h }))(edgeLabelSize(e.label)) : null,
+        labelBox: label ? (({ w, h }) => ({ x: label.x - w / 2, y: label.y - h / 2, w, h }))(edgeLabelSize(formattedLbl)) : null,
       };
     });
 
@@ -1992,10 +2367,10 @@ export class Board {
       this.activeDrawing = drawingsList[0]!.id;
     }
     const showFrames = drawingsList.length > 1 || drawingsList.some((d) => d.explicit);
-    const DRAWING_GAP = 160;
-    const PAD_X = 48;
-    const PAD_TOP = 48;
-    const PAD_BOTTOM = 44;
+    const DRAWING_GAP = 140;
+    const PAD_X = 32;
+    const PAD_TOP = 36;
+    const PAD_BOTTOM = 32;
 
     const allComponents: LayoutComponent[] = [];
     const allEdges: LayoutEdge[] = [];
@@ -2266,9 +2641,21 @@ export class Board {
   summary(viewedDrawing?: string | null): string {
     this.ensureMigrated();
     const lines: string[] = [];
+    if (this.viewport && Number.isFinite(this.viewport.width) && Number.isFinite(this.viewport.height)) {
+      lines.push(`Viewport: ${Math.round(this.viewport.width)}×${Math.round(this.viewport.height)} px (zoom ${Math.round((this.viewport.zoom || 1) * 100)}%).`);
+    }
     const multi = this.drawings.size > 1 || [...this.drawings.values()].some((d) => d.explicit);
-    if (!this.components.size && !this.items.size && !this.userSummary.length && !multi) return "The board is empty.";
+    if (!this.components.size && !this.items.size && !this.userSummary.length && !multi) {
+      lines.push("The board is empty.");
+      return lines.join("\n");
+    }
     const L = this.layout();
+    const rep = this.viewportReport();
+    if (rep) {
+      const fitPct = Math.round(rep.fitZoom * 100);
+      const status = rep.crowded ? " (crowded — text shrinks below comfortable reading size if zoomed to fit)" : "";
+      lines.push(`Active drawing size: ${rep.drawingW}×${rep.drawingH} px (fits viewport at ${fitPct}%)${status}.`);
+    }
     if (L.drawings.length > 1 || L.drawings.some((d) => d.explicit)) {
       lines.push("Drawings (side-by-side, left to right):");
       for (const d of L.drawings) {

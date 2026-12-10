@@ -82,7 +82,7 @@ You can also give the topic up front, like `/whiteboard a URL shortener`, and it
 - **Speed** at the top slows the drawing down or speeds it up.
 - **Finish:** press **✓ Finish & send plan** at the top right, or just say "let's wrap up". Claude writes a structured plan (goal, components, decisions with the options it weighed, open questions, next steps) and hands it back to your Claude Code conversation. The plan also pops up on the board with a Copy button, and it's saved in `whiteboard/` in your project next to the board (`.excalidraw`, `.png`) and the transcript. Go back to the terminal and say "build it": the plan is already part of that conversation.
 
-If the tab doesn't open, Claude prints the URL in the terminal. Set `SKISS_LOCAL=1` to always use `localhost`, `SKISS_URL=https://your-domain` to point at a self-hosted server, or `WHITEBOARD_PORT` to choose a local port.
+If the tab doesn't open, Claude prints the URL in the terminal. Set `SKISS_LOCAL=1` to always use `localhost`, `SKISS_URL=https://your-domain` to point at a self-hosted server, or `WHITEBOARD_PORT` to choose a local port. You can also pass `mode: "local"` or `mode: "cloud"` (with an optional `url`) to `open_board` to switch at runtime without restarting.
 
 ## Hosted mode (`skiss.dev`) & Self-Hosting
 

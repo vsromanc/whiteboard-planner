@@ -332,6 +332,19 @@ try {
     /http:\/\/127\.0\.0\.1:8790\/s\/[A-Za-z0-9_-]+#[A-Za-z0-9]+/.test(recoveredText),
     `fresh open_board upgrades from localhost fallback to relay (${recoveredText.split("\n")[0]})`,
   );
+
+  // 6. Runtime mode switching between local and cloud (with optional custom url)
+  const switchedLocalText = (await client2.callTool({ name: "open_board", arguments: { title: "Switch Local", fresh: true, mode: "local" } })).content[0].text;
+  check(
+    switchedLocalText.includes("http://localhost:3798/"),
+    `open_board(mode: "local") switches back to localhost (${switchedLocalText.split("\n")[0]})`,
+  );
+
+  const switchedCloudText = (await client2.callTool({ name: "open_board", arguments: { title: "Switch Cloud", fresh: true, mode: "cloud", url: BASE } })).content[0].text;
+  check(
+    /http:\/\/127\.0\.0\.1:8789\/s\/[A-Za-z0-9_-]+#[A-Za-z0-9]+/.test(switchedCloudText),
+    `open_board(mode: "cloud", url) switches to target relay (${switchedCloudText.split("\n")[0]})`,
+  );
 } finally {
   try { wsClient?.close(); } catch { /* ignore */ }
   try { wsClient2?.close(); } catch { /* ignore */ }

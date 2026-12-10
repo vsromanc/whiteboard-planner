@@ -5844,6 +5844,11 @@ function slug(s) {
 function cleanText(t) {
   return String(t ?? "").replace(/\\n/g, "\n").split("\n").map((l) => l.trim().replace(/^[-*]\s+/, "\u2022 ")).filter((l, i, a) => l || i > 0 && i < a.length - 1).join("\n");
 }
+function formatEdgeLabel(label) {
+  if (!label) return void 0;
+  const cleaned = cleanText(label).trim();
+  return cleaned ? wrap(cleaned, 14) : void 0;
+}
 function wrap(text, max) {
   const out = [];
   for (const para of String(text).split("\n")) {
@@ -5878,7 +5883,7 @@ function sizeFor(label, kind, importance = "normal") {
   const shape = (KINDS[kind] || KINDS.generic).shape;
   if (shape === "diamond") return { w: Math.round(Math.max(190 * s, tw * 2 + 40)), h: Math.round(Math.max(110 * s, th * 2 + 40)) };
   if (shape === "ellipse") return { w: Math.round(Math.max(170 * s, tw * 1.45 + 40)), h: Math.round(Math.max(86 * s, th * 1.45 + 34)) };
-  return { w: Math.round(Math.max(150 * s, tw + 64 * s)), h: Math.round(Math.max(66 * s, th + 40 * s)) };
+  return { w: Math.round(Math.max(140 * s, tw + 48 * s)), h: Math.round(Math.max(64 * s, th + 36 * s)) };
 }
 function noteSize(text) {
   const lines = String(text).split("\n");
@@ -6033,10 +6038,13 @@ var Board = class {
   lastAdded;
   sides;
   defaultDrawingTitle;
+  viewport;
   constructor() {
+    this.viewport = null;
     this.reset();
   }
   reset() {
+    this.viewport ??= null;
     this.drawings = /* @__PURE__ */ new Map();
     this.activeDrawing = "main";
     this.drawingOrigins = /* @__PURE__ */ new Map();
@@ -6062,6 +6070,7 @@ var Board = class {
   }
   /** Migrate state left behind by an older hot-reloaded Board instance. */
   ensureMigrated(defaultTitle) {
+    if (this.viewport === void 0) this.viewport = null;
     if (!(this.drawings instanceof Map)) this.drawings = /* @__PURE__ */ new Map();
     if (!this.activeDrawing) this.activeDrawing = "main";
     if (!(this.drawingOrigins instanceof Map)) this.drawingOrigins = /* @__PURE__ */ new Map();
@@ -6298,7 +6307,7 @@ var Board = class {
       }
     }
     if (!KINDS[kind]) kind = "generic";
-    const wrappedLabel = wrap(cleanText(label), KINDS[kind].shape === "rectangle" ? 18 : 14);
+    const wrappedLabel = wrap(cleanText(label), KINDS[kind].shape === "rectangle" ? 16 : 14);
     const existed = this.components.has(id);
     const old = existed ? this.components.get(id) ?? {} : {};
     const prev = targetDrawing.lastAdded && targetDrawing.lastAdded !== id && this.drawingOf(targetDrawing.lastAdded) === targetDrawing.id ? targetDrawing.lastAdded : void 0;
@@ -6508,7 +6517,7 @@ var Board = class {
       const c = this.components.get(id);
       if (importance && IMPORTANCE[importance]) c.importance = importance;
       if (kind && KINDS[kind]) c.kind = kind;
-      if (label) c.label = wrap(cleanText(label), KINDS[c.kind].shape === "rectangle" ? 18 : 14);
+      if (label) c.label = wrap(cleanText(label), KINDS[c.kind].shape === "rectangle" ? 16 : 14);
       if (icon !== void 0) c.icon = iconFor(icon);
       return;
     }
@@ -6888,7 +6897,8 @@ ${label}` : label;
       let gGap = sep;
       for (const e of edges) {
         const ends = [nodeOfEnd(e.from), nodeOfEnd(e.to)];
-        if (e.label && ends.includes(a) && ends.includes(b)) gGap = Math.max(gGap, edgeLabelSize(e.label).w + 70);
+        const fl = formatEdgeLabel(e.label);
+        if (fl && ends.includes(a) && ends.includes(b)) gGap = Math.max(gGap, edgeLabelSize(fl).w + 70);
       }
       return gGap;
     };
@@ -6955,7 +6965,7 @@ ${label}` : label;
       const mid = rowStart[dwDepth] - gapAfter(dvDepth) / 2;
       const a = centre.get(v);
       const b = centre.get(w);
-      const label = this.edges.get(e.name)?.label;
+      const label = formatEdgeLabel(this.edges.get(e.name)?.label);
       const lp = toXY(b, label ? (mid + cw) / 2 + 6 : (mid + cw) / 2);
       const pts = [toXY(a, pv), toXY(a, mid), toXY(b, mid), lp, toXY(b, cw)].filter((p, i, arr) => i === 0 || Math.hypot(p.x - arr[i - 1].x, p.y - arr[i - 1].y) > 1);
       const ge2 = g.edge(e);
@@ -6969,6 +6979,306 @@ ${label}` : label;
         delete ge2.y;
       }
       routed.set(e.name, [v, w]);
+    }
+  }
+  effectiveViewport() {
+    if (this.viewport && Number.isFinite(this.viewport.width) && Number.isFinite(this.viewport.height) && this.viewport.width >= 300 && this.viewport.height >= 200) {
+      return {
+        width: Math.round(this.viewport.width),
+        height: Math.round(this.viewport.height),
+        zoom: Number.isFinite(this.viewport.zoom) ? this.viewport.zoom : null,
+        known: true
+      };
+    }
+    return { width: 1100, height: 720, zoom: null, known: false };
+  }
+  viewportReport(drawingId) {
+    const L = this.lastLayout || this.layout();
+    const targetId = drawingId || this.activeDrawing;
+    const d = L.drawings.find((x) => x.id === targetId) || L.drawings[0];
+    if (!d || d.elementCount === 0) return null;
+    const vp = this.effectiveViewport();
+    const usableW = Math.max(320, vp.width - 72);
+    const usableH = Math.max(240, vp.height - 124);
+    const fitZoom = Math.min(1, usableW / Math.max(1, d.w), usableH / Math.max(1, d.h));
+    const crowded = fitZoom < 0.78;
+    const tooWide = d.w > usableW / 0.78 && d.w > d.h * 1.6;
+    const tooTall = d.h > usableH / 0.78 && d.h >= d.w * 0.9;
+    return {
+      drawingId: d.id,
+      drawingW: Math.round(d.w),
+      drawingH: Math.round(d.h),
+      viewportW: vp.width,
+      viewportH: vp.height,
+      viewportKnown: vp.known,
+      currentZoom: vp.zoom,
+      fitZoom,
+      crowded,
+      tooWide,
+      tooTall,
+      elementCount: d.elementCount
+    };
+  }
+  // Fold overly wide horizontal chains (LR/RL) into serpentine snake rows so
+  // they stay readable inside the user's browser viewport without shrinking
+  // into tiny pixels.
+  foldHorizontalLayout(g, {
+    dir,
+    drawingEdges,
+    drawingGroups,
+    routed
+  }) {
+    const nodes = g.nodes().filter((n) => !n.startsWith("grp:"));
+    if (nodes.length < 4) return;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const id of nodes) {
+      const n = g.node(id);
+      minX = Math.min(minX, n.x - n.width / 2);
+      maxX = Math.max(maxX, n.x + n.width / 2);
+      minY = Math.min(minY, n.y - n.height / 2);
+      maxY = Math.max(maxY, n.y + n.height / 2);
+    }
+    const layoutW = maxX - minX;
+    const layoutH = maxY - minY;
+    const vp = this.effectiveViewport();
+    const usableW = Math.max(420, vp.width - 120);
+    const usableH = Math.max(280, vp.height - 140);
+    const maxRowW = Math.round(usableW / 0.82);
+    const unfoldedFit = Math.min(1, usableW / Math.max(1, layoutW), usableH / Math.max(1, layoutH));
+    if (layoutW <= maxRowW * 1.04 || layoutW / Math.max(1, layoutH) < 1.65) return;
+    const sorted = [...nodes].sort(
+      (a, b) => dir === "RL" ? g.node(b).x - g.node(a).x : g.node(a).x - g.node(b).x
+    );
+    const cols = [];
+    for (const id of sorted) {
+      const n = g.node(id);
+      const nx1 = n.x - n.width / 2;
+      const nx2 = n.x + n.width / 2;
+      const ny1 = n.y - n.height / 2;
+      const ny2 = n.y + n.height / 2;
+      const last = cols[cols.length - 1];
+      if (last && nx1 <= last.maxX + 8 && nx2 >= last.minX - 8) {
+        last.nodes.push(id);
+        last.minX = Math.min(last.minX, nx1);
+        last.maxX = Math.max(last.maxX, nx2);
+        last.minY = Math.min(last.minY, ny1);
+        last.maxY = Math.max(last.maxY, ny2);
+        last.cx = (last.minX + last.maxX) / 2;
+      } else {
+        cols.push({ nodes: [id], minX: nx1, maxX: nx2, minY: ny1, maxY: ny2, cx: (nx1 + nx2) / 2 });
+      }
+    }
+    if (cols.length < 4) return;
+    const colOf = /* @__PURE__ */ new Map();
+    cols.forEach((col, ci) => {
+      for (const id of col.nodes) colOf.set(id, ci);
+    });
+    const nodeSet = new Set(nodes);
+    const pairKey = (a, b) => a < b ? `${a}|${b}` : `${b}|${a}`;
+    const validCut = (k) => {
+      for (const grp of drawingGroups) {
+        const ms = grp.members.filter((m) => colOf.has(m));
+        if (ms.length < 2) continue;
+        const hasLeft = ms.some((m) => colOf.get(m) < k);
+        const hasRight = ms.some((m) => colOf.get(m) >= k);
+        if (hasLeft && hasRight) return false;
+      }
+      const pairs = /* @__PURE__ */ new Set();
+      for (const [u, v] of routed.values()) {
+        if (!nodeSet.has(u) || !nodeSet.has(v)) continue;
+        const cu = colOf.get(u);
+        const cv = colOf.get(v);
+        if (cu === void 0 || cv === void 0) continue;
+        if (Math.min(cu, cv) < k && Math.max(cu, cv) >= k) {
+          if (Math.abs(cu - cv) !== 1) return false;
+          pairs.add(pairKey(u, v));
+        }
+      }
+      return pairs.size <= 2;
+    };
+    const rows = [];
+    let start = 0;
+    while (start < cols.length) {
+      if (rows.length >= 3) {
+        const last = [];
+        for (let i = start; i < cols.length; i++) last.push(i);
+        rows.push(last);
+        break;
+      }
+      let end = start;
+      let spanMinX = cols[start].minX;
+      let spanMaxX = cols[start].maxX;
+      let splitAt = null;
+      while (end + 1 < cols.length) {
+        const nextCol = cols[end + 1];
+        const nextMinX = Math.min(spanMinX, nextCol.minX);
+        const nextMaxX = Math.max(spanMaxX, nextCol.maxX);
+        if (nextMaxX - nextMinX > maxRowW) {
+          let kFound = null;
+          for (let k = end + 1; k >= start + 1; k--) {
+            if (validCut(k)) {
+              kFound = k;
+              break;
+            }
+          }
+          if (kFound === null) {
+            for (let k = end + 2; k < cols.length; k++) {
+              if (validCut(k)) {
+                kFound = k;
+                break;
+              }
+            }
+          }
+          splitAt = kFound;
+          break;
+        }
+        end++;
+        spanMinX = nextMinX;
+        spanMaxX = nextMaxX;
+      }
+      if (splitAt === null) {
+        const rest = [];
+        for (let i = start; i < cols.length; i++) rest.push(i);
+        rows.push(rest);
+        break;
+      }
+      const row = [];
+      for (let i = start; i < splitAt; i++) row.push(i);
+      rows.push(row);
+      start = splitAt;
+    }
+    if (rows.length < 2) return;
+    const edgeById = new Map(drawingEdges.map((e) => [e.id, e]));
+    const rowOf = /* @__PURE__ */ new Map();
+    rows.forEach((rowCols, r) => {
+      for (const ci of rowCols) {
+        for (const id of cols[ci].nodes) rowOf.set(id, r);
+      }
+    });
+    const rowTransforms = [];
+    const tentative = /* @__PURE__ */ new Map();
+    let cursorY = 0;
+    let prevExitX = null;
+    for (let r = 0; r < rows.length; r++) {
+      const rowCols = rows[r];
+      const origMinX = Math.min(...rowCols.map((ci) => cols[ci].minX));
+      const origMaxX = Math.max(...rowCols.map((ci) => cols[ci].maxX));
+      const origMinY = Math.min(...rowCols.map((ci) => cols[ci].minY));
+      const origMaxY = Math.max(...rowCols.map((ci) => cols[ci].maxY));
+      const rowH = origMaxY - origMinY;
+      const mirror = r % 2 === 1;
+      const rawX = (x) => mirror ? origMinX + origMaxX - x : x;
+      const shiftX = r === 0 ? -origMinX : prevExitX - rawX(cols[rowCols[0]].cx);
+      const mapX = (x) => rawX(x) + shiftX;
+      const mapY = (y) => y - origMinY + cursorY;
+      prevExitX = mapX(cols[rowCols[rowCols.length - 1]].cx);
+      rowTransforms.push({ mapX, mapY });
+      const rowNodeIds = /* @__PURE__ */ new Set();
+      for (const ci of rowCols) {
+        for (const id of cols[ci].nodes) {
+          rowNodeIds.add(id);
+          const gn2 = g.node(id);
+          tentative.set(id, { x: mapX(gn2.x), y: mapY(gn2.y), w: gn2.width, h: gn2.height });
+        }
+      }
+      if (r < rows.length - 1) {
+        const nextRowNodeIds = /* @__PURE__ */ new Set();
+        for (const ci of rows[r + 1]) {
+          for (const id of cols[ci].nodes) nextRowNodeIds.add(id);
+        }
+        let hasLabel = false;
+        let maxLabelH = 0;
+        for (const [eid, [u, v]] of routed) {
+          const inCurrAndNext = rowNodeIds.has(u) && nextRowNodeIds.has(v) || rowNodeIds.has(v) && nextRowNodeIds.has(u);
+          if (!inCurrAndNext) continue;
+          const lbl = formatEdgeLabel(edgeById.get(eid)?.label);
+          if (lbl) {
+            hasLabel = true;
+            maxLabelH = Math.max(maxLabelH, edgeLabelSize(lbl).h);
+          }
+        }
+        const hasGroup = drawingGroups.some(
+          (grp) => grp.members.some((m) => rowNodeIds.has(m) || nextRowNodeIds.has(m))
+        );
+        const rowGap = (hasLabel ? Math.max(108, maxLabelH + 74) : 78) + (hasGroup ? 36 : 0);
+        cursorY += rowH + rowGap;
+      }
+    }
+    let fMinX = Infinity;
+    let fMinY = Infinity;
+    let fMaxX = -Infinity;
+    let fMaxY = -Infinity;
+    for (const rect of tentative.values()) {
+      fMinX = Math.min(fMinX, rect.x - rect.w / 2);
+      fMaxX = Math.max(fMaxX, rect.x + rect.w / 2);
+      fMinY = Math.min(fMinY, rect.y - rect.h / 2);
+      fMaxY = Math.max(fMaxY, rect.y + rect.h / 2);
+    }
+    const fW = fMaxX - fMinX;
+    const fH = fMaxY - fMinY;
+    const foldedFit = Math.min(1, usableW / Math.max(1, fW), usableH / Math.max(1, fH));
+    if (foldedFit <= unfoldedFit + 0.05) return;
+    for (const [id, pos] of tentative) {
+      const gn2 = g.node(id);
+      gn2.x = pos.x;
+      gn2.y = pos.y;
+    }
+    const turnGroups = /* @__PURE__ */ new Map();
+    for (const [eid, [v, w]] of routed) {
+      const rv = rowOf.get(v);
+      const rw = rowOf.get(w);
+      if (rv === void 0 || rw === void 0) continue;
+      const ge2 = g.edge({ v, w, name: eid });
+      if (!ge2) continue;
+      if (rv === rw) {
+        const { mapX, mapY } = rowTransforms[rv];
+        if (ge2.points) {
+          ge2.points = ge2.points.map((p) => ({ x: mapX(p.x), y: mapY(p.y) }));
+        }
+        if (ge2.x != null && ge2.y != null) {
+          ge2.x = mapX(ge2.x);
+          ge2.y = mapY(ge2.y);
+        }
+      } else {
+        const key = pairKey(v, w);
+        if (!turnGroups.has(key)) turnGroups.set(key, []);
+        turnGroups.get(key).push({ eid, v, w });
+      }
+    }
+    for (const group of turnGroups.values()) {
+      const count = group.length;
+      group.forEach(({ eid, v, w }, idx) => {
+        const ge2 = g.edge({ v, w, name: eid });
+        if (!ge2) return;
+        const rv = rowOf.get(v);
+        const rw = rowOf.get(w);
+        const topNode = rv < rw ? v : w;
+        const botNode = topNode === v ? w : v;
+        const tN = g.node(topNode);
+        const bN = g.node(botNode);
+        const offset = (idx - (count - 1) / 2) * 36;
+        const tBottom = tN.y + tN.height / 2;
+        const bTop = bN.y - bN.height / 2;
+        const midY = (tBottom + bTop) / 2;
+        const tx = tN.x + offset;
+        const bx = bN.x + offset;
+        const rawPts = Math.abs(tx - bx) <= 2 ? [{ x: tx, y: tBottom }, { x: tx, y: midY }, { x: bx, y: bTop }] : [{ x: tx, y: tBottom }, { x: tx, y: midY }, { x: (tx + bx) / 2, y: midY }, { x: bx, y: midY }, { x: bx, y: bTop }];
+        const pts = rawPts.filter((p, i, arr) => i === 0 || Math.hypot(p.x - arr[i - 1].x, p.y - arr[i - 1].y) > 1);
+        if (pts.length < 2) pts.push({ x: bx, y: bTop });
+        ge2.points = pts;
+        ge2.elbow = true;
+        const lbl = formatEdgeLabel(edgeById.get(eid)?.label);
+        if (lbl) {
+          ge2.x = (tx + bx) / 2;
+          ge2.y = midY;
+        } else {
+          delete ge2.x;
+          delete ge2.y;
+        }
+      });
     }
   }
   layoutDrawing({
@@ -7106,7 +7416,7 @@ ${label}` : label;
       blocks.set(c.id, { w: maxX - minX, h: maxY - minY, ox: -minX, oy: -minY, parts });
     }
     const g = new $o.graphlib.Graph({ compound: true, multigraph: true });
-    g.setGraph({ rankdir: dir, nodesep: 90, edgesep: 40, ranksep: 100, marginx: 40, marginy: 40 });
+    g.setGraph({ rankdir: dir, nodesep: 68, edgesep: 32, ranksep: 72, marginx: 24, marginy: 24 });
     g.setDefaultEdgeLabel(() => ({}));
     for (const c of comps) if (!movedComp(c)) g.setNode(c.id, { width: blocks.get(c.id).w, height: blocks.get(c.id).h });
     for (const it2 of items) if (freeItem(it2)) g.setNode(it2.id, { width: sizes.get(it2.id).w, height: sizes.get(it2.id).h });
@@ -7125,7 +7435,7 @@ ${label}` : label;
       const b = nodeOf(e.to);
       if (!a || !b || a === b) continue;
       const rev = reversed(a, b);
-      const { w, h } = edgeLabelSize(e.label);
+      const { w, h } = edgeLabelSize(formatEdgeLabel(e.label));
       const weight = cores.has(a) || cores.has(b) ? 3 : 2;
       const [v, wv] = rev ? [b, a] : [a, b];
       g.setEdge(v, wv, { weight, minlen: 1, width: w, height: h, labelpos: "c" }, e.id);
@@ -7142,7 +7452,13 @@ ${label}` : label;
       if (n && n !== x.id && g.hasNode(n)) g.setEdge(n, x.id, { weight: 1, minlen: 1 }, `near-${x.id}`);
     }
     if (root) this.treeLayout(g, { direction: dir, root, links, reversed, blocks, sizes, routed, nodeOf, edges: drawingEdges });
-    else if (g.nodeCount() > 0) $o.layout(g);
+    else if (g.nodeCount() > 0) {
+      $o.layout(g);
+      const hasCustomPlaced = comps.some((c) => movedComp(c) || this.pinned.has(c.id)) || items.some((it2) => freeItem(it2) && this.pinned.has(it2.id));
+      if (!hasCustomPlaced && (dir === "LR" || dir === "RL")) {
+        this.foldHorizontalLayout(g, { dir, drawingEdges, drawingGroups, routed });
+      }
+    }
     const rects = /* @__PURE__ */ new Map();
     const blockRects = /* @__PURE__ */ new Map();
     const placeBlock = (c, bx, by) => {
@@ -7187,7 +7503,8 @@ ${label}` : label;
       const d0 = Math.hypot(pts[0][0] - na.x, pts[0][1] - na.y);
       const d1 = Math.hypot(pts[pts.length - 1][0] - na.x, pts[pts.length - 1][1] - na.y);
       if (d1 < d0) pts.reverse();
-      const label = e.label && ge2.x != null && ge2.y != null ? { x: Math.round(ge2.x), y: Math.round(ge2.y) } : null;
+      const formattedLbl = formatEdgeLabel(e.label);
+      const label = formattedLbl && ge2.x != null && ge2.y != null ? { x: Math.round(ge2.x), y: Math.round(ge2.y) } : null;
       pts = centerOn(pts, label);
       edgeRoutes.set(e.id, { pts, label, elbow: !!ge2.elbow });
     }
@@ -7210,7 +7527,7 @@ ${label}` : label;
     const edgeLabelRect = (id) => {
       const r = edgeRoutes.get(id);
       if (r?.label) {
-        const s = edgeLabelSize(edgeById.get(id)?.label);
+        const s = edgeLabelSize(formatEdgeLabel(edgeById.get(id)?.label));
         return { x: r.label.x - s.w / 2, y: r.label.y - s.h / 2, w: s.w, h: s.h };
       }
       const e = edgeById.get(id);
@@ -7289,11 +7606,13 @@ ${label}` : label;
         pts[pts.length - 1] = clipRect(b, pts[pts.length - 2]);
       }
       const label = route.label;
+      const formattedLbl = formatEdgeLabel(e.label);
       return {
         ...e,
+        ...formattedLbl !== void 0 ? { label: formattedLbl } : {},
         points: pts,
         elbow: route.elbow,
-        labelBox: label ? (({ w, h }) => ({ x: label.x - w / 2, y: label.y - h / 2, w, h }))(edgeLabelSize(e.label)) : null
+        labelBox: label ? (({ w, h }) => ({ x: label.x - w / 2, y: label.y - h / 2, w, h }))(edgeLabelSize(formattedLbl)) : null
       };
     });
     const liveGroups = drawingGroups.filter((grp) => grp.members.some((m) => rects.has(m)));
@@ -7375,10 +7694,10 @@ ${label}` : label;
       this.activeDrawing = drawingsList[0].id;
     }
     const showFrames = drawingsList.length > 1 || drawingsList.some((d) => d.explicit);
-    const DRAWING_GAP = 160;
-    const PAD_X = 48;
-    const PAD_TOP = 48;
-    const PAD_BOTTOM = 44;
+    const DRAWING_GAP = 140;
+    const PAD_X = 32;
+    const PAD_TOP = 36;
+    const PAD_BOTTOM = 32;
     const allComponents = [];
     const allEdges = [];
     const allGroups = [];
@@ -7612,9 +7931,21 @@ ${label}` : label;
   summary(viewedDrawing) {
     this.ensureMigrated();
     const lines = [];
+    if (this.viewport && Number.isFinite(this.viewport.width) && Number.isFinite(this.viewport.height)) {
+      lines.push(`Viewport: ${Math.round(this.viewport.width)}\xD7${Math.round(this.viewport.height)} px (zoom ${Math.round((this.viewport.zoom || 1) * 100)}%).`);
+    }
     const multi = this.drawings.size > 1 || [...this.drawings.values()].some((d) => d.explicit);
-    if (!this.components.size && !this.items.size && !this.userSummary.length && !multi) return "The board is empty.";
+    if (!this.components.size && !this.items.size && !this.userSummary.length && !multi) {
+      lines.push("The board is empty.");
+      return lines.join("\n");
+    }
     const L = this.layout();
+    const rep = this.viewportReport();
+    if (rep) {
+      const fitPct = Math.round(rep.fitZoom * 100);
+      const status = rep.crowded ? " (crowded \u2014 text shrinks below comfortable reading size if zoomed to fit)" : "";
+      lines.push(`Active drawing size: ${rep.drawingW}\xD7${rep.drawingH} px (fits viewport at ${fitPct}%)${status}.`);
+    }
     if (L.drawings.length > 1 || L.drawings.some((d) => d.explicit)) {
       lines.push("Drawings (side-by-side, left to right):");
       for (const d of L.drawings) {
@@ -8163,6 +8494,10 @@ var Hub = class {
   remoteUrl;
   relayWs;
   remoteClientCount;
+  preferredMode;
+  preferredRelayUrl;
+  activeRelayBaseUrl;
+  _switching;
   sessionId;
   hostSecret;
   viewToken;
@@ -8189,6 +8524,10 @@ var Hub = class {
     this.remoteUrl = null;
     this.relayWs = null;
     this.remoteClientCount = 0;
+    this.preferredMode = null;
+    this.preferredRelayUrl = null;
+    this.activeRelayBaseUrl = null;
+    this._switching = null;
     this.sessionId = crypto2.randomBytes(9).toString("base64url");
     this.hostSecret = crypto2.randomBytes(24).toString("hex");
     this.viewToken = crypto2.randomBytes(16).toString("hex");
@@ -8207,6 +8546,14 @@ var Hub = class {
   }
   _wantLocal() {
     return process.env.SKISS_LOCAL === "1" || process.env.WHITEBOARD_LOCAL === "1" || Boolean(process.env.WHITEBOARD_PORT) && !process.env.SKISS_URL;
+  }
+  _effectiveWantLocal() {
+    if (this.preferredMode === "local") return true;
+    if (this.preferredMode === "cloud") return false;
+    return this._wantLocal();
+  }
+  _effectiveRelayBaseUrl() {
+    return (this.preferredRelayUrl || process.env.SKISS_URL || "https://skiss.dev").replace(/\/+$/, "");
   }
   closeLocal() {
     for (const ws of this.clients) {
@@ -8228,42 +8575,86 @@ var Hub = class {
     this.server = null;
     this.port = null;
   }
-  closeAll() {
-    this.closing = true;
+  closeRelay() {
     if (this._relayReconnectTimer) {
       clearTimeout(this._relayReconnectTimer);
       this._relayReconnectTimer = null;
     }
-    try {
-      this.relayWs?.close();
-    } catch {
-    }
+    const oldWs = this.relayWs;
     this.relayWs = null;
     this.remoteClientCount = 0;
+    this.remoteUrl = null;
+    this.activeRelayBaseUrl = null;
+    for (const [seq, entry] of this.pending) {
+      this.pending.delete(seq);
+      entry.done({ seq, dropped: true });
+    }
+    if (oldWs) {
+      try {
+        if (oldWs.readyState === 1) oldWs.close(4e3);
+        else oldWs.terminate();
+      } catch {
+      }
+    }
+  }
+  closeAll() {
+    this.closing = true;
+    this.closeRelay();
     this.closeLocal();
   }
-  async start({ retryRelay = false } = {}) {
+  async start({
+    retryRelay = false,
+    mode,
+    url
+  } = {}) {
+    if (typeof url === "string") {
+      const trimmed = url.trim().replace(/\/+$/, "");
+      if (trimmed) {
+        this.preferredRelayUrl = trimmed;
+        if (!mode) mode = "cloud";
+      } else if (url === "") {
+        this.preferredRelayUrl = null;
+      }
+    }
+    if (mode === "local" || mode === "cloud") {
+      this.preferredMode = mode;
+    }
     if (!this.starting) {
       this.starting = this._listen();
       return this.starting;
     }
     await this.starting;
-    if (retryRelay && this.mode === "local" && !this._wantLocal()) {
-      if (!this._retryingRelay) {
-        this._retryingRelay = this._upgradeToRelay().finally(() => {
-          this._retryingRelay = null;
+    if (this._switching) await this._switching;
+    if (this._effectiveWantLocal()) {
+      if (this.mode !== "local") {
+        this._switching = this._switchToLocal().finally(() => {
+          this._switching = null;
         });
+        return this._switching;
       }
-      return this._retryingRelay;
+    } else {
+      const targetBase = this._effectiveRelayBaseUrl();
+      if (this.mode === "local" && (retryRelay || mode === "cloud" || Boolean(url && url.trim()))) {
+        this._switching = this._upgradeToRelay(targetBase).finally(() => {
+          this._switching = null;
+        });
+        return this._switching;
+      }
+      if (this.mode === "relay" && this.activeRelayBaseUrl !== targetBase) {
+        this._switching = this._switchRelay(targetBase).finally(() => {
+          this._switching = null;
+        });
+        return this._switching;
+      }
     }
     return this.url;
   }
-  async _upgradeToRelay() {
-    const baseUrl = (process.env.SKISS_URL || "https://skiss.dev").replace(/\/+$/, "");
+  async _upgradeToRelay(baseUrl = this._effectiveRelayBaseUrl()) {
     try {
       await this._connectRelay(baseUrl);
       this.closeLocal();
       this.mode = "relay";
+      this.activeRelayBaseUrl = baseUrl;
       this.remoteUrl = `${baseUrl}/s/${this.sessionId}#${this.viewToken}`;
       this.starting = Promise.resolve(this.remoteUrl);
       this.log(`board relay on ${baseUrl}/s/${this.sessionId}`);
@@ -8274,12 +8665,37 @@ var Hub = class {
       return this.url;
     }
   }
+  async _switchToLocal() {
+    this.closeRelay();
+    const url = await this._listenLocal();
+    this.starting = Promise.resolve(url);
+    return url;
+  }
+  async _switchRelay(baseUrl) {
+    this.closeRelay();
+    try {
+      await this._connectRelay(baseUrl);
+      this.mode = "relay";
+      this.activeRelayBaseUrl = baseUrl;
+      this.remoteUrl = `${baseUrl}/s/${this.sessionId}#${this.viewToken}`;
+      this.starting = Promise.resolve(this.remoteUrl);
+      this.log(`board relay on ${baseUrl}/s/${this.sessionId}`);
+      return this.remoteUrl;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.log(`relay ${baseUrl} unavailable (${msg}); falling back to localhost`);
+      const url = await this._listenLocal();
+      this.starting = Promise.resolve(url);
+      return url;
+    }
+  }
   async _listen() {
-    if (!this._wantLocal()) {
-      const baseUrl = (process.env.SKISS_URL || "https://skiss.dev").replace(/\/+$/, "");
+    if (!this._effectiveWantLocal()) {
+      const baseUrl = this._effectiveRelayBaseUrl();
       try {
         await this._connectRelay(baseUrl);
         this.mode = "relay";
+        this.activeRelayBaseUrl = baseUrl;
         this.remoteUrl = `${baseUrl}/s/${this.sessionId}#${this.viewToken}`;
         this.log(`board relay on ${baseUrl}/s/${this.sessionId}`);
         return this.remoteUrl;
@@ -8411,16 +8827,17 @@ var Hub = class {
       });
       ws.on("close", (code) => {
         cleanup();
-        if (this.relayWs === ws) this.relayWs = null;
+        const isCurrent = this.relayWs === ws;
+        if (isCurrent) this.relayWs = null;
         if (!settled) {
           fail(new Error(`closed (${code})`));
           return;
         }
-        if (code === 4404 && this.remoteClientCount > 0) {
+        if (isCurrent && code === 4404 && this.remoteClientCount > 0) {
           this.remoteClientCount = 0;
           if (!this.closing) this.onClientChange?.(0);
         }
-        if (!this.closing && this.mode === "relay" && code !== 4e3 && code !== 4404) {
+        if (isCurrent && !this.closing && this.mode === "relay" && code !== 4e3 && code !== 4404) {
           this._scheduleRelayReconnect(baseUrl);
         }
       });
@@ -8432,7 +8849,7 @@ var Hub = class {
     this._relayRetry = Math.min(5e3, this._relayRetry * 1.5);
     this._relayReconnectTimer = setTimeout(() => {
       this._relayReconnectTimer = null;
-      if (this.closing) return;
+      if (this.closing || this.mode !== "relay" || this.activeRelayBaseUrl !== baseUrl) return;
       this._connectRelay(baseUrl, { initial: false }).catch(() => {
         this._scheduleRelayReconnect(baseUrl);
       });
@@ -9067,7 +9484,22 @@ function install(server, S2) {
   S2.viewedDrawing ??= null;
   S2.userDrawingEvents ??= [];
   S2.projectDir ??= null;
+  S2.viewport ??= null;
+  board.viewport = S2.viewport;
   board.ensureMigrated(S2.title && S2.title !== "Whiteboard" ? S2.title : "Overview");
+  function updateViewport(vp) {
+    if (!vp || !Number.isFinite(vp.width) || !Number.isFinite(vp.height) || vp.width <= 0 || vp.height <= 0) return;
+    const zoom = Number.isFinite(vp.zoom) && vp.zoom > 0 ? Math.round(vp.zoom * 100) / 100 : 1;
+    const next = {
+      width: Math.round(vp.width),
+      height: Math.round(vp.height),
+      zoom,
+      ...Number.isFinite(vp.scrollX) ? { scrollX: Math.round(vp.scrollX) } : {},
+      ...Number.isFinite(vp.scrollY) ? { scrollY: Math.round(vp.scrollY) } : {}
+    };
+    S2.viewport = next;
+    board.viewport = next;
+  }
   const resolveDir = (d) => path4.resolve(d.replace(/^~(?=\/|$)/, process.env.HOME || "~"));
   const workDir = (override) => override ? resolveDir(override) : S2.projectDir || process.cwd();
   function fallbackBoardTitle(id) {
@@ -9210,29 +9642,33 @@ function install(server, S2) {
       w();
     }
   }
-  if (S2.hub && typeof S2.hub.closeAll !== "function") {
-    S2.hub.closing = true;
-    if (S2.hub._relayReconnectTimer) {
-      clearTimeout(S2.hub._relayReconnectTimer);
-      S2.hub._relayReconnectTimer = null;
-    }
-    try {
-      S2.hub.relayWs?.close();
-    } catch {
-    }
-    for (const ws of S2.hub.clients || []) {
+  if (S2.hub && (typeof S2.hub.closeAll !== "function" || typeof S2.hub.closeRelay !== "function")) {
+    if (typeof S2.hub.closeAll === "function") {
+      S2.hub.closeAll();
+    } else {
+      S2.hub.closing = true;
+      if (S2.hub._relayReconnectTimer) {
+        clearTimeout(S2.hub._relayReconnectTimer);
+        S2.hub._relayReconnectTimer = null;
+      }
       try {
-        ws.close();
+        S2.hub.relayWs?.close();
       } catch {
       }
-    }
-    try {
-      S2.hub.wss?.close();
-    } catch {
-    }
-    try {
-      S2.hub.server?.close();
-    } catch {
+      for (const ws of S2.hub.clients || []) {
+        try {
+          ws.close();
+        } catch {
+        }
+      }
+      try {
+        S2.hub.wss?.close();
+      } catch {
+      }
+      try {
+        S2.hub.server?.close();
+      } catch {
+      }
     }
     S2.hub = null;
   }
@@ -9281,12 +9717,14 @@ function install(server, S2) {
     if (name === "annotate") return String(a.target || "");
     if (name === "mark") return `${String(a.target || "")}:${String(a.mark || "")}`;
     if (name === "style" || name === "highlight") return Array.isArray(a.ids) ? a.ids.join(",") : "";
+    if (name === "focus_view") return Array.isArray(a.ids) ? a.ids.join(",") : String(a.drawing || "active");
     if (name === "set_direction") return a.root ? `${String(a.direction || "TB")}:${String(a.root)}` : String(a.direction || "");
     return String(a.id || a.target || "");
   };
   const DRAW_TOOLS2 = /* @__PURE__ */ new Set([
     "new_drawing",
     "switch_drawing",
+    "focus_view",
     "add_component",
     "draw",
     "draw_raw",
@@ -9455,6 +9893,8 @@ ${planExcerpt}`] : [],
       } else if (msg.type === "metric" && msg.kind === "speech_done") {
         metrics.onSpeechDone(msg);
         pushMetrics();
+      } else if (msg.type === "viewport") {
+        updateViewport(msg);
       } else if (msg.type === "user_board") {
         board.userElements = Array.isArray(msg.elements) ? msg.elements : [];
         board.userSummary = Array.isArray(msg.summary) ? msg.summary : [];
@@ -9557,6 +9997,7 @@ ${planExcerpt}`] : [],
     const ackT0 = Date.now();
     const res = await hub.request({ type: "step", layout }, 12e4);
     const pageAckMs = Date.now() - ackT0;
+    if (res.viewport) updateViewport(res.viewport);
     currentBreakdown = {
       computeMs: computeMs + layoutMs,
       layoutMs,
@@ -9565,7 +10006,15 @@ ${planExcerpt}`] : [],
     };
     const stop = consumeStop();
     if (stop) return text(stopMessage(stop));
-    return text(`${note}${noPageHint(res)}${res.interrupted || S2.cutIn ? CUT_IN : ""}`);
+    const rep = board.viewportReport();
+    let spaceHint = "";
+    if (rep && rep.crowded && rep.elementCount >= 3) {
+      const fitPct = Math.round(rep.fitZoom * 100);
+      const advice = rep.tooWide ? 'Try set_direction("TB"), branching around a core box instead of a long chain, splitting details into new_drawing, or zooming in with focus_view.' : rep.tooTall ? "Try splitting deeper details into a side-by-side new_drawing, or zooming in on a section with focus_view." : "Try shorter labels, splitting details into a side-by-side new_drawing, or zooming in on a section with focus_view.";
+      spaceHint = `
+[Space note: Active drawing is ${rep.drawingW}\xD7${rep.drawingH} px vs ${rep.viewportW}\xD7${rep.viewportH} px viewport (fit zoom ${fitPct}%). ${advice}]`;
+    }
+    return text(`${note}${noPageHint(res)}${res.interrupted || S2.cutIn ? CUT_IN : ""}${spaceHint}`);
   }
   function guard(fn2) {
     return async (args) => {
@@ -9677,20 +10126,25 @@ ${planExcerpt}`] : [],
       inputSchema: {
         title: z.string().optional().describe("Short title for the session, shown at the top of the page"),
         fresh: z.boolean().optional().describe("Clear the board and the chat first (default false)"),
-        project_dir: z.string().optional().describe("Absolute path to the user's current project/workspace directory, used when saving the board and plan (defaults to the server's working directory)")
+        project_dir: z.string().optional().describe("Absolute path to the user's current project/workspace directory, used when saving the board and plan (defaults to the server's working directory)"),
+        mode: z.enum(["local", "cloud"]).optional().describe("Where to host the board: 'local' serves the local build on localhost, 'cloud' uses the cloud relay (skiss.dev or url). Omit to keep current/default mode."),
+        url: z.string().optional().describe("Custom cloud relay base URL when mode is 'cloud' (e.g. 'http://localhost:8080' or 'https://skiss.dev')")
       }
     },
-    guard(async ({ title: newTitle, fresh, project_dir }) => {
+    guard(async ({ title: newTitle, fresh, project_dir, mode, url: cloudUrl }) => {
       clearCloseTimer();
       S2.closedReason = null;
       drainStopItems();
-      const url = await hub.start({ retryRelay: Boolean(fresh) || !hub.connected });
+      const prevUrl = hub.url;
+      const url = await hub.start({ retryRelay: Boolean(fresh) || !hub.connected, mode, url: cloudUrl });
+      if (prevUrl && url && prevUrl !== url) S2.sessionActive = false;
       if (project_dir && project_dir.trim()) {
         S2.projectDir = resolveDir(project_dir.trim());
         metrics.setProjectDir(S2.projectDir);
       }
       if (fresh) {
         board.reset();
+        board.viewport = S2.viewport ?? null;
         transcript.length = 0;
         inbox.length = 0;
         S2.cutIn = false;
@@ -9715,11 +10169,16 @@ ${planExcerpt}`] : [],
       for (let i = 0; i < 40 && !hub.connected; i++) await new Promise((r) => setTimeout(r, 250));
       if (hub.connected) S2.sessionActive = true;
       else if (fresh) S2.sessionActive = false;
+      if (hub.connected && !S2.viewport) {
+        for (let i = 0; i < 6 && !S2.viewport; i++) await new Promise((r) => setTimeout(r, 50));
+      }
       const recent = listRecentBoards(workDir(), 3);
       const recentHint = recent.length ? `
 Recent saved boards in whiteboard/: ${recent.map((b) => `"${b.title}"`).join(", ")} (the user can also click Resume on the board).` : "";
+      const vpHint = S2.viewport ? `
+Canvas viewport: ${S2.viewport.width}\xD7${S2.viewport.height} px (keep drawings compact so text stays readable without zooming far out).` : "";
       return text(
-        `Whiteboard at ${url} (${opened}; ${hub.connected ? "page connected" : "page not connected yet"}).${recentHint}
+        `Whiteboard at ${url} (${opened}; ${hub.connected ? "page connected" : "page not connected yet"}).${vpHint}${recentHint}
 Tell the user the URL in case the tab did not open. Then greet them with say() and call listen().`
       );
     })
@@ -10082,6 +10541,68 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
     })
   );
   reg(
+    "focus_view",
+    {
+      description: "Pan or zoom the user's viewport to frame specific components/items, a drawing, or 'all' drawings side by side. Use this to zoom in on a region while discussing it or step back to show the full picture.",
+      inputSchema: {
+        ids: z.array(z.string()).optional().describe("Ids of components, items, groups, or notes to zoom into"),
+        drawing: z.string().optional().describe("Drawing id or title to frame, or 'all' to zoom out and show all side-by-side drawings"),
+        zoom: z.number().min(0.2).max(2).optional().describe("Optional explicit zoom level (e.g. 1.0 for 100%)")
+      }
+    },
+    guard(async ({ ids, drawing, zoom }) => {
+      await hub.start();
+      const layout = board.lastLayout || board.layout();
+      if (drawing === "all") {
+        const res2 = await hub.request({ type: "focus_view", all: true, zoom }, 3e4);
+        if (res2.viewport) updateViewport(res2.viewport);
+        const stop2 = consumeStop();
+        if (stop2) return text(stopMessage(stop2));
+        const zoomPct2 = S2.viewport ? ` (${Math.round(S2.viewport.zoom * 100)}% zoom)` : "";
+        return text(`Zoomed out to show all drawings${zoomPct2}.${noPageHint(res2)}${res2.interrupted || S2.cutIn ? CUT_IN : ""}`);
+      }
+      if (ids && ids.length > 0) {
+        const rectById = /* @__PURE__ */ new Map();
+        for (const c of layout.components) rectById.set(c.id, { x: c.x, y: c.y, w: c.w, h: c.h });
+        for (const it2 of layout.items) rectById.set(it2.id, { x: it2.x, y: it2.y, w: it2.w, h: it2.h });
+        for (const g of layout.groups) rectById.set(g.id, { x: g.x, y: g.y, w: g.w, h: g.h });
+        for (const n of layout.notes) rectById.set(n.id, { x: n.x, y: n.y, w: n.w, h: n.h });
+        const matched = [];
+        for (const raw of ids) {
+          const resolved = board.resolve(raw, board.activeDrawing) || raw;
+          const r = rectById.get(resolved) || rectById.get(raw);
+          if (r) matched.push(r);
+        }
+        if (!matched.length) {
+          throw new Error(`None of [${ids.join(", ")}] matched anything on the board. Call read_board to see ids.`);
+        }
+        const minX = Math.min(...matched.map((r) => r.x));
+        const minY = Math.min(...matched.map((r) => r.y));
+        const maxX = Math.max(...matched.map((r) => r.x + r.w));
+        const maxY = Math.max(...matched.map((r) => r.y + r.h));
+        const bounds2 = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+        const res2 = await hub.request({ type: "focus_view", bounds: bounds2, zoom, minZoom: 0.78, maxZoom: 1.15 }, 3e4);
+        if (res2.viewport) updateViewport(res2.viewport);
+        const stop2 = consumeStop();
+        if (stop2) return text(stopMessage(stop2));
+        const zoomPct2 = S2.viewport ? ` (${Math.round(S2.viewport.zoom * 100)}% zoom)` : "";
+        return text(`Focused view on ${ids.join(", ")}${zoomPct2}.${noPageHint(res2)}${res2.interrupted || S2.cutIn ? CUT_IN : ""}`);
+      }
+      const targetDrawing = drawing ? board.resolveDrawing(drawing) : board.drawings.get(board.activeDrawing);
+      const d = targetDrawing ? layout.drawings.find((x) => x.id === targetDrawing.id) : layout.drawings[0];
+      if (!d || d.elementCount === 0) {
+        throw new Error(drawing ? `Drawing "${drawing}" not found or empty.` : "Nothing on the board to focus on yet.");
+      }
+      const bounds = { x: d.x, y: d.y, w: d.w, h: d.h };
+      const res = await hub.request({ type: "focus_view", bounds, zoom, minZoom: 0.78, maxZoom: 1 }, 3e4);
+      if (res.viewport) updateViewport(res.viewport);
+      const stop = consumeStop();
+      if (stop) return text(stopMessage(stop));
+      const zoomPct = S2.viewport ? ` (${Math.round(S2.viewport.zoom * 100)}% zoom)` : "";
+      return text(`Focused view on drawing "${d.title}"${zoomPct}.${noPageHint(res)}${res.interrupted || S2.cutIn ? CUT_IN : ""}`);
+    })
+  );
+  reg(
     "set_direction",
     {
       description: "Re-lay out the active (or specified) drawing. direction: LR (left to right, default), TB (top to bottom), RL or BT. Give root to draw it as a tree: that box on top (for TB) and everything else hanging below it level by level, evenly spaced, whichever way the arrows point. Pass root: '' to go back to a flow. Use reset_positions when the user asks to redraw or tidy up, so boxes you or they moved by hand rejoin the layout.",
@@ -10238,7 +10759,7 @@ ${board.summary()}`
       server.registerTool(
         "whiteboard",
         {
-          description: "Shared Excalidraw whiteboard tool. Pass action and optional params object.\nActions and params:\n- open_board: { title?, fresh?, project_dir? }\n- new_drawing: { title, id?, direction?, link_from? }\n- switch_drawing: { id, title?, focus? }\n- say: { text }\n- listen: { timeout_seconds? }\n- add_component: { id, label, kind?, near?, importance?, icon?, place?, look?, drawing? } (kinds: service, database, queue, cache, client, storage, external, generic, decision; importance: core|normal|detail)\n- draw: { type, id?, text?, title?, items?, icon?, points?, width?, height?, src?, place?, look?, drawing? } (types: text, list, sticky, rectangle, ellipse, diamond, icon, line, arrow, freedraw, image)\n- draw_raw: { elements, id?, relative_to?, drawing? }\n- connect: { from, to, label?, style?, look? } (style: solid|dashed)\n- group: { label, members, id?, look? }\n- annotate: { target, text, side? }\n- update: { id, label?, text?, title?, items?, kind?, importance?, icon? }\n- style: { ids, look?, layer? }\n- move: { id, relative_to, side?, align?, gap? }\n- mark: { target, mark, color? } (circle|strike|cross|underline|check|star|question|clear)\n- remove: { id }\n- highlight: { ids }\n- set_direction: { direction?, root?, reset_positions?, drawing? } (LR|TB|RL|BT)\n- read_board: {}\n- clear_board: { drawing? }\n- save_board: { path?, project_dir? }\n- finish_plan: { plan, project_dir? }\n- get_metrics: {}",
+          description: "Shared Excalidraw whiteboard tool. Pass action and optional params object.\nActions and params:\n- open_board: { title?, fresh?, project_dir?, mode?, url? } (mode: local|cloud)\n- new_drawing: { title, id?, direction?, link_from? }\n- switch_drawing: { id, title?, focus? }\n- focus_view: { ids?, drawing?, zoom? }\n- say: { text }\n- listen: { timeout_seconds? }\n- add_component: { id, label, kind?, near?, importance?, icon?, place?, look?, drawing? } (kinds: service, database, queue, cache, client, storage, external, generic, decision; importance: core|normal|detail)\n- draw: { type, id?, text?, title?, items?, icon?, points?, width?, height?, src?, place?, look?, drawing? } (types: text, list, sticky, rectangle, ellipse, diamond, icon, line, arrow, freedraw, image)\n- draw_raw: { elements, id?, relative_to?, drawing? }\n- connect: { from, to, label?, style?, look? } (style: solid|dashed)\n- group: { label, members, id?, look? }\n- annotate: { target, text, side? }\n- update: { id, label?, text?, title?, items?, kind?, importance?, icon? }\n- style: { ids, look?, layer? }\n- move: { id, relative_to, side?, align?, gap? }\n- mark: { target, mark, color? } (circle|strike|cross|underline|check|star|question|clear)\n- remove: { id }\n- highlight: { ids }\n- set_direction: { direction?, root?, reset_positions?, drawing? } (LR|TB|RL|BT)\n- read_board: {}\n- clear_board: { drawing? }\n- save_board: { path?, project_dir? }\n- finish_plan: { plan, project_dir? }\n- get_metrics: {}",
           inputSchema: {
             action: z.enum(actionNames).describe("Whiteboard action to perform"),
             params: z.record(z.string(), z.any()).optional().describe("Parameters for the action (omit or {} if none)")

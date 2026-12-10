@@ -17,10 +17,11 @@ import type {
   ServerToClientMessage,
   SttMode,
   TtsMode,
+  ViewportInfo,
   VoiceStatus,
 } from "../../src/shared/types.js";
 import type { SpeechRecognitionInstance } from "./env.js";
-import { Animator, type PenPosition } from "./animator.js";
+import { Animator, MIN_READABLE_ZOOM, type PenPosition } from "./animator.js";
 import { buildSkeleton, toElements, isClaude } from "./scene.js";
 import { describeUserBoard } from "./describe.js";
 import { Speaker, Mic, voiceApi, browserVoices, type PreparedSpeech } from "./voice.js";
@@ -212,7 +213,11 @@ export default function App() {
   const [newDrawingDraft, setNewDrawingDraft] = useState("");
 
   const wsRef = useRef<WebSocket | null>(null);
+  const boardRef = useRef<HTMLDivElement | null>(null);
   const animRef = useRef<Animator | null>(null);
+  const lastViewportRef = useRef<{ width: number; height: number; zoom: number } | null>(null);
+  const vpTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const reportViewportRef = useRef<(force?: boolean) => void>(() => {});
   const queueRef = useRef<Promise<unknown>>(Promise.resolve());
   const pinsRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const prevOriginsRef = useRef<Map<string, { x: number; y: number }>>(new Map());
@@ -318,6 +323,42 @@ export default function App() {
     if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg));
   };
 
+  const getViewport = useCallback((): ViewportInfo | null => {
+    const s = api?.getAppState();
+    const width = Math.round(boardRef.current?.clientWidth || s?.width || 0);
+    const height = Math.round(boardRef.current?.clientHeight || s?.height || 0);
+    if (!width || !height) return null;
+    const zoom = Math.round((s?.zoom?.value || 1) * 100) / 100;
+    const scrollX = Math.round(s?.scrollX || 0);
+    const scrollY = Math.round(s?.scrollY || 0);
+    return { width, height, zoom, scrollX, scrollY };
+  }, [api]);
+
+  const reportViewport = useCallback((force = false): void => {
+    const vp = getViewport();
+    if (!vp) return;
+    const prev = lastViewportRef.current;
+    if (!force && prev && prev.width === vp.width && prev.height === vp.height && prev.zoom === vp.zoom) return;
+    lastViewportRef.current = { width: vp.width, height: vp.height, zoom: vp.zoom };
+    send({ type: "viewport", ...vp });
+  }, [getViewport]);
+  reportViewportRef.current = reportViewport;
+
+  useEffect(() => {
+    const el = boardRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ro = new ResizeObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(() => reportViewportRef.current(), 150);
+    });
+    ro.observe(el);
+    return () => {
+      clearTimeout(timer);
+      ro.disconnect();
+    };
+  }, []);
+
   // Text is measured when it is placed, and the hand-drawn font loads in
   // pieces (by character range). Load the pieces this drawing needs first,
   // or labels are measured too narrow and get clipped at the edges.
@@ -416,7 +457,7 @@ export default function App() {
           bounds = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
         }
       }
-      if (bounds) void anim.focusBounds(bounds, { pad: 70, topPad: 90, minZoom: 0.15, maxZoom: 1 });
+      if (bounds) void anim.focusBounds(bounds, { pad: 60, topPad: 84, bottomPad: 48, minZoom: 0.15, maxZoom: 1 });
       setViewedDrawingId(null);
       if (opts?.notifyServer !== false) send({ type: "focus_drawing", id: "all" });
       return;
@@ -428,7 +469,10 @@ export default function App() {
       const prevId = viewedDrawingRef.current;
       setNavHistory((h) => (h[h.length - 1] === prevId ? h : [...h.slice(-9), prevId]));
     }
-    void anim.focusBounds({ x: target.x, y: target.y, w: target.w, h: target.h });
+    void anim.focusBounds(
+      { x: target.x, y: target.y, w: target.w, h: target.h },
+      { pad: 28, topPad: 76, bottomPad: 48, minZoom: MIN_READABLE_ZOOM, maxZoom: 1, anchor: "start" },
+    );
     setViewedDrawingId(target.id);
     if (opts?.notifyServer !== false) send({ type: "focus_drawing", id: target.id });
   }, [api]);
@@ -590,11 +634,14 @@ export default function App() {
             animateMs = Math.round(performance.now() - a0);
           }
           if (msg.seq > 0) {
+            const vp = getViewport();
+            if (vp) lastViewportRef.current = { width: vp.width, height: vp.height, zoom: vp.zoom };
             send({
               type: "ack",
               seq: msg.seq,
               ...(anim?.aborted || userBlocking() ? { interrupted: true } : {}),
               timing: { queueWaitMs, fontsMs, animateMs },
+              ...(vp ? { viewport: vp } : {}),
             });
           }
         });
@@ -688,6 +735,57 @@ export default function App() {
       case "focus_drawing":
         navigateRef.current(msg.id, { notifyServer: false });
         break;
+      case "focus_view":
+        void enqueue(async () => {
+          if (anim) {
+            if (msg.all) {
+              const list = layoutRef.current?.drawings || [];
+              let bounds: Rect | null = null;
+              if (list.length > 0) {
+                const minX = Math.min(...list.map((d) => d.x));
+                const minY = Math.min(...list.map((d) => d.y));
+                const maxX = Math.max(...list.map((d) => d.x + d.w));
+                const maxY = Math.max(...list.map((d) => d.y + d.h));
+                bounds = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+              } else if (api) {
+                const els = api.getSceneElements().filter((e) => !e.isDeleted);
+                if (els.length) {
+                  const minX = Math.min(...els.map((e) => e.x));
+                  const minY = Math.min(...els.map((e) => e.y));
+                  const maxX = Math.max(...els.map((e) => e.x + e.width));
+                  const maxY = Math.max(...els.map((e) => e.y + e.height));
+                  bounds = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+                }
+              }
+              if (bounds) {
+                await anim.focusBounds(bounds, {
+                  pad: 60,
+                  topPad: 84,
+                  bottomPad: 48,
+                  minZoom: msg.minZoom ?? 0.15,
+                  maxZoom: msg.maxZoom ?? 1,
+                  fixedZoom: msg.zoom,
+                });
+              }
+              setViewedDrawingId(null);
+            } else if (msg.bounds) {
+              await anim.focusBounds(msg.bounds, {
+                pad: 40,
+                topPad: 76,
+                bottomPad: 48,
+                minZoom: msg.minZoom ?? MIN_READABLE_ZOOM,
+                maxZoom: msg.maxZoom ?? 1.15,
+                fixedZoom: msg.zoom,
+              });
+            }
+          }
+          if (msg.seq > 0) {
+            const vp = getViewport();
+            if (vp) lastViewportRef.current = { width: vp.width, height: vp.height, zoom: vp.zoom };
+            send({ type: "ack", seq: msg.seq, ...(vp ? { viewport: vp } : {}) });
+          }
+        });
+        break;
       case "export":
         if (!api) break;
         void enqueue(async () => {
@@ -729,7 +827,13 @@ export default function App() {
         : `${proto}://${location.host}/ws`;
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
-      ws.onopen = () => { setConnected(true); setSessionEnded(false); retry = 500; void loadVoiceStatus(); };
+      ws.onopen = () => {
+        setConnected(true);
+        setSessionEnded(false);
+        retry = 500;
+        void loadVoiceStatus();
+        reportViewportRef.current(true);
+      };
       ws.onmessage = (ev: MessageEvent<string>) => onServerMessage(JSON.parse(ev.data) as ServerToClientMessage);
       ws.onclose = (ev: CloseEvent) => {
         setConnected(false);
@@ -1199,8 +1303,9 @@ export default function App() {
       const layout = layoutRef.current;
       if (!anim) return;
       const ab = layout ? activeBoundsOf(layout) : null;
-      if (ab) void anim.focusBounds(ab);
+      if (ab) void anim.focusBounds(ab, { pad: 28, topPad: 76, bottomPad: 48, minZoom: MIN_READABLE_ZOOM, maxZoom: 1 });
       else if (anim.rendered.size) void anim.ensureVisible([...anim.rendered.values()]);
+      reportViewportRef.current();
     }, 120);
     return () => clearTimeout(t);
   }, [chatOpen, drawingsOpen]);
@@ -1229,6 +1334,8 @@ export default function App() {
   };
 
   const onCanvasScroll = useCallback((scrollX: number, scrollY: number, zoom: { value: number }) => {
+    clearTimeout(vpTimerRef.current);
+    vpTimerRef.current = setTimeout(() => reportViewportRef.current(), 200);
     const list = layoutRef.current?.drawings;
     if (!api || !list || list.length < 2) return;
     const s = api.getAppState();
@@ -1598,7 +1705,7 @@ export default function App() {
             )}
           </div>
         </aside>
-        <div className="board">
+        <div className="board" ref={boardRef}>
           <Excalidraw
             excalidrawAPI={(a) => { window.__wbApi = a; setApi(a); }}
             onChange={onBoardChange}

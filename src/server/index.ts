@@ -25,8 +25,10 @@ import type {
   MetricBreakdown,
   MetricsSnapshot,
   RecentBoard,
+  Rect,
   SavedFiles,
   TranscriptEntry,
+  ViewportInfo,
 } from "../shared/types.js";
 
 export { Board } from "./board.js";
@@ -64,6 +66,7 @@ export interface ServerState {
   viewedDrawing?: string | null;
   userDrawingEvents?: string[];
   projectDir?: string | null;
+  viewport?: ViewportInfo | null;
   metrics?: Metrics;
   hub?: Hub | null;
   handlers?: HubHandlers;
@@ -123,7 +126,23 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
   S.viewedDrawing ??= null;
   S.userDrawingEvents ??= [];
   S.projectDir ??= null;
+  S.viewport ??= null;
+  board.viewport = S.viewport;
   board.ensureMigrated(S.title && S.title !== "Whiteboard" ? S.title : "Overview");
+
+  function updateViewport(vp: ViewportInfo | undefined | null): void {
+    if (!vp || !Number.isFinite(vp.width) || !Number.isFinite(vp.height) || vp.width <= 0 || vp.height <= 0) return;
+    const zoom = Number.isFinite(vp.zoom) && vp.zoom > 0 ? Math.round(vp.zoom * 100) / 100 : 1;
+    const next: ViewportInfo = {
+      width: Math.round(vp.width),
+      height: Math.round(vp.height),
+      zoom,
+      ...(Number.isFinite(vp.scrollX) ? { scrollX: Math.round(vp.scrollX!) } : {}),
+      ...(Number.isFinite(vp.scrollY) ? { scrollY: Math.round(vp.scrollY!) } : {}),
+    };
+    S.viewport = next;
+    board.viewport = next;
+  }
   const resolveDir = (d: string): string => path.resolve(d.replace(/^~(?=\/|$)/, process.env.HOME || "~"));
   const workDir = (override?: string): string => (override ? resolveDir(override) : S.projectDir || process.cwd());
 
@@ -286,18 +305,22 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
   }
 
   // The web server outlives reloads; it asks the current code what to do.
-  if (S.hub && typeof S.hub.closeAll !== "function") {
-    S.hub.closing = true;
-    if (S.hub._relayReconnectTimer) {
-      clearTimeout(S.hub._relayReconnectTimer);
-      S.hub._relayReconnectTimer = null;
+  if (S.hub && (typeof S.hub.closeAll !== "function" || typeof S.hub.closeRelay !== "function")) {
+    if (typeof S.hub.closeAll === "function") {
+      S.hub.closeAll();
+    } else {
+      S.hub.closing = true;
+      if (S.hub._relayReconnectTimer) {
+        clearTimeout(S.hub._relayReconnectTimer);
+        S.hub._relayReconnectTimer = null;
+      }
+      try { S.hub.relayWs?.close(); } catch { /* ignore */ }
+      for (const ws of S.hub.clients || []) {
+        try { ws.close(); } catch { /* ignore */ }
+      }
+      try { S.hub.wss?.close(); } catch { /* ignore */ }
+      try { S.hub.server?.close(); } catch { /* ignore */ }
     }
-    try { S.hub.relayWs?.close(); } catch { /* ignore */ }
-    for (const ws of S.hub.clients || []) {
-      try { ws.close(); } catch { /* ignore */ }
-    }
-    try { S.hub.wss?.close(); } catch { /* ignore */ }
-    try { S.hub.server?.close(); } catch { /* ignore */ }
     S.hub = null;
   }
   S.hub ??= new Hub({
@@ -348,11 +371,12 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
     if (name === "annotate") return String(a.target || "");
     if (name === "mark") return `${String(a.target || "")}:${String(a.mark || "")}`;
     if (name === "style" || name === "highlight") return Array.isArray(a.ids) ? a.ids.join(",") : "";
+    if (name === "focus_view") return Array.isArray(a.ids) ? a.ids.join(",") : String(a.drawing || "active");
     if (name === "set_direction") return a.root ? `${String(a.direction || "TB")}:${String(a.root)}` : String(a.direction || "");
     return String(a.id || a.target || "");
   };
   const DRAW_TOOLS = new Set([
-    "new_drawing", "switch_drawing",
+    "new_drawing", "switch_drawing", "focus_view",
     "add_component", "draw", "draw_raw", "connect", "group", "annotate",
     "update", "style", "move", "mark", "remove", "highlight", "set_direction", "clear_board",
   ]);
@@ -519,6 +543,8 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
       } else if (msg.type === "metric" && msg.kind === "speech_done") {
         metrics.onSpeechDone(msg);
         pushMetrics();
+      } else if (msg.type === "viewport") {
+        updateViewport(msg);
       } else if (msg.type === "user_board") {
         board.userElements = Array.isArray(msg.elements) ? msg.elements : [];
         board.userSummary = Array.isArray(msg.summary) ? msg.summary : [];
@@ -637,6 +663,7 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
     const ackT0 = Date.now();
     const res = await hub.request({ type: "step", layout }, 120000);
     const pageAckMs = Date.now() - ackT0;
+    if (res.viewport) updateViewport(res.viewport);
     currentBreakdown = {
       computeMs: computeMs + layoutMs,
       layoutMs,
@@ -645,7 +672,18 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
     };
     const stop = consumeStop();
     if (stop) return text(stopMessage(stop));
-    return text(`${note}${noPageHint(res)}${res.interrupted || S.cutIn ? CUT_IN : ""}`);
+    const rep = board.viewportReport();
+    let spaceHint = "";
+    if (rep && rep.crowded && rep.elementCount >= 3) {
+      const fitPct = Math.round(rep.fitZoom * 100);
+      const advice = rep.tooWide
+        ? 'Try set_direction("TB"), branching around a core box instead of a long chain, splitting details into new_drawing, or zooming in with focus_view.'
+        : rep.tooTall
+          ? "Try splitting deeper details into a side-by-side new_drawing, or zooming in on a section with focus_view."
+          : "Try shorter labels, splitting details into a side-by-side new_drawing, or zooming in on a section with focus_view.";
+      spaceHint = `\n[Space note: Active drawing is ${rep.drawingW}×${rep.drawingH} px vs ${rep.viewportW}×${rep.viewportH} px viewport (fit zoom ${fitPct}%). ${advice}]`;
+    }
+    return text(`${note}${noPageHint(res)}${res.interrupted || S.cutIn ? CUT_IN : ""}${spaceHint}`);
   }
 
   function guard<TArgs>(fn: (args: TArgs) => Promise<CallToolResult>): (args: TArgs) => Promise<CallToolResult> {
@@ -761,19 +799,24 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
         title: z.string().optional().describe("Short title for the session, shown at the top of the page"),
         fresh: z.boolean().optional().describe("Clear the board and the chat first (default false)"),
         project_dir: z.string().optional().describe("Absolute path to the user's current project/workspace directory, used when saving the board and plan (defaults to the server's working directory)"),
+        mode: z.enum(["local", "cloud"]).optional().describe("Where to host the board: 'local' serves the local build on localhost, 'cloud' uses the cloud relay (skiss.dev or url). Omit to keep current/default mode."),
+        url: z.string().optional().describe("Custom cloud relay base URL when mode is 'cloud' (e.g. 'http://localhost:8080' or 'https://skiss.dev')"),
       },
     },
-    guard(async ({ title: newTitle, fresh, project_dir }) => {
+    guard(async ({ title: newTitle, fresh, project_dir, mode, url: cloudUrl }) => {
       clearCloseTimer();
       S.closedReason = null;
       drainStopItems();
-      const url = await hub.start({ retryRelay: Boolean(fresh) || !hub.connected });
+      const prevUrl = hub.url;
+      const url = await hub.start({ retryRelay: Boolean(fresh) || !hub.connected, mode, url: cloudUrl });
+      if (prevUrl && url && prevUrl !== url) S.sessionActive = false;
       if (project_dir && project_dir.trim()) {
         S.projectDir = resolveDir(project_dir.trim());
         metrics.setProjectDir(S.projectDir);
       }
       if (fresh) {
         board.reset();
+        board.viewport = S.viewport ?? null;
         transcript.length = 0;
         inbox.length = 0;
         S.cutIn = false;
@@ -799,12 +842,18 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
       for (let i = 0; i < 40 && !hub.connected; i++) await new Promise((r) => setTimeout(r, 250));
       if (hub.connected) S.sessionActive = true;
       else if (fresh) S.sessionActive = false;
+      if (hub.connected && !S.viewport) {
+        for (let i = 0; i < 6 && !S.viewport; i++) await new Promise((r) => setTimeout(r, 50));
+      }
       const recent = listRecentBoards(workDir(), 3);
       const recentHint = recent.length
         ? `\nRecent saved boards in whiteboard/: ${recent.map((b) => `"${b.title}"`).join(", ")} (the user can also click Resume on the board).`
         : "";
+      const vpHint = S.viewport
+        ? `\nCanvas viewport: ${S.viewport.width}×${S.viewport.height} px (keep drawings compact so text stays readable without zooming far out).`
+        : "";
       return text(
-        `Whiteboard at ${url} (${opened}; ${hub.connected ? "page connected" : "page not connected yet"}).${recentHint}\n` +
+        `Whiteboard at ${url} (${opened}; ${hub.connected ? "page connected" : "page not connected yet"}).${vpHint}${recentHint}\n` +
           "Tell the user the URL in case the tab did not open. Then greet them with say() and call listen().",
       );
     }),
@@ -1203,6 +1252,71 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
   );
 
   reg(
+    "focus_view",
+    {
+      description:
+        "Pan or zoom the user's viewport to frame specific components/items, a drawing, or 'all' drawings side by side. " +
+        "Use this to zoom in on a region while discussing it or step back to show the full picture.",
+      inputSchema: {
+        ids: z.array(z.string()).optional().describe("Ids of components, items, groups, or notes to zoom into"),
+        drawing: z.string().optional().describe("Drawing id or title to frame, or 'all' to zoom out and show all side-by-side drawings"),
+        zoom: z.number().min(0.2).max(2).optional().describe("Optional explicit zoom level (e.g. 1.0 for 100%)"),
+      },
+    },
+    guard(async ({ ids, drawing, zoom }) => {
+      await hub.start();
+      const layout = board.lastLayout || board.layout();
+      if (drawing === "all") {
+        const res = await hub.request({ type: "focus_view", all: true, zoom }, 30000);
+        if (res.viewport) updateViewport(res.viewport);
+        const stop = consumeStop();
+        if (stop) return text(stopMessage(stop));
+        const zoomPct = S.viewport ? ` (${Math.round(S.viewport.zoom * 100)}% zoom)` : "";
+        return text(`Zoomed out to show all drawings${zoomPct}.${noPageHint(res)}${res.interrupted || S.cutIn ? CUT_IN : ""}`);
+      }
+      if (ids && ids.length > 0) {
+        const rectById = new Map<string, Rect>();
+        for (const c of layout.components) rectById.set(c.id, { x: c.x, y: c.y, w: c.w, h: c.h });
+        for (const it of layout.items) rectById.set(it.id, { x: it.x, y: it.y, w: it.w, h: it.h });
+        for (const g of layout.groups) rectById.set(g.id, { x: g.x, y: g.y, w: g.w, h: g.h });
+        for (const n of layout.notes) rectById.set(n.id, { x: n.x, y: n.y, w: n.w, h: n.h });
+        const matched: Rect[] = [];
+        for (const raw of ids) {
+          const resolved = board.resolve(raw, board.activeDrawing) || raw;
+          const r = rectById.get(resolved) || rectById.get(raw);
+          if (r) matched.push(r);
+        }
+        if (!matched.length) {
+          throw new Error(`None of [${ids.join(", ")}] matched anything on the board. Call read_board to see ids.`);
+        }
+        const minX = Math.min(...matched.map((r) => r.x));
+        const minY = Math.min(...matched.map((r) => r.y));
+        const maxX = Math.max(...matched.map((r) => r.x + r.w));
+        const maxY = Math.max(...matched.map((r) => r.y + r.h));
+        const bounds: Rect = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+        const res = await hub.request({ type: "focus_view", bounds, zoom, minZoom: 0.78, maxZoom: 1.15 }, 30000);
+        if (res.viewport) updateViewport(res.viewport);
+        const stop = consumeStop();
+        if (stop) return text(stopMessage(stop));
+        const zoomPct = S.viewport ? ` (${Math.round(S.viewport.zoom * 100)}% zoom)` : "";
+        return text(`Focused view on ${ids.join(", ")}${zoomPct}.${noPageHint(res)}${res.interrupted || S.cutIn ? CUT_IN : ""}`);
+      }
+      const targetDrawing = drawing ? board.resolveDrawing(drawing) : board.drawings.get(board.activeDrawing);
+      const d = targetDrawing ? layout.drawings.find((x) => x.id === targetDrawing.id) : layout.drawings[0];
+      if (!d || d.elementCount === 0) {
+        throw new Error(drawing ? `Drawing "${drawing}" not found or empty.` : "Nothing on the board to focus on yet.");
+      }
+      const bounds: Rect = { x: d.x, y: d.y, w: d.w, h: d.h };
+      const res = await hub.request({ type: "focus_view", bounds, zoom, minZoom: 0.78, maxZoom: 1.0 }, 30000);
+      if (res.viewport) updateViewport(res.viewport);
+      const stop = consumeStop();
+      if (stop) return text(stopMessage(stop));
+      const zoomPct = S.viewport ? ` (${Math.round(S.viewport.zoom * 100)}% zoom)` : "";
+      return text(`Focused view on drawing "${d.title}"${zoomPct}.${noPageHint(res)}${res.interrupted || S.cutIn ? CUT_IN : ""}`);
+    }),
+  );
+
+  reg(
     "set_direction",
     {
       description:
@@ -1363,9 +1477,10 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
           description:
             "Shared Excalidraw whiteboard tool. Pass action and optional params object.\n" +
             "Actions and params:\n" +
-            "- open_board: { title?, fresh?, project_dir? }\n" +
+            "- open_board: { title?, fresh?, project_dir?, mode?, url? } (mode: local|cloud)\n" +
             "- new_drawing: { title, id?, direction?, link_from? }\n" +
             "- switch_drawing: { id, title?, focus? }\n" +
+            "- focus_view: { ids?, drawing?, zoom? }\n" +
             "- say: { text }\n" +
             "- listen: { timeout_seconds? }\n" +
             "- add_component: { id, label, kind?, near?, importance?, icon?, place?, look?, drawing? } (kinds: service, database, queue, cache, client, storage, external, generic, decision; importance: core|normal|detail)\n" +
