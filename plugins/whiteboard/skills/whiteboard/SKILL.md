@@ -25,11 +25,25 @@ The topic is optional. The user may type just `/whiteboard` and say what they wa
 2. `say` a short hello and ask one opening question about the topic.
 3. Call `listen` and wait.
 
-**If the topic is empty:**
+**If the topic is empty, AND this conversation already has prior context** (you and the user were just discussing a feature, bug, refactor, architecture, or plan earlier in this chat):
+
+1. Call `open_board` with `fresh: true`, `project_dir` set to the active workspace root (if known), and a short `title` for the ongoing topic (if clear; omit if ambiguous). Tell the user the URL in one line here in this chat.
+2. `say` a short, natural greeting referencing the ongoing conversation — for example: "Hey! Want to sketch out the auth flow we were just talking about, or start something fresh?"
+3. Call `listen` and wait. If they confirm, jump straight in using the context already in this chat instead of re-asking what they already told you.
+
+**If the topic is empty in a fresh/empty conversation:**
 
 1. Call `open_board` with `fresh: true`, `project_dir` set to the active workspace root (if known), and no title, straight away. Then tell the user the URL in one line here in this chat.
-2. `say` a short hello and ask what we're designing today, for example: "Hi! What are we designing today? Hold Space and tell me, or type it." Don't guess a topic from the project.
-3. Call `listen` and wait. When they answer, call `open_board` again with just a short `title` for the topic (no `fresh`), so it shows at the top of the page. Then ask your first question about it and carry on with the loop below.
+2. `say` a short hello inviting them to speak, type, or pick a quick-start option on the board — for example: "Hi! What are we designing today? Hold Space to tell me, type, or pick a starter on the board." Don't guess an unrelated topic from the project on your own.
+3. Call `listen` and wait. When they answer (if no title was set yet), call `open_board` again with just a short `title` for the topic (no `fresh`), so it shows at the top of the page. Then ask your first question about it and carry on with the loop below.
+
+### Quick-start actions from the board
+
+When the user triggers a quick-start chip on the empty canvas, `listen` tells you what they picked:
+
+- **Resumed board:** The saved board is already loaded on the canvas and `listen` includes its summary and any saved plan excerpt. Do NOT call `open_board(fresh: true)` or clear the board — welcome them back in one short sentence and ask what they'd like to revise or explore next.
+- **Map this codebase:** Briefly `say` you're taking a quick look at the repo, inspect key project files (read-only), update the board title with `open_board(title: "...")` (no `fresh`), and sketch the existing high-level architecture step by step in normal 1–3-call turns.
+- **Templates** (Architecture, User flow, Data model, Compare options): Tailor your opening question and drawing conventions to the chosen template — crow's-feet arrowheads for data models, a `decision` diamond with dashed option branches for comparisons, or a left-to-right step flow for user flows.
 
 ## The loop
 
@@ -59,7 +73,7 @@ People cannot keep up with a full design in one go. The board must grow the way 
 - **Keep the drawing connected.** The board is a diagram of a system, not a set of floating notes. Every new box connects to something already on the board, in the same turn (`connect` right after `add_component`). The very first box is the only exception.
 - **Draw options as a diagram.** When comparing approaches, put a `decision` diamond for the question, then one box per option connected to it with a dashed arrow labelled with the tradeoff. When you agree on one, make its arrow solid and `remove` the others. Don't write the options into a paragraph note.
 - **One note per box.** If a box already has a note, add to it with `update` instead of sticking on another. Too many stickies make the board unreadable.
-- **A second diagram goes beside the first, by itself.** When you start a separate diagram (another flow, an alternative), just draw its boxes and connect them to each other, and frame them with `group`. Don't position them with `move` or `place`: the layout puts a separate diagram next to the first one and keeps both tidy.
+- **A second drawing goes side-by-side with `new_drawing`.** When you start a separate, unconnected diagram (a deep dive into one service, another flow, a data model, an alternative), call `new_drawing(title, direction?, link_from?)` instead of mixing unconnected graphs on the same canvas. Each drawing gets its own independent layout, coordinate space, direction, and titled section side-by-side with the others. If it expands on a box in an earlier drawing, pass `link_from: "<box-id>"` (or set `look: { link: "#drawing:<id>" }` via `style`) so the user can click that box to jump straight to the new drawing. Use `switch_drawing(id)` to jump back and edit an earlier drawing. The user also has a Drawings list on the left and clickable links in chat to navigate between drawings.
 - **Notes are short.** Use `annotate` only for a number, a tradeoff, or a parked question, attached to the box it is about. A note is one line, or a few bullet lines (one point per line, each starting with "- "). If the user asks for a list or bullets, draw a `list` with `draw` instead.
 - **Lay it out like a person at a whiteboard.** Before the first box, decide what the design hangs on (the one or two pieces everything talks to) and draw that first with `importance: "core"`: it is drawn bigger and the layout keeps it in the middle, with everything else growing around it. Mark minor helpers (a config store, a log sink, a popup) `importance: "detail"` so they are drawn smaller. If the centre of gravity shifts as you talk, move the emphasis with `update(id, importance)`. Add new pieces next to what they relate to and connect them straight away, so the drawing grows outward from the middle instead of trailing off in a line. Pick the direction that fits: left to right for a request flow, `set_direction("TB")` for layers (clients on top, storage at the bottom). Use `group` to box in parts that belong together (one process, one region, every frame).
 - **Put extra detail next to the box, not in it.** A box label is its name. Lists of events, fields, endpoints or steps go in a `list` placed under or beside the box. Don't give that list a title that repeats the box's name. If arrows leave the box on the side you asked for, the list moves to the free side by itself, so arrows never cut through it.
@@ -70,14 +84,16 @@ People cannot keep up with a full design in one go. The board must grow the way 
 
 You can draw anything a person could draw in the Excalidraw editor. Never tell the user you can't draw something, can't put it somewhere, or have to squeeze it into a box: there is always a tool for it. When they ask for something specific ("put a list under that box", "circle the queue", "make it red", "add a user icon"), do exactly that, where they said.
 
-- `add_component(id, label, kind, importance?, icon?, place?, look?)`: the boxes of the system. Kinds: service, database, queue, cache, client, storage, external, generic, decision (a diamond, for a question with options). Ids are short and stable, like `api` or `orders-db`. `importance` is core (bigger, kept central), normal (default) or detail (smaller). `icon` puts a small picture above the label (user, cloud, database, server, lock, phone, browser, ... or any emoji).
+- `new_drawing(title, id?, direction?, link_from?)`: start a new independent side-by-side drawing (with its own title and layout direction) and switch to it. Pass `link_from` with an existing box id to attach a clickable `#drawing:<id>` jump link onto that box.
+- `switch_drawing(id, title?, focus?)`: switch the active drawing back to an existing side-by-side drawing (and pan the user's view there unless `focus: false`).
+- `add_component(id, label, kind, importance?, icon?, place?, look?, drawing?)`: the boxes of the system. Kinds: service, database, queue, cache, client, storage, external, generic, decision (a diamond, for a question with options). Ids are short and stable, like `api` or `orders-db`. `importance` is core (bigger, kept central), normal (default) or detail (smaller). `icon` puts a small picture above the label (user, cloud, database, server, lock, phone, browser, ... or any emoji).
 - `draw(type, ...)`: everything else. `text` (a heading or label), `list` (`title` plus `items`, one bullet each), `sticky`, `rectangle` / `ellipse` / `diamond` (a plain shape with optional `text`), `icon`, `line` / `arrow` / `freedraw` (from `points`), `image` (`src`: a file path, URL or data: URL).
 - `place: {relative_to, side, align?, gap?}` on `draw`, `add_component` and `move`: put it below, above, left or right of anything (a box, an item, a group, a note, an arrow), inside a group or box, or over it. Things on a box's side move with that box. "A list of events under the content script" is `draw(type: "list", title: "Events", items: [...], place: {relative_to: "content-script", side: "below"})`.
 - `connect(from, to, label?, style?, look?)`: arrows between boxes, items or notes. Label with the verb or protocol. `look` sets arrowheads (two-way, dots, crow's feet), colour and stroke.
 - `group(label, members, look?)`: a frame around related things: a boundary like "Browser" or "AWS", a swimlane, a phase. Items placed next to its members are taken in.
 - `annotate(target, text, side?)`: a short sticky note beside a box or group. With `side` it goes exactly there.
 - `mark(target, mark)`: circle, strike, cross, underline, check, star or question on anything already drawn; `clear` removes them. Use it while you talk ("let me circle the bottleneck", "crossing out the cron job").
-- `style(ids, look, layer?)`: the editor's properties panel: `color`, `stroke_color`, `background_color`, `fill` (hachure, cross-hatch, solid), `stroke_width`, `stroke_style` (solid, dashed, dotted), `sloppiness` (architect, artist, cartoonist), `edges` (sharp, round), `opacity`, `font` (hand, normal, heading, code), `font_size`, `text_align`, `text_color`, arrowheads, `link`, `locked`; `layer` front or back.
+- `style(ids, look, layer?)`: the editor's properties panel: `color`, `stroke_color`, `background_color`, `fill` (hachure, cross-hatch, solid), `stroke_width`, `stroke_style` (solid, dashed, dotted), `sloppiness` (architect, artist, cartoonist), `edges` (sharp, round), `opacity`, `font` (hand, normal, heading, code), `font_size`, `text_align`, `text_color`, arrowheads, `link` (a URL or `#drawing:<id>` to jump to another drawing), `locked`; `layer` front or back.
 - `move(id, relative_to, side, align?)`: rearrange or line things up the way the user asks.
 - `set_direction(direction, root?, reset_positions?)`: re-lay out the whole drawing. When the user asks for a tree, hierarchy, org chart or mind map, call it with `root` (the box at the top) and usually `direction: "TB"`: the root goes on top, every level gets its own row, each parent sits centred over its children, and connectors are drawn as elbows. When they ask to redraw or tidy up, pass `reset_positions: true` so earlier manual placements don't fight the new layout. Pass `root: ""` to go back to a flow.
 - `update(id, ...)` changes words, list items, kind, importance or icon. `remove(id)` erases anything. `highlight(ids)` points at things while you talk.
@@ -94,7 +110,7 @@ If `listen` returns "No reply yet", call `listen` again. After three empty waits
 
 The session ends when the user says they're done (for example "let's build it", "that's it", "wrap up") or presses the **Finish & send plan** button on the board (`listen` tells you when they do).
 
-If the user presses **Cancel** on the board (or says they want to cancel / go back without drawing or saving a plan), stop calling whiteboard tools immediately—do not call `say`, `finish_plan`, or `listen`—and reply briefly in this chat to continue normally.
+If the user presses **Cancel** on the board, closes the whiteboard tab, or says they want to cancel / go back without drawing or saving a plan, stop calling whiteboard tools immediately—do not call `say`, `finish_plan`, `listen`, or `open_board`—and reply briefly in this chat to continue normally.
 
 1. `say` a one-sentence recap and that you're writing it up.
 2. Call `finish_plan` with the full plan in Markdown (and `project_dir` if needed):

@@ -37,6 +37,9 @@ let cloud2 = null;
 let wsBadToken = null;
 let wsMissing = null;
 let wsClient = null;
+let wsClient2 = null;
+let wsClient3 = null;
+let wsLocal = null;
 
 try {
   // Wait for cloud server readiness.
@@ -75,6 +78,7 @@ try {
       SKISS_URL: BASE,
       WHITEBOARD_NO_OPEN: "1",
       WHITEBOARD_NO_WATCH: "1",
+      WHITEBOARD_CLOSE_GRACE_MS: "250",
     },
     stderr: "pipe",
   });
@@ -221,6 +225,74 @@ try {
     `listen resolves immediately on cancel (${cancelListenResult})`,
   );
 
+  const connectAndWaitSnapshot = (url) =>
+    new Promise((resolve, reject) => {
+      const ws = new WebSocket(url);
+      const timer = setTimeout(() => {
+        try { ws.close(); } catch { /* ignore */ }
+        reject(new Error(`timeout waiting for snapshot on ${url}`));
+      }, 5000);
+      ws.on("message", function onMsg(raw) {
+        const msg = JSON.parse(raw);
+        if (msg.type === "snapshot") {
+          clearTimeout(timer);
+          ws.off("message", onMsg);
+          resolve(ws);
+        }
+      });
+      ws.on("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+
+  // Reopen fresh session so sessionActive is true for close tests
+  await call1("open_board", { title: "Reload & Close test", fresh: true });
+  const clientWsUrl = `ws://127.0.0.1:${CLOUD_PORT}/ws/client?session=${encodeURIComponent(sessionId)}&token=${encodeURIComponent(viewToken)}`;
+
+  // 1. Relay reload / reconnect within grace period does not close session
+  const reloadListenPromise = call1("listen", { timeout_seconds: 10 });
+  await sleep(50);
+  wsClient.close();
+  await sleep(50);
+  wsClient2 = await connectAndWaitSnapshot(clientWsUrl);
+  wsClient2.send(JSON.stringify({ type: "user_message", text: "still here after reload", source: "typed" }));
+  const reloadListenResult = await reloadListenPromise;
+  check(reloadListenResult.includes("still here after reload"), `reconnect within grace keeps session alive (${reloadListenResult})`);
+
+  // 2. Multi-tab: closing one of two tabs does not close session
+  wsClient3 = await connectAndWaitSnapshot(clientWsUrl);
+  const multiListenPromise = call1("listen", { timeout_seconds: 10 });
+  await sleep(50);
+  wsClient3.close();
+  await sleep(400);
+  wsClient2.send(JSON.stringify({ type: "user_message", text: "second tab still open", source: "typed" }));
+  const multiListenResult = await multiListenPromise;
+  check(multiListenResult.includes("second tab still open"), `closing one of two tabs keeps session alive (${multiListenResult})`);
+
+  // 3. Relay tab close ends listen() promptly
+  const closeListenPromise = call1("listen", { timeout_seconds: 10 });
+  const tClose0 = Date.now();
+  await sleep(50);
+  wsClient2.close();
+  const closeListenResult = await closeListenPromise;
+  const closeElapsed = Date.now() - tClose0;
+  check(
+    closeElapsed < 3000 &&
+      closeListenResult.includes("closed the whiteboard tab") &&
+      closeListenResult.includes("Do not call say(), finish_plan(), listen(), or open_board()"),
+    `relay tab close ends listen() in ${closeElapsed}ms (${closeListenResult})`,
+  );
+
+  // 4. Subsequent listen() after close does not block
+  const tRepeat0 = Date.now();
+  const repeatListenResult = await call1("listen", { timeout_seconds: 10 });
+  const repeatElapsed = Date.now() - tRepeat0;
+  check(
+    repeatElapsed < 500 && repeatListenResult.includes("closed the whiteboard tab"),
+    `repeated listen() after close returns immediately in ${repeatElapsed}ms`,
+  );
+
   // Fallback to localhost when relay is unreachable, then upgrade to relay once available
   const t2 = new StdioClientTransport({
     command: "node",
@@ -231,6 +303,7 @@ try {
       WHITEBOARD_PORT: "3798",
       WHITEBOARD_NO_OPEN: "1",
       WHITEBOARD_NO_WATCH: "1",
+      WHITEBOARD_CLOSE_GRACE_MS: "250",
     },
     stderr: "pipe",
   });
@@ -238,6 +311,19 @@ try {
   await client2.connect(t2);
   const fallbackText = (await client2.callTool({ name: "open_board", arguments: { title: "Fallback" } })).content[0].text;
   check(fallbackText.includes("http://localhost:3798/"), `unreachable relay falls back to localhost (${fallbackText.split("\n")[0]})`);
+
+  // 5. Local mode tab close ends listen() promptly, then open_board reopens cleanly
+  wsLocal = await connectAndWaitSnapshot("ws://127.0.0.1:3798/ws");
+  const localListenPromise = client2.callTool({ name: "listen", arguments: { timeout_seconds: 10 } });
+  const tLocal0 = Date.now();
+  await sleep(50);
+  wsLocal.close();
+  const localListenResult = (await localListenPromise).content[0].text;
+  const localElapsed = Date.now() - tLocal0;
+  check(
+    localElapsed < 3000 && localListenResult.includes("closed the whiteboard tab"),
+    `local mode tab close ends listen() in ${localElapsed}ms (${localListenResult})`,
+  );
 
   cloud2 = createCloudServer();
   await new Promise((resolve) => cloud2.server.listen(8790, "127.0.0.1", resolve));
@@ -248,6 +334,9 @@ try {
   );
 } finally {
   try { wsClient?.close(); } catch { /* ignore */ }
+  try { wsClient2?.close(); } catch { /* ignore */ }
+  try { wsClient3?.close(); } catch { /* ignore */ }
+  try { wsLocal?.close(); } catch { /* ignore */ }
   try { wsBadToken?.close(); } catch { /* ignore */ }
   try { wsMissing?.close(); } catch { /* ignore */ }
   try { await client1?.close(); } catch { /* ignore */ }

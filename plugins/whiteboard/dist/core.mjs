@@ -6011,6 +6011,9 @@ var sizeImportance = {
   xl: "core"
 };
 var Board = class {
+  drawings;
+  activeDrawing;
+  drawingOrigins;
   components;
   edges;
   groups;
@@ -6029,10 +6032,15 @@ var Board = class {
   rev;
   lastAdded;
   sides;
+  defaultDrawingTitle;
   constructor() {
     this.reset();
   }
   reset() {
+    this.drawings = /* @__PURE__ */ new Map();
+    this.activeDrawing = "main";
+    this.drawingOrigins = /* @__PURE__ */ new Map();
+    this.defaultDrawingTitle = "Overview";
     this.components = /* @__PURE__ */ new Map();
     this.edges = /* @__PURE__ */ new Map();
     this.groups = /* @__PURE__ */ new Map();
@@ -6052,18 +6060,108 @@ var Board = class {
     this.lastAdded = null;
     this.sides = /* @__PURE__ */ new Map();
   }
+  /** Migrate state left behind by an older hot-reloaded Board instance. */
+  ensureMigrated(defaultTitle) {
+    if (!(this.drawings instanceof Map)) this.drawings = /* @__PURE__ */ new Map();
+    if (!this.activeDrawing) this.activeDrawing = "main";
+    if (!(this.drawingOrigins instanceof Map)) this.drawingOrigins = /* @__PURE__ */ new Map();
+    if (!this.defaultDrawingTitle) this.defaultDrawingTitle = "Overview";
+    if (defaultTitle && defaultTitle !== "Overview") this.defaultDrawingTitle = defaultTitle;
+    const resolvedTitle = defaultTitle || this.defaultDrawingTitle || "Overview";
+    if (this.drawings.size === 0 && (this.components.size > 0 || this.items.size > 0)) {
+      this.drawings.set("main", {
+        id: "main",
+        title: resolvedTitle,
+        direction: this.direction || "LR",
+        root: this.root ?? null,
+        explicit: false,
+        createdAt: Date.now(),
+        lastAdded: this.lastAdded ?? null
+      });
+      this.activeDrawing = "main";
+    }
+    const fallback = this.activeDrawing || "main";
+    for (const c of this.components.values()) if (!c.drawing) c.drawing = fallback;
+    for (const it2 of this.items.values()) if (!it2.drawing) it2.drawing = fallback;
+  }
   // ---- lookups -----------------------------------------------------------
   has(id) {
     return this.components.has(id) || this.items.has(id) || this.groups.has(id) || this.notes.has(id) || this.edges.has(id);
   }
-  resolve(id) {
-    if (id == null) return null;
-    const raw = String(id);
-    for (const cand of [raw, slug(raw)]) if (this.has(cand)) return cand;
+  resolveDrawing(rawId) {
+    if (rawId == null) return null;
+    const raw = String(rawId).trim();
+    if (!raw) return null;
+    const direct = this.drawings.get(raw) || this.drawings.get(slug(raw));
+    if (direct) return direct;
+    const lower = raw.toLowerCase();
+    for (const d of this.drawings.values()) {
+      if (d.title.toLowerCase() === lower) return d;
+    }
     return null;
   }
-  must(id, what = "anything") {
-    const r = this.resolve(id);
+  newDrawingId(base) {
+    const id = slug(base);
+    if (!this.drawings.has(id) && !this.has(id)) return id;
+    let n = 2;
+    while (this.drawings.has(`${id}-${n}`) || this.has(`${id}-${n}`)) n++;
+    return `${id}-${n}`;
+  }
+  ensureDrawing(rawId, defaultTitle = this.defaultDrawingTitle || "Overview") {
+    this.ensureMigrated(defaultTitle);
+    if (rawId !== void 0 && rawId !== "") {
+      const found = this.resolveDrawing(rawId);
+      if (!found) {
+        const list = [...this.drawings.values()].map((d) => `${d.id} ("${d.title}")`).join(", ") || "none";
+        throw new Error(`Unknown drawing "${rawId}". Existing drawings: ${list}. Call new_drawing to create one.`);
+      }
+      return found;
+    }
+    if (this.drawings.size === 0) {
+      const d = {
+        id: "main",
+        title: defaultTitle,
+        direction: this.direction || "LR",
+        root: this.root ?? null,
+        explicit: false,
+        createdAt: Date.now(),
+        lastAdded: this.lastAdded ?? null
+      };
+      this.drawings.set("main", d);
+      this.activeDrawing = "main";
+      return d;
+    }
+    return this.drawings.get(this.activeDrawing) || [...this.drawings.values()][0];
+  }
+  drawingOf(id) {
+    if (this.components.has(id)) return this.components.get(id).drawing || this.activeDrawing || "main";
+    if (this.items.has(id)) return this.items.get(id).drawing || this.activeDrawing || "main";
+    if (this.groups.has(id)) {
+      for (const m of this.groups.get(id).members) {
+        const d = this.drawingOf(m);
+        if (d) return d;
+      }
+    }
+    if (this.notes.has(id)) return this.drawingOf(this.notes.get(id).target);
+    if (this.edges.has(id)) return this.drawingOf(this.edges.get(id).from);
+    return null;
+  }
+  resolve(id, preferredDrawing) {
+    if (id == null) return null;
+    const raw = String(id);
+    const s = slug(raw);
+    if (preferredDrawing) {
+      for (const cand of [raw, s]) {
+        if (this.has(cand) && this.drawingOf(cand) === preferredDrawing) return cand;
+      }
+      const scoped = `${preferredDrawing}-${s}`;
+      if (this.has(scoped) && this.drawingOf(scoped) === preferredDrawing) return scoped;
+    }
+    for (const cand of [raw, s]) if (this.has(cand)) return cand;
+    return null;
+  }
+  must(id, what = "anything", preferredDrawing) {
+    const r = this.resolve(id, preferredDrawing);
     if (!r) throw new Error(`Nothing on the board has id "${id}" (looking for ${what}). Call read_board to see the ids.`);
     return r;
   }
@@ -6074,45 +6172,193 @@ var Board = class {
     while (this.has(`${id}-${n}`)) n++;
     return `${id}-${n}`;
   }
-  normPlace(place) {
+  normPlace(place, preferredDrawing) {
     if (!place || !place.relative_to) return void 0;
-    const anchor = this.must(place.relative_to, "the thing to place it next to");
+    const anchor = this.must(place.relative_to, "the thing to place it next to", preferredDrawing);
     const side = place.side && SIDES.includes(place.side) ? place.side : "below";
     return { anchor, side, gap: Number.isFinite(place.gap) ? place.gap : void 0, align: place.align };
   }
-  // ---- mutations -------------------------------------------------------
-  addComponent({ id: rawId, label, kind = "service", near, importance, icon, look, place }) {
-    const id = rawId ? slug(rawId) : slug(label);
-    if (this.items.has(id) || this.groups.has(id)) throw new Error(`"${id}" is already used by something else on the board; pick another id.`);
+  normalizeLook(look) {
+    const out = { ...look || {} };
+    if (typeof out.link === "string") {
+      const m = /^#drawing:(.+)$/i.exec(out.link.trim());
+      if (m) {
+        const d = this.resolveDrawing(m[1]);
+        out.link = d ? `#drawing:${d.id}` : `#drawing:${slug(m[1])}`;
+      }
+    }
+    return out;
+  }
+  // ---- drawings & mutations --------------------------------------------
+  newDrawing({ id: rawId, title, direction, link_from }, defaultMainTitle = this.defaultDrawingTitle || "Overview") {
+    this.ensureMigrated(defaultMainTitle);
+    const cleanTitle = cleanText(title).trim() || `Drawing ${this.drawings.size + 1}`;
+    const id = rawId ? this.newDrawingId(rawId) : this.newDrawingId(cleanTitle);
+    const onlyEmptyImplicit = this.components.size === 0 && this.items.size === 0 && (this.drawings.size === 0 || this.drawings.size === 1 && ![...this.drawings.values()][0].explicit);
+    if (onlyEmptyImplicit) {
+      this.drawings.clear();
+    } else if (this.drawings.size === 0) {
+      const main = this.ensureDrawing(void 0, defaultMainTitle);
+      main.explicit = true;
+    } else {
+      for (const existing of this.drawings.values()) existing.explicit = true;
+    }
+    const dir = direction || "LR";
+    const d = {
+      id,
+      title: cleanTitle,
+      direction: dir,
+      root: null,
+      explicit: true,
+      createdAt: Date.now(),
+      lastAdded: null
+    };
+    this.drawings.set(id, d);
+    this.activeDrawing = id;
+    this.direction = d.direction;
+    this.root = d.root;
+    let linkedFrom;
+    if (link_from) {
+      const fromId = this.must(link_from, "the element to link from");
+      this.restyle(fromId, { link: `#drawing:${id}` });
+      linkedFrom = fromId;
+    }
+    return { id, title: cleanTitle, ...linkedFrom ? { linkedFrom } : {} };
+  }
+  switchDrawing({ id: rawId, title }) {
+    this.ensureMigrated();
+    const d = this.resolveDrawing(rawId);
+    if (!d) {
+      const list = [...this.drawings.values()].map((x) => `${x.id} ("${x.title}")`).join(", ") || "none";
+      throw new Error(`Unknown drawing "${rawId}". Existing drawings: ${list}.`);
+    }
+    this.activeDrawing = d.id;
+    this.direction = d.direction;
+    this.root = d.root;
+    if (title && title.trim()) {
+      d.title = cleanText(title).trim();
+      d.explicit = true;
+    }
+    return { id: d.id, title: d.title };
+  }
+  clearDrawing(drawingId) {
+    const ids = /* @__PURE__ */ new Set();
+    for (const [cid, c] of this.components) if ((c.drawing || this.activeDrawing) === drawingId) ids.add(cid);
+    for (const [iid, it2] of this.items) if ((it2.drawing || this.activeDrawing) === drawingId) ids.add(iid);
+    for (const id of [...ids]) {
+      if (this.has(id)) this.remove(id);
+    }
+    for (const [gid, g] of [...this.groups]) {
+      if (g.members.length === 0) this.groups.delete(gid);
+    }
+    const d = this.drawings.get(drawingId);
+    if (d) {
+      d.lastAdded = null;
+      d.root = null;
+      if (this.activeDrawing === d.id) this.root = null;
+    }
+  }
+  removeDrawing(drawingId) {
+    this.clearDrawing(drawingId);
+    this.drawings.delete(drawingId);
+    if (this.activeDrawing === drawingId) {
+      const first = [...this.drawings.values()][0];
+      this.activeDrawing = first ? first.id : "main";
+      this.direction = first ? first.direction : "LR";
+      this.root = first ? first.root : null;
+    }
+  }
+  pin(id, worldX, worldY) {
+    if (!this.components.has(id) && !this.items.has(id)) return;
+    const dId = this.drawingOf(id) || this.activeDrawing || "main";
+    const origin = this.drawingOrigins.get(dId) || { x: 0, y: 0 };
+    this.pinned.set(id, { x: Math.round(worldX - origin.x), y: Math.round(worldY - origin.y) });
+  }
+  addComponent({ id: rawId, label, kind = "service", near, importance, icon, look, place, drawing }) {
+    const placeAnchorId = place?.relative_to ? this.resolve(place.relative_to, this.activeDrawing) : null;
+    const placeAnchorDrawing = placeAnchorId ? this.drawingOf(placeAnchorId) : null;
+    const targetDrawing = drawing ? this.ensureDrawing(drawing) : placeAnchorDrawing ? this.ensureDrawing(placeAnchorDrawing) : this.ensureDrawing(void 0);
+    let id = rawId ? slug(rawId) : slug(label);
+    let renamedFrom;
+    if (this.items.has(id) || this.groups.has(id)) {
+      if (!rawId) id = this.newId(id);
+      else throw new Error(`"${id}" is already used by something else on the board; pick another id.`);
+    }
+    if (this.components.has(id)) {
+      const existing = this.components.get(id);
+      const existingDrawing = existing.drawing || this.activeDrawing || "main";
+      if (existingDrawing !== targetDrawing.id) {
+        const scoped = `${targetDrawing.id}-${id}`;
+        if (this.components.has(scoped) && (this.components.get(scoped).drawing || this.activeDrawing) === targetDrawing.id) {
+          id = scoped;
+        } else {
+          renamedFrom = id;
+          id = this.newId(scoped);
+        }
+      }
+    }
     if (!KINDS[kind]) kind = "generic";
     const wrappedLabel = wrap(cleanText(label), KINDS[kind].shape === "rectangle" ? 18 : 14);
     const existed = this.components.has(id);
     const old = existed ? this.components.get(id) ?? {} : {};
-    const prev = this.lastAdded && this.lastAdded !== id ? this.lastAdded : void 0;
+    const prev = targetDrawing.lastAdded && targetDrawing.lastAdded !== id && this.drawingOf(targetDrawing.lastAdded) === targetDrawing.id ? targetDrawing.lastAdded : void 0;
+    let resolvedNear;
+    if (near) {
+      const nr2 = this.resolve(near, targetDrawing.id);
+      if (nr2 && this.drawingOf(nr2) === targetDrawing.id) resolvedNear = nr2;
+    } else {
+      const oldNear = old.near && this.drawingOf(old.near) === targetDrawing.id ? old.near : void 0;
+      resolvedNear = oldNear || prev;
+    }
     const resolvedImp = importance && IMPORTANCE[importance] ? importance : old.importance || "normal";
     this.components.set(id, {
       id,
       label: wrappedLabel,
       kind,
       importance: resolvedImp,
-      near: near ? slug(near) : old.near || prev,
+      near: resolvedNear,
       icon: icon !== void 0 ? iconFor(icon) : old.icon || "",
-      look: { ...old.look || {}, ...look || {} },
-      place: place ? this.normPlace(place) : old.place
+      look: this.normalizeLook({ ...old.look || {}, ...look || {} }),
+      place: place ? this.normPlace(place, targetDrawing.id) : old.place,
+      drawing: targetDrawing.id
     });
-    if (!existed) this.lastAdded = id;
-    return { id, existed };
+    if (!existed) {
+      this.lastAdded = id;
+      targetDrawing.lastAdded = id;
+    }
+    return { id, existed, drawing: targetDrawing.id, ...renamedFrom ? { renamedFrom } : {} };
   }
   // Anything else you can draw on a whiteboard: text, a list, a sticky note,
   // a plain shape, an icon, a line, a freehand stroke or an image.
-  drawItem({ id: rawId, type = "text", text, title, items, icon, points, width, height, src, place, look }, fileLoader) {
+  drawItem({ id: rawId, type = "text", text, title, items, icon, points, width, height, src, place, look, drawing }, fileLoader) {
     if (!ITEM_TYPES.includes(type)) throw new Error(`Unknown type "${type}". Use one of: ${ITEM_TYPES.join(", ")}.`);
+    const placeAnchorId = place?.relative_to ? this.resolve(place.relative_to, this.activeDrawing) : null;
+    const placeAnchorDrawing = placeAnchorId ? this.drawingOf(placeAnchorId) : null;
+    const targetDrawing = drawing ? this.ensureDrawing(drawing) : placeAnchorDrawing ? this.ensureDrawing(placeAnchorDrawing) : this.ensureDrawing(void 0);
     const base = rawId || title || text || items && items[0] || type;
-    const existed = Boolean(rawId && this.items.has(slug(rawId)));
-    const id = existed ? slug(rawId) : rawId ? slug(rawId) : this.newId(base);
-    if (!existed && this.has(id)) throw new Error(`"${id}" is already on the board; use update/style/move to change it, or pick another id.`);
+    let id = rawId ? slug(rawId) : this.newId(base);
+    let renamedFrom;
+    if (rawId && this.items.has(id) && (this.items.get(id).drawing || this.activeDrawing || "main") !== targetDrawing.id) {
+      const scoped = `${targetDrawing.id}-${id}`;
+      if (this.items.has(scoped) && (this.items.get(scoped).drawing || this.activeDrawing) === targetDrawing.id) {
+        id = scoped;
+      } else {
+        renamedFrom = id;
+        id = this.newId(scoped);
+      }
+    }
+    const existed = Boolean(rawId && this.items.has(id));
+    if (!existed && this.has(id)) {
+      if (rawId) {
+        const scoped = `${targetDrawing.id}-${id}`;
+        renamedFrom = id;
+        id = this.newId(scoped);
+      } else {
+        throw new Error(`"${id}" is already on the board; use update/style/move to change it, or pick another id.`);
+      }
+    }
     const old = existed ? this.items.get(id) ?? {} : {};
-    const it2 = { ...old, id, type, look: { ...old.look || {}, ...look || {} } };
+    const it2 = { ...old, id, type, drawing: targetDrawing.id, look: this.normalizeLook({ ...old.look || {}, ...look || {} }) };
     if (text !== void 0) it2.text = cleanText(text);
     if (title !== void 0) it2.title = cleanText(title);
     if (items !== void 0) it2.items = items.map((x) => cleanText(x));
@@ -6120,8 +6366,10 @@ var Board = class {
     if (points !== void 0) it2.points = points.map((p) => [Number(p[0]) || 0, Number(p[1]) || 0]);
     if (width !== void 0) it2.width = width;
     if (height !== void 0) it2.height = height;
-    if (place !== void 0) it2.place = this.normPlace(place);
-    else if (!existed) it2.near = this.lastAdded || void 0;
+    if (place !== void 0) it2.place = this.normPlace(place, targetDrawing.id);
+    else if (!existed) {
+      it2.near = targetDrawing.lastAdded && this.drawingOf(targetDrawing.lastAdded) === targetDrawing.id ? targetDrawing.lastAdded : void 0;
+    }
     if (type === "list" && !it2.items?.length) {
       it2.items = String(it2.text || "").split(/\n|,\s*/).map((x) => x.replace(/^•\s*/, "").trim()).filter(Boolean);
     }
@@ -6141,25 +6389,28 @@ var Board = class {
       if (!it2.fileId) throw new Error("An image needs src: a local file path, an http(s) URL or a data: URL.");
     }
     this.items.set(id, it2);
-    return { id, existed };
+    return { id, existed, drawing: targetDrawing.id, ...renamedFrom ? { renamedFrom } : {} };
   }
   // Raw Excalidraw elements, for anything the other tools don't cover.
   // Coordinates are relative to the top-left of relative_to, or absolute.
-  drawRaw({ id: rawId, elements, relative_to }) {
-    const id = rawId ? slug(rawId) : this.newId("sketch");
-    const anchor = relative_to ? this.must(relative_to, "the anchor") : void 0;
+  drawRaw({ id: rawId, elements, relative_to, drawing }) {
+    const anchorCandidate = relative_to ? this.resolve(relative_to, this.activeDrawing) : null;
+    const anchorDrawing = anchorCandidate ? this.drawingOf(anchorCandidate) : null;
+    const targetDrawing = drawing ? this.ensureDrawing(drawing) : anchorDrawing ? this.ensureDrawing(anchorDrawing) : this.ensureDrawing(void 0);
+    const id = rawId ? this.newId(rawId) : this.newId("sketch");
+    const anchor = relative_to ? this.must(relative_to, "the anchor", targetDrawing.id) : void 0;
     const allowed = /* @__PURE__ */ new Set(["rectangle", "ellipse", "diamond", "text", "arrow", "line", "freedraw", "frame"]);
     const els = elements.map((e, i) => {
       const t = String(e.type || "");
       if (!allowed.has(t)) throw new Error(`Element ${i} has type "${String(e.type)}"; use one of ${[...allowed].join(", ")}.`);
       return { ...e, type: t };
     });
-    this.items.set(id, { id, type: "raw", elements: els, anchor });
-    return { id };
+    this.items.set(id, { id, type: "raw", elements: els, anchor, drawing: targetDrawing.id });
+    return { id, drawing: targetDrawing.id };
   }
   connect({ from: rawFrom, to: rawTo, label, style = "solid", look }) {
-    const from = this.resolve(rawFrom);
-    const to = this.resolve(rawTo);
+    const from = this.resolve(rawFrom, this.activeDrawing);
+    const to = this.resolve(rawTo, this.activeDrawing);
     for (const [end, raw] of [[from, rawFrom], [to, rawTo]]) {
       if (!end || !(this.components.has(end) || this.items.has(end) || this.notes.has(end))) {
         throw new Error(`Unknown thing "${raw}". Draw it first (add_component or draw), then connect.`);
@@ -6169,12 +6420,12 @@ var Board = class {
     const t = to;
     const id = `e-${f}-${t}`;
     const old = this.edges.get(id);
-    this.edges.set(id, { id, from: f, to: t, label, style, look: { ...old?.look || {}, ...look || {} } });
+    this.edges.set(id, { id, from: f, to: t, label, style, look: this.normalizeLook({ ...old?.look || {}, ...look || {} }) });
     return { id };
   }
   group({ id: rawId, label, members: rawMembers, look }) {
     const id = slug(rawId || label);
-    const members = rawMembers.map((m) => this.must(m, "a group member"));
+    const members = rawMembers.map((m) => this.must(m, "a group member", this.activeDrawing));
     for (const m of members) {
       if (!this.components.has(m) && !this.items.has(m)) throw new Error(`"${m}" can't go in a group; only boxes and drawn items can.`);
     }
@@ -6182,15 +6433,22 @@ var Board = class {
       if (g.id !== id) g.members = g.members.filter((m) => !members.includes(m));
     }
     const old = this.groups.get(id);
-    this.groups.set(id, { id, label, members, look: { ...old?.look || {}, ...look || {} } });
+    this.groups.set(id, { id, label, members, look: this.normalizeLook({ ...old?.look || {}, ...look || {} }) });
     return { id };
   }
   annotate({ target: rawTarget, text: rawText, side }) {
-    const target = this.must(rawTarget, "the thing the note is about");
+    const target = this.must(rawTarget, "the thing the note is about", this.activeDrawing);
     const text = wrap(cleanText(rawText), 26);
     if (side) {
       const id2 = this.newId(`n-${target}`);
-      this.items.set(id2, { id: id2, type: "sticky", text, look: {}, place: { anchor: target, side } });
+      this.items.set(id2, {
+        id: id2,
+        type: "sticky",
+        text,
+        look: {},
+        place: { anchor: target, side },
+        drawing: this.drawingOf(target) || this.activeDrawing
+      });
       return { id: id2 };
     }
     let n = 1;
@@ -6200,7 +6458,7 @@ var Board = class {
     return { id };
   }
   mark({ target: rawTarget, mark, color }) {
-    const target = this.must(rawTarget, "the thing to mark");
+    const target = this.must(rawTarget, "the thing to mark", this.activeDrawing);
     if (mark === "clear") {
       for (const [k, m] of this.marks) if (m.target === target) this.marks.delete(k);
       return { id: null };
@@ -6210,8 +6468,8 @@ var Board = class {
     return { id };
   }
   move({ id: rawId, relative_to, side = "below", gap, align }) {
-    const id = this.must(rawId, "the thing to move");
-    const place = this.normPlace({ relative_to, side, gap, align });
+    const id = this.must(rawId, "the thing to move", this.activeDrawing);
+    const place = this.normPlace({ relative_to, side, gap, align }, this.drawingOf(id) || this.activeDrawing);
     if (!place) throw new Error("Missing relative_to target.");
     if (place.anchor === id) throw new Error("Can't place something relative to itself.");
     this.pinned.delete(id);
@@ -6224,17 +6482,28 @@ var Board = class {
     else throw new Error(`"${id}" can't be moved; move the things it connects instead.`);
   }
   restyle(rawId, look) {
-    const id = this.must(rawId, "the thing to style");
+    const id = this.must(rawId, "the thing to style", this.activeDrawing);
     const target = this.components.get(id) || this.items.get(id) || this.edges.get(id) || this.groups.get(id) || this.notes.get(id);
     if (!target) return;
-    target.look = { ...target.look || {}, ...look };
+    target.look = this.normalizeLook({ ...target.look || {}, ...look });
     for (const k of Object.keys(target.look)) {
       if (target.look[k] === null) delete target.look[k];
     }
     if (look.layer) this.order.set(id, look.layer);
   }
   update({ id: rawId, label, kind, text, importance, icon, items, title }) {
-    const id = this.must(rawId);
+    const id = this.resolve(rawId, this.activeDrawing);
+    if (!id) {
+      const d = this.resolveDrawing(rawId);
+      if (d) {
+        if (title || label) {
+          d.title = cleanText(title || label);
+          d.explicit = true;
+        }
+        return;
+      }
+      throw new Error(`Nothing on the board has id "${rawId}" (looking for anything). Call read_board to see the ids.`);
+    }
     if (this.components.has(id)) {
       const c = this.components.get(id);
       if (importance && IMPORTANCE[importance]) c.importance = importance;
@@ -6265,7 +6534,15 @@ var Board = class {
     }
   }
   remove(id) {
-    const sid = this.must(id, "the thing to erase");
+    const sid = this.resolve(id, this.activeDrawing);
+    if (!sid) {
+      const d = this.resolveDrawing(id);
+      if (d) {
+        this.removeDrawing(d.id);
+        return;
+      }
+      throw new Error(`Nothing on the board has id "${id}" (looking for the thing to erase). Call read_board to see the ids.`);
+    }
     const dropRefs = (x) => {
       for (const [eid, e] of this.edges) if (e.from === x || e.to === x) this.edges.delete(eid);
       for (const [nid, n] of this.notes) if (n.target === x) this.notes.delete(nid);
@@ -6288,6 +6565,10 @@ var Board = class {
       }
       this.pinned.delete(x);
       if (this.root === x) this.root = null;
+      for (const d of this.drawings.values()) {
+        if (d.root === x) d.root = null;
+        if (d.lastAdded === x) d.lastAdded = null;
+      }
       this.order.delete(x);
       this.highlights.delete(x);
     };
@@ -6323,13 +6604,25 @@ var Board = class {
       return;
     }
   }
-  setLayout({ direction, root, reset_positions }) {
-    if (direction) this.direction = direction;
-    if (root !== void 0) this.root = root ? this.must(root, "the root of the tree") : null;
+  setLayout({ direction, root, reset_positions, drawing }) {
+    const d = this.ensureDrawing(drawing);
+    if (direction) d.direction = direction;
+    if (root !== void 0) d.root = root ? this.must(root, "the root of the tree", d.id) : null;
     if (reset_positions) {
-      for (const c of this.components.values()) c.place = void 0;
-      this.pinned.clear();
-      this.sides.clear();
+      for (const c of this.components.values()) {
+        if ((c.drawing || this.activeDrawing) === d.id) {
+          c.place = void 0;
+          this.pinned.delete(c.id);
+          for (const k of [...this.sides.keys()]) if (k.split("|").includes(c.id)) this.sides.delete(k);
+        }
+      }
+      for (const it2 of this.items.values()) {
+        if ((it2.drawing || this.activeDrawing) === d.id) this.pinned.delete(it2.id);
+      }
+    }
+    if (d.id === this.activeDrawing) {
+      this.direction = d.direction;
+      this.root = d.root;
     }
   }
   // ---- sizes ---------------------------------------------------------------
@@ -6416,12 +6709,13 @@ ${label}` : label;
   // ---- layout ------------------------------------------------------------
   // The hub of the drawing: boxes marked core, or else the one box clearly
   // more connected than any other.
-  coreIds() {
-    const explicit = [...this.components.values()].filter((c) => c.importance === "core").map((c) => c.id);
+  coreIds(comps = [...this.components.values()], edges = [...this.edges.values()]) {
+    const compIds = new Set(comps.map((c) => c.id));
+    const explicit = comps.filter((c) => c.importance === "core").map((c) => c.id);
     if (explicit.length) return explicit;
     const deg = /* @__PURE__ */ new Map();
-    for (const e of this.edges.values()) {
-      if (!this.components.has(e.from) || !this.components.has(e.to)) continue;
+    for (const e of edges) {
+      if (!compIds.has(e.from) || !compIds.has(e.to)) continue;
       for (const n of [e.from, e.to]) deg.set(n, (deg.get(n) || 0) + 1);
     }
     const ranked = [...deg].sort((a, b) => b[1] - a[1]);
@@ -6504,15 +6798,17 @@ ${label}` : label;
   // in all four directions. Fills in the graph's node positions and edge
   // routes the same way dagre would.
   treeLayout(g, {
+    direction,
     root,
     links,
     reversed,
     blocks,
     sizes,
     routed,
-    nodeOf: nodeOfEnd
+    nodeOf: nodeOfEnd,
+    edges
   }) {
-    const vertical = this.direction === "TB" || this.direction === "BT";
+    const vertical = direction === "TB" || direction === "BT";
     const nodes = g.nodes().filter((n) => !n.startsWith("grp:"));
     const dims = (n) => {
       const b = blocks.get(n);
@@ -6570,7 +6866,7 @@ ${label}` : label;
     };
     for (const r of roots) setDepth(r, 0);
     const labelled = /* @__PURE__ */ new Set();
-    for (const e of this.edges.values()) {
+    for (const e of edges) {
       if (e.label) {
         labelled.add(`${e.from}|${e.to}`);
         labelled.add(`${e.to}|${e.from}`);
@@ -6590,7 +6886,7 @@ ${label}` : label;
     const sep = 90;
     const gapBetween = (a, b) => {
       let gGap = sep;
-      for (const e of this.edges.values()) {
+      for (const e of edges) {
         const ends = [nodeOfEnd(e.from), nodeOfEnd(e.to)];
         if (e.label && ends.includes(a) && ends.includes(b)) gGap = Math.max(gGap, edgeLabelSize(e.label).w + 70);
       }
@@ -6633,7 +6929,7 @@ ${label}` : label;
       assign(r, cursor + e.L);
       cursor += e.L + e.R + sep * 2;
     }
-    const sign = this.direction === "BT" || this.direction === "RL" ? -1 : 1;
+    const sign = direction === "BT" || direction === "RL" ? -1 : 1;
     const toXY = (cross, flow) => vertical ? { x: cross, y: sign * flow } : { x: sign * flow, y: cross };
     for (const n of nodes) {
       const dm = dims(n);
@@ -6675,28 +6971,40 @@ ${label}` : label;
       routed.set(e.name, [v, w]);
     }
   }
-  layout() {
-    const comps = [...this.components.values()];
-    const items = [...this.items.values()];
+  layoutDrawing({
+    drawing,
+    comps,
+    items,
+    edges: drawingEdges,
+    groups: drawingGroups,
+    notes: drawingNotes
+  }) {
+    const dir = drawing.direction || "LR";
     const attachSides = /* @__PURE__ */ new Set(["below", "above", "left", "right"]);
-    const attachedTo = (it2) => it2.type !== "raw" && it2.place && attachSides.has(it2.place.side) && this.components.has(it2.place.anchor) && !this.pinned.has(it2.id) ? it2.place.anchor : null;
-    const freeItem = (it2) => it2.type !== "raw" && !this.pinned.has(it2.id) && (!it2.place || it2.place.side === "inside" && this.groups.has(it2.place.anchor));
-    const movedComp = (c) => Boolean(c.place && this.resolve(c.place.anchor) && c.place.anchor !== c.id);
+    const compIds = new Set(comps.map((c) => c.id));
+    const itemIds = new Set(items.map((it2) => it2.id));
+    const groupIds = new Set(drawingGroups.map((g2) => g2.id));
+    const noteIds = new Set(drawingNotes.map((n) => n.id));
+    const edgeById = new Map(drawingEdges.map((e) => [e.id, e]));
+    const inDrawing = (id) => compIds.has(id) || itemIds.has(id) || groupIds.has(id) || noteIds.has(id) || edgeById.has(id);
+    const attachedTo = (it2) => it2.type !== "raw" && it2.place && attachSides.has(it2.place.side) && compIds.has(it2.place.anchor) && !this.pinned.has(it2.id) ? it2.place.anchor : null;
+    const freeItem = (it2) => it2.type !== "raw" && !this.pinned.has(it2.id) && (!it2.place || it2.place.side === "inside" && groupIds.has(it2.place.anchor));
+    const movedComp = (c) => Boolean(c.place && inDrawing(c.place.anchor) && c.place.anchor !== c.id);
     const sizes = /* @__PURE__ */ new Map();
     for (const c of comps) sizes.set(c.id, this.componentSize(c));
     for (const it2 of items) sizes.set(it2.id, this.itemSize(it2));
     const nodeOf = (id) => {
-      if (this.components.has(id)) return movedComp(this.components.get(id)) ? null : id;
+      if (compIds.has(id)) return movedComp(this.components.get(id)) ? null : id;
       const it2 = this.items.get(id);
-      if (!it2) return null;
+      if (!it2 || !itemIds.has(id)) return null;
       if (freeItem(it2)) return id;
       const a = attachedTo(it2);
       if (a && !movedComp(this.components.get(a))) return a;
       return null;
     };
-    const cores = new Set(this.coreIds());
+    const cores = new Set(this.coreIds(comps, drawingEdges));
     const links = [];
-    for (const e of this.edges.values()) {
+    for (const e of drawingEdges) {
       const a = nodeOf(e.from);
       const b = nodeOf(e.to);
       if (!a || !b || a === b) continue;
@@ -6704,7 +7012,7 @@ ${label}` : label;
     }
     const pairKey = (a, b) => a < b ? `${a}|${b}` : `${b}|${a}`;
     const depth = /* @__PURE__ */ new Map();
-    const root = this.root ? nodeOf(this.root) : null;
+    const root = drawing.root ? nodeOf(drawing.root) : null;
     if (root) {
       depth.set(root, 0);
       const queue = [root];
@@ -6719,7 +7027,7 @@ ${label}` : label;
         }
       }
     }
-    const flowMode = !root && (this.direction === "LR" || this.direction === "RL");
+    const flowMode = !root && (dir === "LR" || dir === "RL");
     const flips = flowMode ? this.hubFlips(links, cores) : /* @__PURE__ */ new Set();
     const reversed = (a, b) => root && depth.has(a) && depth.has(b) ? depth.get(a) > depth.get(b) : flips.has(pairKey(a, b));
     const busy = /* @__PURE__ */ new Map();
@@ -6730,7 +7038,7 @@ ${label}` : label;
       busy.get(v).add("out");
       busy.get(w).add("in");
     }
-    const vertical = this.direction === "TB" || this.direction === "BT";
+    const vertical = dir === "TB" || dir === "BT";
     const flowSide = {
       LR: { in: "left", out: "right" },
       RL: { in: "right", out: "left" },
@@ -6740,7 +7048,7 @@ ${label}` : label;
     const crossSide = vertical ? "right" : "below";
     const sideFor = (compId, side) => {
       const b = busy.get(compId);
-      const fs5 = flowSide[this.direction];
+      const fs5 = flowSide[dir];
       if (b && (side === fs5.in && b.has("in") || side === fs5.out && b.has("out"))) return crossSide;
       return side;
     };
@@ -6798,11 +7106,11 @@ ${label}` : label;
       blocks.set(c.id, { w: maxX - minX, h: maxY - minY, ox: -minX, oy: -minY, parts });
     }
     const g = new $o.graphlib.Graph({ compound: true, multigraph: true });
-    g.setGraph({ rankdir: this.direction, nodesep: 90, edgesep: 40, ranksep: 100, marginx: 40, marginy: 40 });
+    g.setGraph({ rankdir: dir, nodesep: 90, edgesep: 40, ranksep: 100, marginx: 40, marginy: 40 });
     g.setDefaultEdgeLabel(() => ({}));
     for (const c of comps) if (!movedComp(c)) g.setNode(c.id, { width: blocks.get(c.id).w, height: blocks.get(c.id).h });
     for (const it2 of items) if (freeItem(it2)) g.setNode(it2.id, { width: sizes.get(it2.id).w, height: sizes.get(it2.id).h });
-    for (const grp of this.groups.values()) {
+    for (const grp of drawingGroups) {
       const ms = grp.members.filter((m) => g.hasNode(m));
       if (!ms.length) continue;
       g.setNode(`grp:${grp.id}`, { label: grp.label, paddingTop: 56, paddingLeft: 36, paddingRight: 36, paddingBottom: 36 });
@@ -6812,7 +7120,7 @@ ${label}` : label;
       if (freeItem(it2) && it2.place?.side === "inside" && g.hasNode(`grp:${it2.place.anchor}`)) g.setParent(it2.id, `grp:${it2.place.anchor}`);
     }
     const routed = /* @__PURE__ */ new Map();
-    for (const e of this.edges.values()) {
+    for (const e of drawingEdges) {
       const a = nodeOf(e.from);
       const b = nodeOf(e.to);
       if (!a || !b || a === b) continue;
@@ -6833,8 +7141,8 @@ ${label}` : label;
       const n = nodeOf(x.near);
       if (n && n !== x.id && g.hasNode(n)) g.setEdge(n, x.id, { weight: 1, minlen: 1 }, `near-${x.id}`);
     }
-    if (root) this.treeLayout(g, { root, links, reversed, blocks, sizes, routed, nodeOf });
-    else $o.layout(g);
+    if (root) this.treeLayout(g, { direction: dir, root, links, reversed, blocks, sizes, routed, nodeOf, edges: drawingEdges });
+    else if (g.nodeCount() > 0) $o.layout(g);
     const rects = /* @__PURE__ */ new Map();
     const blockRects = /* @__PURE__ */ new Map();
     const placeBlock = (c, bx, by) => {
@@ -6869,7 +7177,7 @@ ${label}` : label;
       placeBlock(c, b.x + dx, b.y + dy);
     }
     const edgeRoutes = /* @__PURE__ */ new Map();
-    for (const e of this.edges.values()) {
+    for (const e of drawingEdges) {
       const r = routed.get(e.id);
       if (!r || this.pinned.has(e.from) || this.pinned.has(e.to)) continue;
       const ge2 = g.edge({ v: r[0], w: r[1], name: e.id });
@@ -6889,7 +7197,7 @@ ${label}` : label;
     for (const it2 of items) if (!rects.has(it2.id) && it2.type !== "raw") pending.push({ kind: "item", x: it2 });
     const frameRect = (gid) => {
       const grp = this.groups.get(gid);
-      if (!grp) return null;
+      if (!grp || !groupIds.has(gid)) return null;
       const ms = grp.members.map((m) => blockRects.get(m) || rects.get(m)).filter((m) => Boolean(m));
       if (!ms.length) return null;
       const x1 = Math.min(...ms.map((m) => m.x)) - 32;
@@ -6902,10 +7210,10 @@ ${label}` : label;
     const edgeLabelRect = (id) => {
       const r = edgeRoutes.get(id);
       if (r?.label) {
-        const s = edgeLabelSize(this.edges.get(id)?.label);
+        const s = edgeLabelSize(edgeById.get(id)?.label);
         return { x: r.label.x - s.w / 2, y: r.label.y - s.h / 2, w: s.w, h: s.h };
       }
-      const e = this.edges.get(id);
+      const e = edgeById.get(id);
       if (!e) return null;
       const a = rects.get(e.from);
       const b = rects.get(e.to);
@@ -6914,7 +7222,7 @@ ${label}` : label;
       const my = (a.y + a.h / 2 + b.y + b.h / 2) / 2;
       return { x: mx - 10, y: my - 10, w: 20, h: 20 };
     };
-    const anchorRect = (id) => rects.get(id) || (this.groups.has(id) ? frameRect(id) : null) || noteRects.get(id) || edgeLabelRect(id);
+    const anchorRect = (id) => rects.get(id) || (groupIds.has(id) ? frameRect(id) : null) || noteRects.get(id) || edgeLabelRect(id);
     for (let pass = 0; pass < 6 && pending.length; pass++) {
       for (let i = 0; i < pending.length; i++) {
         const p = pending[i];
@@ -6961,6 +7269,7 @@ ${label}` : label;
       return {
         ...c,
         ...rects.get(c.id),
+        drawing: drawing.id,
         label: this.componentLabel(c),
         core: cores.has(c.id),
         fontSize: imp.font,
@@ -6969,7 +7278,7 @@ ${label}` : label;
         highlight: this.highlights.has(c.id)
       };
     });
-    const edges = [...this.edges.values()].map((e) => {
+    const edges = drawingEdges.map((e) => {
       const route = edgeRoutes.get(e.id);
       const a = rects.get(e.from);
       const b = rects.get(e.to);
@@ -6987,8 +7296,8 @@ ${label}` : label;
         labelBox: label ? (({ w, h }) => ({ x: label.x - w / 2, y: label.y - h / 2, w, h }))(edgeLabelSize(e.label)) : null
       };
     });
-    const liveGroups = [...this.groups.values()].filter((grp) => grp.members.some((m) => rects.has(m)));
-    const groupOfAny = (id) => [...this.groups.values()].some((gItem) => gItem.members.includes(id));
+    const liveGroups = drawingGroups.filter((grp) => grp.members.some((m) => rects.has(m)));
+    const groupOfAny = (id) => drawingGroups.some((gItem) => gItem.members.includes(id));
     const tagAlong = (gid) => {
       const inside = new Set(this.groups.get(gid).members);
       let grew = true;
@@ -7016,7 +7325,7 @@ ${label}` : label;
       })
     );
     const groupOf = (id) => liveGroups.find((grp) => grp.members.includes(id))?.id;
-    const notes = this.placeNotes({ rects, edges, frames, groupOf, anchorRect });
+    const notes = this.placeNotes({ direction: dir, drawingNotes, rects, edges, frames, groupOf, anchorRect });
     for (const n of notes) noteRects.set(n.id, n);
     for (const grp of liveGroups) {
       const f = frames.get(grp.id);
@@ -7030,26 +7339,197 @@ ${label}` : label;
         f.h = y2 - f.y;
       }
     }
-    const groups = liveGroups.map((grp) => ({ ...grp, ...frames.get(grp.id), highlight: this.highlights.has(grp.id) }));
+    const groups = liveGroups.map((grp) => ({ ...grp, ...frames.get(grp.id), drawing: drawing.id, highlight: this.highlights.has(grp.id) }));
     const outItems = items.filter((it2) => rects.has(it2.id)).map((it2) => ({
       ...it2,
       ...rects.get(it2.id),
+      drawing: drawing.id,
       content: this.itemText(it2),
       highlight: this.highlights.has(it2.id)
     }));
+    return { components, edges, groups, notes, items: outItems, rects, frames, noteRects };
+  }
+  layout() {
+    this.ensureMigrated();
+    this.drawingOrigins.clear();
+    if (this.drawings.size === 0 && this.components.size === 0 && this.items.size === 0) {
+      this.lastLayout = {
+        rev: ++this.rev,
+        direction: this.direction,
+        root: this.root,
+        activeDrawing: this.activeDrawing,
+        drawings: [],
+        components: [],
+        edges: [],
+        groups: [],
+        notes: [],
+        items: [],
+        marks: [],
+        order: Object.fromEntries(this.order),
+        files: [...this.files.values()]
+      };
+      return this.lastLayout;
+    }
+    const drawingsList = [...this.drawings.values()];
+    if (!drawingsList.some((d) => d.id === this.activeDrawing) && drawingsList.length > 0) {
+      this.activeDrawing = drawingsList[0].id;
+    }
+    const showFrames = drawingsList.length > 1 || drawingsList.some((d) => d.explicit);
+    const DRAWING_GAP = 160;
+    const PAD_X = 48;
+    const PAD_TOP = 48;
+    const PAD_BOTTOM = 44;
+    const allComponents = [];
+    const allEdges = [];
+    const allGroups = [];
+    const allNotes = [];
+    const allItems = [];
+    const layoutDrawings = [];
+    const worldRects = /* @__PURE__ */ new Map();
+    const worldFrames = /* @__PURE__ */ new Map();
+    const worldNoteRects = /* @__PURE__ */ new Map();
+    const crossEdges = [];
+    for (const e of this.edges.values()) {
+      const df = this.drawingOf(e.from);
+      const dt2 = this.drawingOf(e.to);
+      if (df && dt2 && df !== dt2) crossEdges.push(e);
+    }
+    let cursorX = 0;
+    for (const d of drawingsList) {
+      const comps = [...this.components.values()].filter((c) => (c.drawing || this.activeDrawing) === d.id);
+      const items = [...this.items.values()].filter((it2) => (it2.drawing || this.activeDrawing) === d.id);
+      const itemAndCompIds = /* @__PURE__ */ new Set([...comps.map((c) => c.id), ...items.map((i) => i.id)]);
+      const drawingNotes = [...this.notes.values()].filter((n) => {
+        const td = this.drawingOf(n.target);
+        return td === d.id;
+      });
+      const noteIds = new Set(drawingNotes.map((n) => n.id));
+      const drawingGroups = [...this.groups.values()].filter((g) => g.members.some((m) => itemAndCompIds.has(m)));
+      const drawingEdges = [...this.edges.values()].filter((e) => {
+        const df = this.drawingOf(e.from);
+        const dt2 = this.drawingOf(e.to);
+        return df === d.id && dt2 === d.id || (itemAndCompIds.has(e.from) || noteIds.has(e.from)) && (itemAndCompIds.has(e.to) || noteIds.has(e.to));
+      });
+      const local = this.layoutDrawing({ drawing: d, comps, items, edges: drawingEdges, groups: drawingGroups, notes: drawingNotes });
+      const boundsList = [
+        ...local.components.map((c) => ({ x: c.x, y: c.y, w: c.w, h: c.h })),
+        ...local.items.map((i) => ({ x: i.x, y: i.y, w: i.w, h: i.h })),
+        ...local.groups.map((g) => ({ x: g.x, y: g.y, w: g.w, h: g.h })),
+        ...local.notes.map((n) => ({ x: n.x, y: n.y, w: n.w, h: n.h }))
+      ];
+      for (const e of local.edges) {
+        if (e.labelBox) boundsList.push(e.labelBox);
+        for (const [px, py] of e.points || []) boundsList.push({ x: px, y: py, w: 1, h: 1 });
+      }
+      const validBounds = boundsList.filter((r) => [r.x, r.y, r.w, r.h].every(Number.isFinite));
+      let dx = 0;
+      let dy = 0;
+      let frame;
+      if (!showFrames) {
+        if (validBounds.length) {
+          const minX = Math.min(...validBounds.map((r) => r.x));
+          const minY = Math.min(...validBounds.map((r) => r.y));
+          const maxX = Math.max(...validBounds.map((r) => r.x + r.w));
+          const maxY = Math.max(...validBounds.map((r) => r.y + r.h));
+          frame = { x: minX - PAD_X, y: minY - PAD_TOP, w: maxX - minX + PAD_X * 2, h: maxY - minY + PAD_TOP + PAD_BOTTOM };
+        } else {
+          frame = { x: 0, y: 0, w: 460, h: 300 };
+        }
+      } else if (validBounds.length) {
+        const minX = Math.min(...validBounds.map((r) => r.x));
+        const minY = Math.min(...validBounds.map((r) => r.y));
+        const maxX = Math.max(...validBounds.map((r) => r.x + r.w));
+        const maxY = Math.max(...validBounds.map((r) => r.y + r.h));
+        const frameW = Math.max(360, Math.round(maxX - minX + PAD_X * 2));
+        const frameH = Math.max(240, Math.round(maxY - minY + PAD_TOP + PAD_BOTTOM));
+        dx = Math.round(cursorX + PAD_X - minX);
+        dy = Math.round(PAD_TOP - minY);
+        frame = { x: cursorX, y: 0, w: frameW, h: frameH };
+        cursorX += frameW + DRAWING_GAP;
+      } else {
+        const frameW = 460;
+        const frameH = 300;
+        dx = cursorX + PAD_X;
+        dy = PAD_TOP;
+        frame = { x: cursorX, y: 0, w: frameW, h: frameH };
+        cursorX += frameW + DRAWING_GAP;
+      }
+      this.drawingOrigins.set(d.id, { x: dx, y: dy });
+      for (const c of local.components) {
+        const shifted = { ...c, x: c.x + dx, y: c.y + dy };
+        allComponents.push(shifted);
+        worldRects.set(shifted.id, { x: shifted.x, y: shifted.y, w: shifted.w, h: shifted.h });
+      }
+      for (const it2 of local.items) {
+        const shifted = { ...it2, x: it2.x + dx, y: it2.y + dy };
+        allItems.push(shifted);
+        worldRects.set(shifted.id, { x: shifted.x, y: shifted.y, w: shifted.w, h: shifted.h });
+      }
+      for (const g of local.groups) {
+        const shifted = { ...g, x: g.x + dx, y: g.y + dy };
+        allGroups.push(shifted);
+        worldFrames.set(shifted.id, { x: shifted.x, y: shifted.y, w: shifted.w, h: shifted.h });
+      }
+      for (const n of local.notes) {
+        const shifted = { ...n, x: n.x + dx, y: n.y + dy };
+        allNotes.push(shifted);
+        worldNoteRects.set(shifted.id, { x: shifted.x, y: shifted.y, w: shifted.w, h: shifted.h });
+      }
+      for (const e of local.edges) {
+        allEdges.push({
+          ...e,
+          ...e.points ? { points: e.points.map(([px, py]) => [px + dx, py + dy]) } : {},
+          ...e.labelBox ? { labelBox: { ...e.labelBox, x: e.labelBox.x + dx, y: e.labelBox.y + dy } } : {}
+        });
+      }
+      const linkedTo = /* @__PURE__ */ new Set();
+      for (const x of [...comps, ...items, ...drawingGroups, ...drawingEdges]) {
+        const link = x.look?.link?.trim();
+        const m = link ? /^#drawing:([a-z0-9-]+)$/i.exec(link) : null;
+        if (m) {
+          const target = this.resolveDrawing(m[1]);
+          if (target && target.id !== d.id) linkedTo.add(target.id);
+        }
+      }
+      layoutDrawings.push({
+        id: d.id,
+        title: d.title,
+        direction: d.direction,
+        root: d.root,
+        x: frame.x,
+        y: frame.y,
+        w: frame.w,
+        h: frame.h,
+        elementCount: comps.length + items.length,
+        active: d.id === this.activeDrawing,
+        explicit: d.explicit,
+        ...linkedTo.size ? { linkedTo: [...linkedTo] } : {}
+      });
+    }
+    for (const e of crossEdges) {
+      allEdges.push({ ...e });
+    }
+    const worldAnchorRect = (id) => worldRects.get(id) || worldFrames.get(id) || worldNoteRects.get(id) || null;
     const marks = [...this.marks.values()].map((m) => {
-      const r = anchorRect(m.target) || noteRects.get(m.target);
+      const r = worldAnchorRect(m.target);
       return r ? { ...m, x: r.x, y: r.y, w: r.w, h: r.h } : null;
     }).filter((m) => Boolean(m));
+    const activeD = this.drawings.get(this.activeDrawing);
+    if (activeD) {
+      this.direction = activeD.direction;
+      this.root = activeD.root;
+    }
     this.lastLayout = {
       rev: ++this.rev,
       direction: this.direction,
       root: this.root,
-      components,
-      edges,
-      groups,
-      notes,
-      items: outItems,
+      activeDrawing: this.activeDrawing,
+      drawings: layoutDrawings,
+      components: allComponents,
+      edges: allEdges,
+      groups: allGroups,
+      notes: allNotes,
+      items: allItems,
       marks,
       order: Object.fromEntries(this.order),
       files: [...this.files.values()]
@@ -7059,6 +7539,8 @@ ${label}` : label;
   // A note goes right next to what it talks about, in the first free spot
   // around it, the way you'd scribble beside a box rather than in a corner.
   placeNotes({
+    direction,
+    drawingNotes,
     rects,
     edges,
     frames,
@@ -7074,9 +7556,9 @@ ${label}` : label;
       for (let i = 1; i < e.points.length; i++) segs.push([e.points[i - 1], e.points[i]]);
     }
     const gap = 30;
-    const preferBelow = !(this.direction === "TB" || this.direction === "BT");
+    const preferBelow = !(direction === "TB" || direction === "BT");
     const out = [];
-    for (const n of this.notes.values()) {
+    for (const n of drawingNotes) {
       const { w, h } = noteSize(n.text);
       const t = rects.get(n.target) || frames.get(n.target) || anchorRect(n.target);
       if (!t) continue;
@@ -7127,20 +7609,35 @@ ${label}` : label;
     return out;
   }
   // ---- reading -----------------------------------------------------------
-  summary() {
+  summary(viewedDrawing) {
+    this.ensureMigrated();
     const lines = [];
-    if (!this.components.size && !this.items.size && !this.userSummary.length) return "The board is empty.";
+    const multi = this.drawings.size > 1 || [...this.drawings.values()].some((d) => d.explicit);
+    if (!this.components.size && !this.items.size && !this.userSummary.length && !multi) return "The board is empty.";
+    const L = this.layout();
+    if (L.drawings.length > 1 || L.drawings.some((d) => d.explicit)) {
+      lines.push("Drawings (side-by-side, left to right):");
+      for (const d of L.drawings) {
+        const linksStr = d.linkedTo?.length ? ` [links to: ${d.linkedTo.join(", ")}]` : "";
+        lines.push(`- ${d.id}: "${d.title}"${d.active ? " (active)" : ""} (${d.direction}${d.root ? ` tree from ${d.root}` : ""}, ${d.elementCount} items)${linksStr}`);
+      }
+      if (viewedDrawing && viewedDrawing !== this.activeDrawing && this.drawings.has(viewedDrawing)) {
+        const vd = this.drawings.get(viewedDrawing);
+        lines.push(`User is currently viewing drawing: ${vd.id} ("${vd.title}").`);
+      }
+    }
     const lookStr = (l) => {
       const keys = Object.entries(l || {}).filter(([k]) => k !== "layer");
       return keys.length ? ` {${keys.map(([k, v]) => `${k}: ${String(v)}`).join(", ")}}` : "";
     };
     const placeStr = (p) => p ? ` ${p.side} ${p.anchor}` : "";
+    const drawingTag = (dId) => this.drawings.size > 1 && dId ? ` [drawing ${dId}]` : "";
     const groupOf = (id) => [...this.groups.values()].find((g) => g.members.includes(id));
     if (this.components.size) {
       lines.push("Components:");
       for (const c of this.components.values()) {
         const grp = groupOf(c.id);
-        lines.push(`- ${c.id}: "${c.label}" (${c.kind}${c.importance && c.importance !== "normal" ? `, ${c.importance}` : ""})${c.icon ? ` icon ${c.icon}` : ""}${grp ? ` in group ${grp.id}` : ""}${placeStr(c.place)}${lookStr(c.look)}${this.pinned.has(c.id) ? " [moved by user]" : ""}`);
+        lines.push(`- ${c.id}: "${c.label}" (${c.kind}${c.importance && c.importance !== "normal" ? `, ${c.importance}` : ""})${c.icon ? ` icon ${c.icon}` : ""}${grp ? ` in group ${grp.id}` : ""}${placeStr(c.place)}${lookStr(c.look)}${drawingTag(c.drawing)}${this.pinned.has(c.id) ? " [moved by user]" : ""}`);
       }
     }
     if (this.items.size) {
@@ -7148,7 +7645,7 @@ ${label}` : label;
       for (const it2 of this.items.values()) {
         const what = it2.type === "raw" ? `${(it2.elements || []).length} raw elements` : it2.type === "image" ? "image" : `"${this.itemText(it2).replace(/\n/g, " / ")}"`;
         const grp = groupOf(it2.id);
-        lines.push(`- ${it2.id}: ${it2.type} ${what}${placeStr(it2.place)}${it2.anchor ? ` relative to ${it2.anchor}` : ""}${grp ? ` in group ${grp.id}` : ""}${lookStr(it2.look)}`);
+        lines.push(`- ${it2.id}: ${it2.type} ${what}${placeStr(it2.place)}${it2.anchor ? ` relative to ${it2.anchor}` : ""}${grp ? ` in group ${grp.id}` : ""}${lookStr(it2.look)}${drawingTag(it2.drawing)}`);
       }
     }
     if (this.edges.size) {
@@ -7167,7 +7664,6 @@ ${label}` : label;
       lines.push("Marks:");
       for (const m of this.marks.values()) lines.push(`- ${m.mark} on ${m.target}`);
     }
-    const L = this.layout();
     const placed = [
       ...L.components.map((c) => ({ id: c.id, x: c.x, y: c.y, w: c.w, h: c.h })),
       ...L.items.map((i) => ({ id: i.id, x: i.x, y: i.y, w: i.w, h: i.h })),
@@ -7194,6 +7690,78 @@ ${label}` : label;
       for (const u of this.userSummary) lines.push(`- ${u.desc}`);
     }
     return lines.join("\n");
+  }
+  /** Export semantic board state as plain JSON-serializable data. */
+  exportState() {
+    this.ensureMigrated();
+    return {
+      version: 1,
+      direction: this.direction,
+      root: this.root,
+      activeDrawing: this.activeDrawing,
+      drawings: [...this.drawings.values()],
+      components: [...this.components.values()],
+      edges: [...this.edges.values()],
+      groups: [...this.groups.values()],
+      notes: [...this.notes.values()],
+      items: [...this.items.values()],
+      marks: [...this.marks.values()],
+      order: [...this.order.entries()],
+      pinned: [...this.pinned.entries()],
+      files: [...this.files.values()],
+      userElements: this.userElements,
+      userSummary: this.userSummary
+    };
+  }
+  /** Replace the current board with a previously exported semantic state. */
+  importState(state) {
+    this.reset();
+    const validDirs = /* @__PURE__ */ new Set(["LR", "TB", "RL", "BT"]);
+    this.direction = validDirs.has(state.direction) ? state.direction : "LR";
+    this.root = typeof state.root === "string" ? state.root : null;
+    if (Array.isArray(state.drawings) && state.drawings.length > 0) {
+      for (const d of state.drawings) {
+        if (!d?.id) continue;
+        this.drawings.set(d.id, {
+          id: d.id,
+          title: d.title || d.id,
+          direction: validDirs.has(d.direction) ? d.direction : "LR",
+          root: typeof d.root === "string" ? d.root : null,
+          explicit: Boolean(d.explicit),
+          createdAt: typeof d.createdAt === "number" ? d.createdAt : Date.now(),
+          lastAdded: typeof d.lastAdded === "string" ? d.lastAdded : null
+        });
+      }
+      this.activeDrawing = typeof state.activeDrawing === "string" && this.drawings.has(state.activeDrawing) ? state.activeDrawing : [...this.drawings.keys()][0] || "main";
+      const activeD = this.drawings.get(this.activeDrawing);
+      if (activeD) {
+        this.direction = activeD.direction;
+        this.root = activeD.root;
+      }
+    }
+    for (const c of state.components || []) if (c?.id) this.components.set(c.id, c);
+    for (const e of state.edges || []) if (e?.id) this.edges.set(e.id, e);
+    for (const g of state.groups || []) if (g?.id) this.groups.set(g.id, g);
+    for (const n of state.notes || []) if (n?.id) this.notes.set(n.id, n);
+    for (const it2 of state.items || []) if (it2?.id) this.items.set(it2.id, it2);
+    for (const m of state.marks || []) if (m?.id) this.marks.set(m.id, m);
+    for (const pair of state.order || []) {
+      if (Array.isArray(pair) && pair[0] && (pair[1] === "front" || pair[1] === "back")) {
+        this.order.set(pair[0], pair[1]);
+      }
+    }
+    for (const pair of state.pinned || []) {
+      if (Array.isArray(pair) && pair[0] && pair[1] && Number.isFinite(pair[1].x) && Number.isFinite(pair[1].y)) {
+        this.pinned.set(pair[0], { x: pair[1].x, y: pair[1].y });
+      }
+    }
+    for (const f of state.files || []) if (f?.id) this.files.set(f.id, f);
+    this.userElements = Array.isArray(state.userElements) ? state.userElements : [];
+    this.userSummary = Array.isArray(state.userSummary) ? state.userSummary : [];
+    this.ensureMigrated(typeof state.title === "string" && state.title && state.title !== "Whiteboard" ? state.title : "Overview");
+    this.highlights.clear();
+    this.lastLayout = null;
+    this.rev = 1;
   }
 };
 
@@ -7584,6 +8152,7 @@ var Hub = class {
   getSnapshot;
   getMetrics;
   onApiMetric;
+  onClientChange;
   log;
   clients;
   pending;
@@ -7603,12 +8172,13 @@ var Hub = class {
   _retryingRelay;
   wss;
   server;
-  constructor({ webRoot: webRoot2, onMessage, getSnapshot, getMetrics, onApiMetric, log: log2 }) {
+  constructor({ webRoot: webRoot2, onMessage, getSnapshot, getMetrics, onApiMetric, onClientChange, log: log2 }) {
     this.webRoot = webRoot2;
     this.onMessage = onMessage;
     this.getSnapshot = getSnapshot;
     this.getMetrics = getMetrics;
     this.onApiMetric = onApiMetric;
+    this.onClientChange = onClientChange;
     this.log = log2;
     this.clients = /* @__PURE__ */ new Set();
     this.pending = /* @__PURE__ */ new Map();
@@ -7657,6 +8227,20 @@ var Hub = class {
     this.wss = null;
     this.server = null;
     this.port = null;
+  }
+  closeAll() {
+    this.closing = true;
+    if (this._relayReconnectTimer) {
+      clearTimeout(this._relayReconnectTimer);
+      this._relayReconnectTimer = null;
+    }
+    try {
+      this.relayWs?.close();
+    } catch {
+    }
+    this.relayWs = null;
+    this.remoteClientCount = 0;
+    this.closeLocal();
   }
   async start({ retryRelay = false } = {}) {
     if (!this.starting) {
@@ -7789,6 +8373,7 @@ var Hub = class {
               payload: { type: "snapshot", ...this.getSnapshot() }
             }));
           }
+          if (!this.closing) this.onClientChange?.(this.remoteClientCount);
           return;
         }
         if (msg.type === "relay:client_left") {
@@ -7800,6 +8385,7 @@ var Hub = class {
               entry.done({ seq, dropped: true });
             }
           }
+          if (!this.closing) this.onClientChange?.(this.remoteClientCount);
           return;
         }
         if (msg.type === "relay:from_client") {
@@ -7829,6 +8415,10 @@ var Hub = class {
         if (!settled) {
           fail(new Error(`closed (${code})`));
           return;
+        }
+        if (code === 4404 && this.remoteClientCount > 0) {
+          this.remoteClientCount = 0;
+          if (!this.closing) this.onClientChange?.(0);
         }
         if (!this.closing && this.mode === "relay" && code !== 4e3 && code !== 4404) {
           this._scheduleRelayReconnect(baseUrl);
@@ -7981,6 +8571,7 @@ var Hub = class {
     this.clients.add(ws);
     this.log(`page connected (${this.clients.size})`);
     ws.send(JSON.stringify({ type: "snapshot", ...this.getSnapshot() }));
+    if (!this.closing && this.mode !== "relay") this.onClientChange?.(this.clients.size);
     ws.on("message", (raw) => {
       let msg;
       try {
@@ -8007,6 +8598,7 @@ var Hub = class {
           entry.done({ seq, dropped: true });
         }
       }
+      if (!this.closing && this.mode !== "relay") this.onClientChange?.(this.clients.size);
     });
   }
   interruptPending() {
@@ -8456,6 +9048,9 @@ function install(server, S2) {
     1800,
     Math.max(5, Number(process.env.WHITEBOARD_LISTEN_TIMEOUT) || (isAntigravity ? 120 : 600))
   );
+  const rawCloseGrace = process.env.WHITEBOARD_CLOSE_GRACE_MS;
+  const parsedCloseGrace = rawCloseGrace !== void 0 && rawCloseGrace !== "" ? Number(rawCloseGrace) : NaN;
+  const closeGraceMs = Number.isFinite(parsedCloseGrace) && parsedCloseGrace >= 0 ? parsedCloseGrace : 2500;
   const singleTool = process.env.WHITEBOARD_SINGLE_TOOL === "1" || process.env.WHITEBOARD_SINGLE_TOOL !== "0" && /^antigravity$/i.test(process.env.WHITEBOARD_HOST || "");
   const tools = [];
   const defs = /* @__PURE__ */ new Map();
@@ -8469,9 +9064,139 @@ function install(server, S2) {
   S2.listening ??= false;
   S2.cutIn ??= false;
   S2.title ??= "Whiteboard";
+  S2.viewedDrawing ??= null;
+  S2.userDrawingEvents ??= [];
   S2.projectDir ??= null;
+  board.ensureMigrated(S2.title && S2.title !== "Whiteboard" ? S2.title : "Overview");
   const resolveDir = (d) => path4.resolve(d.replace(/^~(?=\/|$)/, process.env.HOME || "~"));
   const workDir = (override) => override ? resolveDir(override) : S2.projectDir || process.cwd();
+  function fallbackBoardTitle(id) {
+    const m = /^board-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-\d{2}$/.exec(id);
+    if (m) return `Board ${m[1]} ${m[2]}:${m[3]}`;
+    return id.replace(/[-_]+/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }
+  function extractPlanTitle(planPath) {
+    try {
+      const content = fs4.readFileSync(planPath, "utf8");
+      const m = /^\s*#\s+(.+)$/m.exec(content);
+      return m ? m[1].trim() : null;
+    } catch {
+      return null;
+    }
+  }
+  function extractStateTitle(statePath) {
+    try {
+      const parsed = JSON.parse(fs4.readFileSync(statePath, "utf8"));
+      if (typeof parsed?.title === "string") {
+        const t = parsed.title.trim();
+        if (t && t !== "Whiteboard") return t;
+      }
+    } catch {
+    }
+    return null;
+  }
+  function discoverRecentBoards(projectDir, limit = 5) {
+    const dir = path4.join(projectDir, "whiteboard");
+    let names;
+    try {
+      names = fs4.readdirSync(dir);
+    } catch {
+      return [];
+    }
+    const entries = [];
+    for (const file of names) {
+      if (!file.endsWith(".excalidraw")) continue;
+      const excalidrawPath = path4.join(dir, file);
+      let stat;
+      try {
+        stat = fs4.statSync(excalidrawPath);
+        if (!stat.isFile()) continue;
+      } catch {
+        continue;
+      }
+      const id = file.slice(0, -".excalidraw".length);
+      if (!id) continue;
+      const statePath = path4.join(dir, `${id}-state.json`);
+      const planPath = path4.join(dir, `${id}-plan.md`);
+      const hasState = fs4.existsSync(statePath);
+      const hasPlan = fs4.existsSync(planPath);
+      const title = (hasState ? extractStateTitle(statePath) : null) || (hasPlan ? extractPlanTitle(planPath) : null) || fallbackBoardTitle(id);
+      entries.push({
+        id,
+        title,
+        updatedAt: stat.mtimeMs,
+        hasPlan,
+        hasState,
+        excalidrawPath,
+        statePath,
+        planPath
+      });
+    }
+    entries.sort((a, b) => b.updatedAt - a.updatedAt);
+    return entries.slice(0, limit);
+  }
+  function listRecentBoards(projectDir, limit = 5) {
+    return discoverRecentBoards(projectDir, limit).map(({ id, title, updatedAt, hasPlan, hasState }) => ({
+      id,
+      title,
+      updatedAt,
+      hasPlan,
+      hasState
+    }));
+  }
+  function rewriteLegacyExcalidraw(rawElements, boardTitle) {
+    const active = rawElements.filter(
+      (el) => Boolean(el && typeof el === "object" && !el.isDeleted)
+    );
+    const idMap = /* @__PURE__ */ new Map();
+    for (const el of active) {
+      if (typeof el.id === "string" && el.id.startsWith("wb:")) {
+        idMap.set(el.id, `resumed:${el.id.slice(3)}`);
+      }
+    }
+    const mapId = (v) => typeof v === "string" && idMap.has(v) ? idMap.get(v) : v;
+    const rewritten = active.map((el) => {
+      const next = { ...el };
+      if (typeof next.id === "string") next.id = mapId(next.id);
+      if (typeof next.containerId === "string") next.containerId = mapId(next.containerId);
+      if (typeof next.frameId === "string") next.frameId = mapId(next.frameId);
+      if (Array.isArray(next.boundElements)) {
+        next.boundElements = next.boundElements.map((b) => {
+          if (b && typeof b === "object") {
+            const rec = b;
+            return { ...rec, id: mapId(rec.id) };
+          }
+          return b;
+        });
+      }
+      if (next.startBinding && typeof next.startBinding === "object") {
+        const sb = next.startBinding;
+        next.startBinding = { ...sb, elementId: mapId(sb.elementId) };
+      }
+      if (next.endBinding && typeof next.endBinding === "object") {
+        const eb = next.endBinding;
+        next.endBinding = { ...eb, elementId: mapId(eb.elementId) };
+      }
+      if (next.customData && typeof next.customData === "object") {
+        const cd = { ...next.customData };
+        delete cd.wb;
+        next.customData = Object.keys(cd).length ? cd : void 0;
+      }
+      return next;
+    });
+    const summary = [];
+    for (const el of rewritten) {
+      if (el.type === "text" && typeof el.text === "string" && el.text.trim()) {
+        const id = typeof el.id === "string" ? el.id : `text-${summary.length}`;
+        summary.push({ id, desc: `text "${el.text.trim().replace(/\s+/g, " ").slice(0, 80)}"` });
+        if (summary.length >= 25) break;
+      }
+    }
+    if (!summary.length) {
+      summary.push({ id: "resumed-board", desc: `resumed board "${boardTitle}"` });
+    }
+    return { elements: rewritten, summary };
+  }
   if (!S2.metrics) S2.metrics = new Metrics({ host: hostName, title: S2.title, projectDir: workDir() });
   else if (!(S2.metrics instanceof Metrics)) S2.metrics = Object.assign(new Metrics({ host: hostName, title: S2.title, projectDir: workDir() }), S2.metrics);
   const metrics = S2.metrics;
@@ -8485,12 +9210,25 @@ function install(server, S2) {
       w();
     }
   }
-  if (S2.hub && typeof S2.hub.closeLocal !== "function") {
+  if (S2.hub && typeof S2.hub.closeAll !== "function") {
+    S2.hub.closing = true;
+    if (S2.hub._relayReconnectTimer) {
+      clearTimeout(S2.hub._relayReconnectTimer);
+      S2.hub._relayReconnectTimer = null;
+    }
+    try {
+      S2.hub.relayWs?.close();
+    } catch {
+    }
     for (const ws of S2.hub.clients || []) {
       try {
         ws.close();
       } catch {
       }
+    }
+    try {
+      S2.hub.wss?.close();
+    } catch {
     }
     try {
       S2.hub.server?.close();
@@ -8504,18 +9242,41 @@ function install(server, S2) {
     getSnapshot: () => S2.handlers.getSnapshot(),
     getMetrics: () => S2.handlers.getMetrics(),
     onApiMetric: (ev) => S2.handlers.onApiMetric(ev),
-    onMessage: (msg) => S2.handlers.onMessage(msg)
+    onMessage: (msg) => S2.handlers.onMessage(msg),
+    onClientChange: (count) => S2.handlers.onClientChange(count)
   });
   const hub = S2.hub;
   hub.getMetrics = () => S2.handlers.getMetrics();
   hub.onApiMetric = (ev) => S2.handlers.onApiMetric(ev);
+  hub.onClientChange = (count) => S2.handlers.onClientChange(count);
+  S2.sessionActive ??= hub.connected;
+  S2.closedReason ??= null;
+  S2.closeTimer ??= null;
   const pushMetrics = () => hub.broadcast({ type: "metrics", metrics: metrics.snapshot() });
+  function clearCloseTimer() {
+    if (S2.closeTimer) {
+      clearTimeout(S2.closeTimer);
+      S2.closeTimer = null;
+    }
+  }
+  function drainStopItems() {
+    let removed = false;
+    for (let i = inbox.length - 1; i >= 0; i--) {
+      if (inbox[i].cancel || inbox[i].closed) {
+        inbox.splice(i, 1);
+        removed = true;
+      }
+    }
+    if (removed && inbox.length === 0) S2.cutIn = false;
+  }
   let currentBreakdown = null;
   const toolDetail = (name, a = {}) => {
     if (name === "say") return String(a.text || "").slice(0, 50);
     if (name === "connect") return `${String(a.from || "")}->${String(a.to || "")}`;
     if (name === "draw") return a.id ? `${String(a.type)}:${String(a.id)}` : String(a.type || "");
     if (name === "open_board") return String(a.title || (a.fresh ? "fresh" : ""));
+    if (name === "new_drawing") return String(a.title || a.id || "");
+    if (name === "switch_drawing") return String(a.id || "");
     if (name === "group") return String(a.label || a.id || "");
     if (name === "annotate") return String(a.target || "");
     if (name === "mark") return `${String(a.target || "")}:${String(a.mark || "")}`;
@@ -8524,6 +9285,8 @@ function install(server, S2) {
     return String(a.id || a.target || "");
   };
   const DRAW_TOOLS2 = /* @__PURE__ */ new Set([
+    "new_drawing",
+    "switch_drawing",
     "add_component",
     "draw",
     "draw_raw",
@@ -8541,8 +9304,12 @@ function install(server, S2) {
   ]);
   function reg(name, config, handler) {
     const timedHandler = async (args) => {
-      if (DRAW_TOOLS2.has(name) && consumeCancel()) {
-        return text(CANCELLED_MSG);
+      if (DRAW_TOOLS2.has(name)) {
+        const stop = consumeStop();
+        if (stop) return text(stopMessage(stop));
+        if (!hub.connected && (S2.closedReason === "closed" || S2.closedReason === "cancel")) {
+          return text(stopMessage(S2.closedReason));
+        }
       }
       if (DRAW_TOOLS2.has(name) && (S2.cutIn || inbox.length > 0)) {
         return text("Stopped: the user cut in and is talking over you. Stop drawing and call listen() now to hear their correction.");
@@ -8568,6 +9335,7 @@ function install(server, S2) {
       title: S2.title,
       host: hostName,
       hostProduct,
+      recentBoards: listRecentBoards(workDir(), 5),
       metrics: metrics.snapshot()
     }),
     getMetrics: () => metrics.snapshot(),
@@ -8599,6 +9367,9 @@ function install(server, S2) {
         pushMetrics();
         pushInbox({ text: "(pressed Finish & send plan)", source: "button", finish: true });
       } else if (msg.type === "cancel") {
+        clearCloseTimer();
+        S2.sessionActive = false;
+        S2.closedReason = "cancel";
         const entry = { who: "user", text: "(cancelled whiteboard)", at: Date.now() };
         transcript.push(entry);
         hub.broadcast({ type: "transcript", entry });
@@ -8609,6 +9380,78 @@ function install(server, S2) {
         hub.interruptPending();
         hub.broadcast({ type: "cancelled" });
         setTimeout(focusHost, 400);
+      } else if (msg.type === "resume_board" && typeof msg.id === "string") {
+        const entry = discoverRecentBoards(workDir(), 20).find((b) => b.id === msg.id);
+        if (!entry) return;
+        if (!S2.listening) {
+          S2.cutIn = true;
+          hub.interruptPending();
+        }
+        let restoredSemantic = false;
+        if (entry.hasState) {
+          try {
+            const parsed = JSON.parse(fs4.readFileSync(entry.statePath, "utf8"));
+            if (parsed && parsed.version === 1) {
+              board.importState(parsed);
+              restoredSemantic = true;
+            }
+          } catch (err) {
+            log(`failed to restore state ${entry.statePath}:`, err instanceof Error ? err.message : String(err));
+          }
+        }
+        if (!restoredSemantic) {
+          board.reset();
+          try {
+            const scene = JSON.parse(fs4.readFileSync(entry.excalidrawPath, "utf8"));
+            const rawEls = Array.isArray(scene?.elements) ? scene.elements : [];
+            const legacy = rewriteLegacyExcalidraw(rawEls, entry.title);
+            board.userElements = legacy.elements;
+            board.userSummary = legacy.summary;
+          } catch (err) {
+            log(`failed to load legacy board ${entry.excalidrawPath}:`, err instanceof Error ? err.message : String(err));
+          }
+        }
+        S2.lastSeenUser = new Map(board.userSummary.map((u) => [u.id, u.desc]));
+        S2.viewedDrawing = null;
+        S2.userDrawingEvents = [];
+        S2.title = entry.title;
+        metrics.title = S2.title;
+        hub.broadcast({ type: "title", title: S2.title });
+        hub.broadcast({ type: "snapshot", ...S2.handlers.getSnapshot() });
+        let planExcerpt = "";
+        if (entry.hasPlan) {
+          try {
+            const rawPlan = fs4.readFileSync(entry.planPath, "utf8").trim();
+            planExcerpt = rawPlan.length > 2500 ? `${rawPlan.slice(0, 2500)}
+\u2026(truncated)` : rawPlan;
+          } catch {
+          }
+        }
+        const label = `Resumed "${entry.title}"`;
+        const tEntry = { who: "user", text: label, at: Date.now() };
+        transcript.push(tEntry);
+        hub.broadcast({ type: "transcript", entry: tEntry });
+        metrics.onUserMessage({ text: label, source: "button" });
+        pushMetrics();
+        const promptLines = [
+          `The user clicked Resume for the saved board "${entry.title}" (${path4.relative(workDir(), entry.excalidrawPath)}${entry.hasPlan ? `, plan: ${path4.relative(workDir(), entry.planPath)}` : ""}).`,
+          restoredSemantic ? `Full editable board state was restored:
+${board.summary()}` : `Legacy Excalidraw elements were loaded onto the canvas for the user to see and edit.`,
+          ...planExcerpt ? [`Saved plan excerpt:
+${planExcerpt}`] : [],
+          "Do NOT call open_board(fresh: true) or clear the board \u2014 it is already loaded on screen. Briefly welcome the user back to this board and ask what they would like to revise or explore next."
+        ];
+        pushInbox({ text: promptLines.join("\n\n"), source: "button" });
+      } else if (msg.type === "focus_drawing" && typeof msg.id === "string") {
+        S2.viewedDrawing = msg.id === "all" ? null : msg.id;
+      } else if (msg.type === "create_drawing" && typeof msg.title === "string") {
+        const defaultMainTitle = S2.title && S2.title !== "Whiteboard" ? S2.title : "Overview";
+        const created = board.newDrawing({ title: msg.title }, defaultMainTitle);
+        S2.viewedDrawing = created.id;
+        S2.userDrawingEvents?.push(`User created a new side-by-side drawing "${created.title}" (id: ${created.id}) and switched to it.`);
+        const layout = board.layout();
+        hub.broadcast({ type: "step", seq: 0, layout });
+        hub.broadcast({ type: "focus_drawing", id: created.id });
       } else if (msg.type === "metric" && msg.kind === "speech_done") {
         metrics.onSpeechDone(msg);
         pushMetrics();
@@ -8616,9 +9459,35 @@ function install(server, S2) {
         board.userElements = Array.isArray(msg.elements) ? msg.elements : [];
         board.userSummary = Array.isArray(msg.summary) ? msg.summary : [];
         for (const m of msg.moved || []) {
-          if (board.components.has(m.id) || board.items.has(m.id)) board.pinned.set(m.id, { x: Math.round(m.x), y: Math.round(m.y) });
+          board.pin(m.id, m.x, m.y);
         }
       }
+    },
+    onClientChange(count) {
+      if (count > 0) {
+        clearCloseTimer();
+        S2.sessionActive = true;
+        S2.closedReason = null;
+        drainStopItems();
+        return;
+      }
+      if (!S2.sessionActive) return;
+      clearCloseTimer();
+      const fire = () => {
+        S2.closeTimer = null;
+        if (hub.connected || !S2.sessionActive) return;
+        S2.sessionActive = false;
+        S2.closedReason = "closed";
+        const entry = { who: "user", text: "(closed whiteboard)", at: Date.now() };
+        transcript.push(entry);
+        metrics.onUserMessage({ text: "(closed whiteboard)", source: "tab" });
+        pushMetrics();
+        S2.cutIn = true;
+        pushInbox({ text: "(closed whiteboard)", source: "tab", closed: true });
+        hub.interruptPending();
+      };
+      if (closeGraceMs === 0) fire();
+      else S2.closeTimer = setTimeout(fire, closeGraceMs);
     }
   };
   function focusHost() {
@@ -8663,11 +9532,22 @@ function install(server, S2) {
   }
   const CUT_IN = " The user has started talking over you, so stop here and call listen() now to hear them.";
   const CANCELLED_MSG = "The user cancelled the whiteboard session and returned to the chat without saving a plan. Do not call say(), finish_plan(), or listen(). Stop using whiteboard tools and respond briefly in the chat to continue normally.";
-  function consumeCancel() {
-    if (!inbox.some((m) => m.cancel)) return false;
-    inbox.length = 0;
-    S2.cutIn = false;
-    return true;
+  const CLOSED_MSG = "The user closed the whiteboard tab, so the whiteboard session has ended without saving a plan. Do not call say(), finish_plan(), listen(), or open_board() again unless the user asks. Stop using whiteboard tools and reply briefly in the chat to continue normally.";
+  function consumeStop() {
+    if (inbox.some((m) => m.cancel)) {
+      inbox.length = 0;
+      S2.cutIn = false;
+      return "cancel";
+    }
+    if (inbox.some((m) => m.closed)) {
+      inbox.length = 0;
+      S2.cutIn = false;
+      return "closed";
+    }
+    return null;
+  }
+  function stopMessage(kind) {
+    return kind === "cancel" ? CANCELLED_MSG : CLOSED_MSG;
   }
   async function drawStep(note, computeMs = 0) {
     await hub.start();
@@ -8683,7 +9563,8 @@ function install(server, S2) {
       pageAckMs,
       ...res.timing || {}
     };
-    if (consumeCancel()) return text(CANCELLED_MSG);
+    const stop = consumeStop();
+    if (stop) return text(stopMessage(stop));
     return text(`${note}${noPageHint(res)}${res.interrupted || S2.cutIn ? CUT_IN : ""}`);
   }
   function guard(fn2) {
@@ -8714,7 +9595,7 @@ function install(server, S2) {
     text_color: color.optional(),
     start_arrowhead: z.enum(["none", "arrow", "bar", "dot", "circle", "circle_outline", "triangle", "triangle_outline", "diamond", "diamond_outline", "crowfoot_one", "crowfoot_many", "crowfoot_one_or_many"]).optional(),
     end_arrowhead: z.enum(["none", "arrow", "bar", "dot", "circle", "circle_outline", "triangle", "triangle_outline", "diamond", "diamond_outline", "crowfoot_one", "crowfoot_many", "crowfoot_one_or_many"]).optional(),
-    link: z.string().optional().describe("A URL to attach to the element"),
+    link: z.string().optional().describe("A URL or internal drawing link like '#drawing:<drawing_id>' to navigate to another drawing when clicked"),
     locked: z.boolean().optional()
   }).optional().describe("Style, like the editor's properties panel. Only set what you want to change.");
   const place = z.object({
@@ -8800,6 +9681,9 @@ function install(server, S2) {
       }
     },
     guard(async ({ title: newTitle, fresh, project_dir }) => {
+      clearCloseTimer();
+      S2.closedReason = null;
+      drainStopItems();
       const url = await hub.start({ retryRelay: Boolean(fresh) || !hub.connected });
       if (project_dir && project_dir.trim()) {
         S2.projectDir = resolveDir(project_dir.trim());
@@ -8811,18 +9695,31 @@ function install(server, S2) {
         inbox.length = 0;
         S2.cutIn = false;
         S2.lastSeenUser = /* @__PURE__ */ new Map();
-        metrics.reset({ title: newTitle || "Whiteboard", host: hostName, projectDir: workDir() });
-        hub.broadcast({ type: "snapshot", layout: board.layout(), userElements: [], transcript, listening: Boolean(S2.listening), host: hostName, hostProduct, metrics: metrics.snapshot() });
-      }
-      if (newTitle) {
+        S2.viewedDrawing = null;
+        S2.userDrawingEvents = [];
+        S2.title = newTitle || "Whiteboard";
+        board.defaultDrawingTitle = S2.title !== "Whiteboard" ? S2.title : "Overview";
+        metrics.reset({ title: S2.title, host: hostName, projectDir: workDir() });
+        hub.broadcast({ type: "snapshot", ...S2.handlers.getSnapshot() });
+      } else if (newTitle) {
         S2.title = newTitle;
+        board.defaultDrawingTitle = newTitle;
         metrics.title = S2.title;
+        if (board.drawings.size === 1 && board.drawings.has("main")) {
+          const main = board.drawings.get("main");
+          if (!main.explicit && main.title === "Overview") main.title = newTitle;
+        }
         hub.broadcast({ type: "title", title: S2.title });
       }
       const opened = hub.connected ? "already open" : url && openBrowser(url) ? "opening in the browser" : "could not open a browser";
       for (let i = 0; i < 40 && !hub.connected; i++) await new Promise((r) => setTimeout(r, 250));
+      if (hub.connected) S2.sessionActive = true;
+      else if (fresh) S2.sessionActive = false;
+      const recent = listRecentBoards(workDir(), 3);
+      const recentHint = recent.length ? `
+Recent saved boards in whiteboard/: ${recent.map((b) => `"${b.title}"`).join(", ")} (the user can also click Resume on the board).` : "";
       return text(
-        `Whiteboard at ${url} (${opened}; ${hub.connected ? "page connected" : "page not connected yet"}).
+        `Whiteboard at ${url} (${opened}; ${hub.connected ? "page connected" : "page not connected yet"}).${recentHint}
 Tell the user the URL in case the tab did not open. Then greet them with say() and call listen().`
       );
     })
@@ -8835,14 +9732,25 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
     },
     guard(async ({ text: t }) => {
       await hub.start();
-      if (consumeCancel()) return text(CANCELLED_MSG);
+      const preStop = consumeStop();
+      if (preStop) return text(stopMessage(preStop));
+      if (!hub.connected && (S2.closedReason === "closed" || S2.closedReason === "cancel")) {
+        return text(stopMessage(S2.closedReason));
+      }
       if (S2.cutIn || inbox.length > 0) return text("Not said: the user cut in and is talking over you. Call listen() now to hear them.");
-      const entry = { who: "claude", text: t, at: Date.now() };
+      const activeD = board.drawings.get(board.activeDrawing);
+      const entry = {
+        who: "claude",
+        text: t,
+        at: Date.now(),
+        ...activeD && board.drawings.size > 0 ? { drawingId: activeD.id, drawingTitle: activeD.title } : {}
+      };
       transcript.push(entry);
       const ackT0 = Date.now();
       const res = await hub.request({ type: "say", entry }, 6e4);
       currentBreakdown = { pageAckMs: Date.now() - ackT0, ...res.timing || {} };
-      if (consumeCancel()) return text(CANCELLED_MSG);
+      const postStop = consumeStop();
+      if (postStop) return text(stopMessage(postStop));
       if (res.interrupted || S2.cutIn) return text("The user cut in while you were talking. Call listen() now to hear them.");
       if (inbox.length) return text(`Said.${noPageHint(res)} The user has sent a message meanwhile; call listen() to read it.`);
       return text(`Saying it.${noPageHint(res)}`);
@@ -8851,13 +9759,21 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
   reg(
     "listen",
     {
-      description: "Wait for the user's next message (spoken with push-to-talk or typed in the board's chat box), and get any changes they drew on the board since the last listen(). Spoken messages come from speech-to-text, so read past small transcription errors. Blocks until they send something. Call it whenever it is the user's turn.",
+      description: "Wait for the user's next message (spoken with push-to-talk or typed in the board's chat box), and get any changes they drew on the board since the last listen(). Spoken messages come from speech-to-text, so read past small transcription errors. Blocks until they send something. Returns immediately if the user cancels or closes the whiteboard tab. Call it whenever it is the user's turn.",
       inputSchema: {
         timeout_seconds: z.number().int().min(5).max(1800).optional().describe("Give up waiting after this long (default 600, or 120 in Antigravity)")
       }
     },
     guard(async ({ timeout_seconds = defaultListenTimeout }) => {
       await hub.start();
+      const immediateStop = consumeStop();
+      if (immediateStop) {
+        metrics.onListenReturned({ waitedMs: 0, coalesceMs: 0, hadUserMsg: true });
+        return text(stopMessage(immediateStop));
+      }
+      if (!hub.connected && inbox.length === 0 && (S2.closedReason === "closed" || S2.closedReason === "cancel")) {
+        return text(stopMessage(S2.closedReason));
+      }
       const hadPending = inbox.length > 0;
       let waitedMs = 0;
       if (!hadPending) {
@@ -8880,9 +9796,9 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
         S2.listening = false;
         hub.broadcast({ type: "listening", on: false });
       }
-      const hasCancel = inbox.some((m) => m.cancel);
+      const hasStop = inbox.some((m) => m.cancel || m.closed);
       const coalesceT0 = Date.now();
-      if (!hasCancel) await new Promise((r) => setTimeout(r, hadPending ? 150 : 400));
+      if (!hasStop) await new Promise((r) => setTimeout(r, hadPending ? 150 : 400));
       const coalesceMs = Date.now() - coalesceT0;
       S2.cutIn = false;
       const parts = [];
@@ -8890,6 +9806,10 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
       if (msgs.some((m) => m.cancel)) {
         metrics.onListenReturned({ waitedMs, coalesceMs, hadUserMsg: true });
         return text(CANCELLED_MSG);
+      }
+      if (msgs.some((m) => m.closed)) {
+        metrics.onListenReturned({ waitedMs, coalesceMs, hadUserMsg: true });
+        return text(CLOSED_MSG);
       }
       if (msgs.length > 0) hub.broadcast({ type: "turn_started" });
       metrics.onListenReturned({ waitedMs, coalesceMs, hadUserMsg: msgs.length > 0 });
@@ -8908,8 +9828,53 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
       const boardChanges = [...added, ...changed, ...removed];
       if (boardChanges.length) parts.push(`User's board changes:
 - ${boardChanges.join("\n- ")}`);
+      if (S2.userDrawingEvents?.length) {
+        const events = S2.userDrawingEvents.splice(0);
+        parts.push(`Drawing workspace changes:
+- ${events.join("\n- ")}`);
+      }
       if (!parts.length) return text("No reply yet. The user may be thinking or away; call listen() again to keep waiting.");
       return text(parts.join("\n\n"));
+    })
+  );
+  reg(
+    "new_drawing",
+    {
+      description: "Create a new independent side-by-side drawing on the whiteboard (with its own title, layout direction, and coordinate space), switch to it, and optionally attach a clickable navigation link from an existing element.",
+      inputSchema: {
+        title: z.string().describe("Short title for the new drawing (e.g. 'Auth flow' or 'Data model')"),
+        id: z.string().optional().describe("Optional short stable id (defaults to a slug of title)"),
+        direction: z.enum(["LR", "TB", "RL", "BT"]).optional().describe("Layout direction for this drawing (default LR)"),
+        link_from: z.string().optional().describe("Optional id of an existing element to attach a clickable '#drawing:<id>' jump link onto")
+      }
+    },
+    guard(async (args) => {
+      const defaultMainTitle = S2.title && S2.title !== "Whiteboard" ? S2.title : "Overview";
+      const res = board.newDrawing(args, defaultMainTitle);
+      S2.viewedDrawing = res.id;
+      const stepRes = await drawStep(
+        `Created side-by-side drawing "${res.title}" (id: ${res.id})${res.linkedFrom ? ` and linked from ${res.linkedFrom}` : ""}.`
+      );
+      hub.broadcast({ type: "focus_drawing", id: res.id });
+      return stepRes;
+    })
+  );
+  reg(
+    "switch_drawing",
+    {
+      description: "Switch the active drawing to an existing side-by-side drawing, optionally renaming it or panning the view to it.",
+      inputSchema: {
+        id: z.string().describe("Id or title of the drawing to switch to"),
+        title: z.string().optional().describe("Optional new title for that drawing"),
+        focus: z.boolean().optional().describe("Pan/zoom the user's view to this drawing (default true)")
+      }
+    },
+    guard(async ({ id, title, focus = true }) => {
+      const res = board.switchDrawing({ id, title });
+      if (focus) S2.viewedDrawing = res.id;
+      const stepRes = await drawStep(`Switched to drawing "${res.title}" (${res.id}).`);
+      if (focus) hub.broadcast({ type: "focus_drawing", id: res.id });
+      return stepRes;
     })
   );
   reg(
@@ -8926,12 +9891,14 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
         ),
         icon: z.string().optional().describe(`A small picture above the label: a name (${Object.keys(ICONS).slice(0, 24).join(", ")}, ...) or any emoji`),
         place: place.describe("Pin this box at a spot relative to another thing instead of letting the layout choose"),
-        look
+        look,
+        drawing: z.string().optional().describe("Optional drawing id (defaults to the active drawing)")
       }
     },
     guard(async (args) => {
-      const { id, existed } = board.addComponent(args);
-      return drawStep(`${existed ? "Updated" : "Drew"} ${id}.`);
+      const { id, existed, renamedFrom } = board.addComponent(args);
+      const renameHint = renamedFrom ? ` (scoped from "${renamedFrom}" to avoid colliding with another drawing)` : "";
+      return drawStep(`${existed ? "Updated" : "Drew"} ${id}${renameHint}.`);
     })
   );
   reg(
@@ -8950,13 +9917,15 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
         height: z.number().optional(),
         src: z.string().optional().describe("For image: a local file path, an http(s) URL or a data: URL"),
         place,
-        look
+        look,
+        drawing: z.string().optional().describe("Optional drawing id (defaults to the active drawing or anchor's drawing)")
       }
     },
     guard(async (args) => {
       const file = args.type === "image" && args.src ? await loadImage(args.src) : null;
-      const { id, existed } = board.drawItem(args, () => file);
-      return drawStep(`${existed ? "Redrew" : "Drew"} ${args.type} ${id}.`);
+      const { id, existed, renamedFrom } = board.drawItem(args, () => file);
+      const renameHint = renamedFrom ? ` (scoped from "${renamedFrom}" to avoid colliding with another drawing)` : "";
+      return drawStep(`${existed ? "Redrew" : "Drew"} ${args.type} ${id}${renameHint}.`);
     })
   );
   reg(
@@ -8966,7 +9935,8 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
       inputSchema: {
         id: z.string().optional(),
         elements: z.array(z.record(z.string(), z.any())).min(1),
-        relative_to: z.string().optional()
+        relative_to: z.string().optional(),
+        drawing: z.string().optional().describe("Optional drawing id (defaults to the active drawing or anchor's drawing)")
       }
     },
     guard(async (args) => {
@@ -9114,11 +10084,12 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
   reg(
     "set_direction",
     {
-      description: "Re-lay out the whole drawing. direction: LR (left to right, default), TB (top to bottom), RL or BT. Give root to draw it as a tree: that box on top (for TB) and everything else hanging below it level by level, evenly spaced, whichever way the arrows point. Pass root: '' to go back to a flow. Use reset_positions when the user asks to redraw or tidy up, so boxes you or they moved by hand rejoin the layout.",
+      description: "Re-lay out the active (or specified) drawing. direction: LR (left to right, default), TB (top to bottom), RL or BT. Give root to draw it as a tree: that box on top (for TB) and everything else hanging below it level by level, evenly spaced, whichever way the arrows point. Pass root: '' to go back to a flow. Use reset_positions when the user asks to redraw or tidy up, so boxes you or they moved by hand rejoin the layout.",
       inputSchema: {
         direction: z.enum(["LR", "TB", "RL", "BT"]).optional(),
         root: z.string().optional().describe("Id of the box at the top of the tree; '' to stop drawing it as a tree"),
-        reset_positions: z.boolean().optional().describe("Forget manual placements and drags so the layout places everything afresh")
+        reset_positions: z.boolean().optional().describe("Forget manual placements and drags so the layout places everything afresh"),
+        drawing: z.string().optional().describe("Optional drawing id (defaults to the active drawing)")
       }
     },
     guard(async (args) => {
@@ -9126,28 +10097,36 @@ Tell the user the URL in case the tab did not open. Then greet them with say() a
       const mode = board.root ? `a ${board.direction} tree from ${board.root}` : board.direction;
       return drawStep(`Layout is now ${mode}.
 
-${board.summary()}`);
+${board.summary(S2.viewedDrawing)}`);
     })
   );
   reg(
     "read_board",
     {
-      description: "Get a text summary of everything on the board, with where each thing actually sits in the picture, including what the user drew themselves. Check it before describing the layout to the user.",
+      description: "Get a text summary of everything on the board (including all side-by-side drawings), with where each thing actually sits in the picture, including what the user drew themselves. Check it before describing the layout to the user.",
       inputSchema: {}
     },
-    guard(async () => text(board.summary()))
+    guard(async () => text(board.summary(S2.viewedDrawing)))
   );
   reg(
     "clear_board",
     {
-      description: "Wipe the assistant's drawing from the board (the user's own drawing stays). Only do this if the user asks.",
-      inputSchema: {}
+      description: "Wipe the assistant's drawing from the board (or only a specific drawing if 'drawing' is given). The user's own drawing stays. Only do this if the user asks.",
+      inputSchema: {
+        drawing: z.string().optional().describe("Optional drawing id to clear (omit to clear the entire board)")
+      }
     },
-    guard(async () => {
+    guard(async ({ drawing }) => {
+      if (drawing) {
+        const d = board.ensureDrawing(drawing);
+        board.clearDrawing(d.id);
+        return drawStep(`Cleared drawing "${d.title}" (${d.id}).`);
+      }
       const keepUser = { elements: board.userElements, summary: board.userSummary };
       board.reset();
       board.userElements = keepUser.elements;
       board.userSummary = keepUser.summary;
+      S2.viewedDrawing = null;
       return drawStep("Board cleared.");
     })
   );
@@ -9160,9 +10139,11 @@ ${board.summary()}`);
     fs4.mkdirSync(path4.dirname(base), { recursive: true });
     const files = {
       excalidraw: `${base}.excalidraw`,
-      transcript: `${base}-transcript.md`
+      transcript: `${base}-transcript.md`,
+      state: `${base}-state.json`
     };
     fs4.writeFileSync(files.excalidraw, JSON.stringify(res.scene, null, 2));
+    fs4.writeFileSync(files.state, JSON.stringify({ ...board.exportState(), title: S2.title }, null, 2));
     if (res.png) {
       files.png = `${base}.png`;
       fs4.writeFileSync(files.png, Buffer.from(res.png, "base64"));
@@ -9231,6 +10212,9 @@ ${board.summary()}`);
     },
     guard(async ({ plan, project_dir }) => {
       const files = await saveBoard(void 0, plan, project_dir);
+      clearCloseTimer();
+      S2.sessionActive = false;
+      S2.closedReason = "finished";
       hub.broadcast({ type: "plan", plan, files });
       setTimeout(focusHost, 1500);
       return text(
@@ -9254,7 +10238,7 @@ ${board.summary()}`
       server.registerTool(
         "whiteboard",
         {
-          description: "Shared Excalidraw whiteboard tool. Pass action and optional params object.\nActions and params:\n- open_board: { title?, fresh?, project_dir? }\n- say: { text }\n- listen: { timeout_seconds? }\n- add_component: { id, label, kind?, near?, importance?, icon?, place?, look? } (kinds: service, database, queue, cache, client, storage, external, generic, decision; importance: core|normal|detail)\n- draw: { type, id?, text?, title?, items?, icon?, points?, width?, height?, src?, place?, look? } (types: text, list, sticky, rectangle, ellipse, diamond, icon, line, arrow, freedraw, image)\n- draw_raw: { elements, id?, relative_to? }\n- connect: { from, to, label?, style?, look? } (style: solid|dashed)\n- group: { label, members, id?, look? }\n- annotate: { target, text, side? }\n- update: { id, label?, text?, title?, items?, kind?, importance?, icon? }\n- style: { ids, look?, layer? }\n- move: { id, relative_to, side?, align?, gap? }\n- mark: { target, mark, color? } (circle|strike|cross|underline|check|star|question|clear)\n- remove: { id }\n- highlight: { ids }\n- set_direction: { direction?, root?, reset_positions? } (LR|TB|RL|BT)\n- read_board: {}\n- clear_board: {}\n- save_board: { path?, project_dir? }\n- finish_plan: { plan, project_dir? }\n- get_metrics: {}",
+          description: "Shared Excalidraw whiteboard tool. Pass action and optional params object.\nActions and params:\n- open_board: { title?, fresh?, project_dir? }\n- new_drawing: { title, id?, direction?, link_from? }\n- switch_drawing: { id, title?, focus? }\n- say: { text }\n- listen: { timeout_seconds? }\n- add_component: { id, label, kind?, near?, importance?, icon?, place?, look?, drawing? } (kinds: service, database, queue, cache, client, storage, external, generic, decision; importance: core|normal|detail)\n- draw: { type, id?, text?, title?, items?, icon?, points?, width?, height?, src?, place?, look?, drawing? } (types: text, list, sticky, rectangle, ellipse, diamond, icon, line, arrow, freedraw, image)\n- draw_raw: { elements, id?, relative_to?, drawing? }\n- connect: { from, to, label?, style?, look? } (style: solid|dashed)\n- group: { label, members, id?, look? }\n- annotate: { target, text, side? }\n- update: { id, label?, text?, title?, items?, kind?, importance?, icon? }\n- style: { ids, look?, layer? }\n- move: { id, relative_to, side?, align?, gap? }\n- mark: { target, mark, color? } (circle|strike|cross|underline|check|star|question|clear)\n- remove: { id }\n- highlight: { ids }\n- set_direction: { direction?, root?, reset_positions?, drawing? } (LR|TB|RL|BT)\n- read_board: {}\n- clear_board: { drawing? }\n- save_board: { path?, project_dir? }\n- finish_plan: { plan, project_dir? }\n- get_metrics: {}",
           inputSchema: {
             action: z.enum(actionNames).describe("Whiteboard action to perform"),
             params: z.record(z.string(), z.any()).optional().describe("Parameters for the action (omit or {} if none)")

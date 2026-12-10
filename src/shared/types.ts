@@ -113,6 +113,7 @@ export interface LayoutComponent {
   icon: string;
   look: Look;
   place?: NormalizedPlace;
+  drawing?: string;
   x: number;
   y: number;
   w: number;
@@ -141,6 +142,7 @@ export interface LayoutGroup {
   label: string;
   members: string[];
   look: Look;
+  drawing?: string;
   x: number;
   y: number;
   w: number;
@@ -154,6 +156,7 @@ export interface LayoutNote {
   text: string;
   place?: NormalizedPlace;
   look?: Look;
+  drawing?: string;
   x: number;
   y: number;
   w: number;
@@ -173,6 +176,7 @@ export interface LayoutItem {
   place?: NormalizedPlace;
   near?: string;
   look?: Look;
+  drawing?: string;
   fileId?: string;
   aspect?: number;
   elements?: Record<string, unknown>[];
@@ -203,10 +207,27 @@ export interface LayoutFile {
   aspect?: number;
 }
 
+export interface LayoutDrawing {
+  id: string;
+  title: string;
+  direction: Direction;
+  root: string | null;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  elementCount: number;
+  active: boolean;
+  explicit: boolean;
+  linkedTo?: string[];
+}
+
 export interface BoardLayout {
   rev: number;
   direction: Direction;
   root: string | null;
+  activeDrawing: string;
+  drawings: LayoutDrawing[];
   components: LayoutComponent[];
   edges: LayoutEdge[];
   groups: LayoutGroup[];
@@ -232,6 +253,8 @@ export interface TranscriptEntry {
   who: "user" | "claude";
   text: string;
   at: number;
+  drawingId?: string;
+  drawingTitle?: string;
 }
 
 export interface SavedFiles {
@@ -239,7 +262,16 @@ export interface SavedFiles {
   png?: string;
   transcript: string;
   plan?: string;
+  state?: string;
   metrics?: string;
+}
+
+export interface RecentBoard {
+  id: string;
+  title: string;
+  updatedAt: number;
+  hasPlan: boolean;
+  hasState: boolean;
 }
 
 export interface ClientTiming {
@@ -363,6 +395,7 @@ export interface BoardSnapshot {
   title?: string;
   host?: string;
   hostProduct?: string;
+  recentBoards?: RecentBoard[];
   metrics?: MetricsSnapshot;
 }
 
@@ -378,6 +411,7 @@ export type ServerToClientMessage =
   | { type: "plan"; plan: string; files: SavedFiles }
   | { type: "cancelled" }
   | { type: "title"; title: string }
+  | { type: "focus_drawing"; id: string }
   | { type: "export"; seq: number };
 
 export interface AckMessage {
@@ -396,6 +430,9 @@ export type ClientToServerMessage =
   | { type: "interrupt" }
   | { type: "finish" }
   | { type: "cancel" }
+  | { type: "resume_board"; id: string }
+  | { type: "focus_drawing"; id: string }
+  | { type: "create_drawing"; title: string }
   | { type: "metric"; kind: "speech_done"; textLen: number; ms: number; interrupted: boolean }
   | { type: "user_board"; elements: unknown[]; summary: UserBoardSummaryEntry[]; moved: MovedItem[] };
 

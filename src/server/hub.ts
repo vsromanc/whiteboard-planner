@@ -50,6 +50,7 @@ export interface HubOptions {
   getSnapshot: () => BoardSnapshot;
   getMetrics?: () => MetricsSnapshot;
   onApiMetric?: (ev: ApiMetricEvent) => void;
+  onClientChange?: (count: number) => void;
   log: (...args: unknown[]) => void;
 }
 
@@ -59,6 +60,7 @@ export class Hub {
   getSnapshot: () => BoardSnapshot;
   getMetrics?: () => MetricsSnapshot;
   onApiMetric?: (ev: ApiMetricEvent) => void;
+  onClientChange?: (count: number) => void;
   log: (...args: unknown[]) => void;
   clients: Set<WebSocket>;
   pending: Map<number, PendingEntry>;
@@ -79,12 +81,13 @@ export class Hub {
   wss: WebSocketServer | null;
   server: http.Server | null;
 
-  constructor({ webRoot, onMessage, getSnapshot, getMetrics, onApiMetric, log }: HubOptions) {
+  constructor({ webRoot, onMessage, getSnapshot, getMetrics, onApiMetric, onClientChange, log }: HubOptions) {
     this.webRoot = webRoot;
     this.onMessage = onMessage;
     this.getSnapshot = getSnapshot;
     this.getMetrics = getMetrics;
     this.onApiMetric = onApiMetric;
+    this.onClientChange = onClientChange;
     this.log = log;
     this.clients = new Set();
     this.pending = new Map();
@@ -132,6 +135,18 @@ export class Hub {
     this.wss = null;
     this.server = null;
     this.port = null;
+  }
+
+  closeAll(): void {
+    this.closing = true;
+    if (this._relayReconnectTimer) {
+      clearTimeout(this._relayReconnectTimer);
+      this._relayReconnectTimer = null;
+    }
+    try { this.relayWs?.close(); } catch { /* ignore */ }
+    this.relayWs = null;
+    this.remoteClientCount = 0;
+    this.closeLocal();
   }
 
   async start({ retryRelay = false }: { retryRelay?: boolean } = {}): Promise<string | null> {
@@ -266,6 +281,7 @@ export class Hub {
               payload: { type: "snapshot", ...this.getSnapshot() },
             }));
           }
+          if (!this.closing) this.onClientChange?.(this.remoteClientCount);
           return;
         }
         if (msg.type === "relay:client_left") {
@@ -277,6 +293,7 @@ export class Hub {
               entry.done({ seq, dropped: true });
             }
           }
+          if (!this.closing) this.onClientChange?.(this.remoteClientCount);
           return;
         }
         if (msg.type === "relay:from_client") {
@@ -305,6 +322,10 @@ export class Hub {
         if (!settled) {
           fail(new Error(`closed (${code})`));
           return;
+        }
+        if (code === 4404 && this.remoteClientCount > 0) {
+          this.remoteClientCount = 0;
+          if (!this.closing) this.onClientChange?.(0);
         }
         if (!this.closing && this.mode === "relay" && code !== 4000 && code !== 4404) {
           this._scheduleRelayReconnect(baseUrl);
@@ -444,6 +465,7 @@ export class Hub {
     this.clients.add(ws);
     this.log(`page connected (${this.clients.size})`);
     ws.send(JSON.stringify({ type: "snapshot", ...this.getSnapshot() }));
+    if (!this.closing && this.mode !== "relay") this.onClientChange?.(this.clients.size);
     ws.on("message", (raw: RawData) => {
       let msg: ClientToServerMessage;
       try { msg = JSON.parse(raw.toString()) as ClientToServerMessage; } catch { return; }
@@ -461,6 +483,7 @@ export class Hub {
       if (this.clients.size === 0) {
         for (const [seq, entry] of this.pending) { this.pending.delete(seq); entry.done({ seq, dropped: true }); }
       }
+      if (!this.closing && this.mode !== "relay") this.onClientChange?.(this.clients.size);
     });
   }
 

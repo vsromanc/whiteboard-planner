@@ -101,6 +101,41 @@ export function buildSkeleton(layout: BoardLayout, pins: Map<string, { x: number
   const comps = new Map<string, Rect>();
   const notesById = new Map<string, Rect>((layout.notes || []).map((n) => [n.id, { x: n.x, y: n.y, w: n.w, h: n.h }]));
 
+  const drawings = layout.drawings || [];
+  const showFrames = drawings.length > 1 || drawings.some((d) => d.explicit);
+  if (showFrames) {
+    for (const d of drawings) {
+      sk.push({
+        type: "rectangle",
+        id: `${PREFIX}d:${d.id}`,
+        x: d.x,
+        y: d.y,
+        width: d.w,
+        height: d.h,
+        strokeColor: d.active ? "#74c0fc" : "#dee2e6",
+        strokeWidth: d.active ? 2 : 1,
+        strokeStyle: "solid",
+        backgroundColor: d.active ? "#f8fbff" : "#fafbfc",
+        fillStyle: "solid",
+        roundness: { type: 3 },
+        roughness: 0,
+        locked: true,
+        customData: { wb: "drawing", key: d.id },
+      });
+      sk.push({
+        type: "text",
+        id: `${PREFIX}d:${d.id}:title`,
+        x: d.x + 8,
+        y: d.y - 36,
+        text: d.title,
+        fontSize: 24,
+        strokeColor: d.active ? "#1971c2" : "#495057",
+        locked: true,
+        customData: { wb: "drawingTitle", key: d.id },
+      });
+    }
+  }
+
   for (const g of layout.groups) {
     const grpEl: SkeletonElement = {
       type: "rectangle",
@@ -367,8 +402,11 @@ export function buildSkeleton(layout: BoardLayout, pins: Map<string, { x: number
     }
   }
 
-  // Layer order: things sent to the back are drawn first.
+  // Layer order: drawing section frames sit behind everything; things sent to the back come next.
   const layer = (el: SkeletonElement): number => {
+    const wb = el.customData?.wb;
+    if (wb === "drawing") return -3;
+    if (wb === "drawingTitle") return -2;
     const key = el.customData?.key;
     const o = key ? layout.order?.[key] : undefined;
     return o === "back" ? -1 : o === "front" ? 1 : 0;

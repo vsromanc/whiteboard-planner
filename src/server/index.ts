@@ -14,7 +14,7 @@ import type { z as zodTypes } from "zod";
 import crypto from "node:crypto";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { Board, KINDS, KIND_NAMES, COLORS, ICONS, ITEM_TYPES, SIDES } from "./board.js";
+import { Board, KINDS, KIND_NAMES, COLORS, ICONS, ITEM_TYPES, SIDES, type SerializedBoardState } from "./board.js";
 import { Hub, type AckResult } from "./hub.js";
 import { Metrics } from "./metrics.js";
 import type {
@@ -24,6 +24,7 @@ import type {
   LayoutFile,
   MetricBreakdown,
   MetricsSnapshot,
+  RecentBoard,
   SavedFiles,
   TranscriptEntry,
 } from "../shared/types.js";
@@ -37,9 +38,10 @@ const log = (...a: unknown[]): void => console.error("[whiteboard]", ...a);
 
 export interface InboxItem {
   text: string;
-  source: "spoke" | "typed" | "button";
+  source: "spoke" | "typed" | "button" | "tab";
   finish?: boolean;
   cancel?: boolean;
+  closed?: boolean;
 }
 
 export interface HubHandlers {
@@ -47,6 +49,7 @@ export interface HubHandlers {
   getMetrics: () => MetricsSnapshot;
   onApiMetric: (ev: ApiMetricEvent) => void;
   onMessage: (msg: ClientToServerMessage) => void;
+  onClientChange: (count: number) => void;
 }
 
 export interface ServerState {
@@ -58,10 +61,15 @@ export interface ServerState {
   listening?: boolean;
   cutIn?: boolean;
   title?: string;
+  viewedDrawing?: string | null;
+  userDrawingEvents?: string[];
   projectDir?: string | null;
   metrics?: Metrics;
   hub?: Hub | null;
   handlers?: HubHandlers;
+  sessionActive?: boolean;
+  closedReason?: "cancel" | "closed" | "finished" | null;
+  closeTimer?: ReturnType<typeof setTimeout> | null;
 }
 
 type ZodRawShape = Record<string, zodTypes.ZodTypeAny>;
@@ -89,6 +97,9 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
     1800,
     Math.max(5, Number(process.env.WHITEBOARD_LISTEN_TIMEOUT) || (isAntigravity ? 120 : 600)),
   );
+  const rawCloseGrace = process.env.WHITEBOARD_CLOSE_GRACE_MS;
+  const parsedCloseGrace = rawCloseGrace !== undefined && rawCloseGrace !== "" ? Number(rawCloseGrace) : NaN;
+  const closeGraceMs = Number.isFinite(parsedCloseGrace) && parsedCloseGrace >= 0 ? parsedCloseGrace : 2500;
   const singleTool =
     process.env.WHITEBOARD_SINGLE_TOOL === "1" ||
     (process.env.WHITEBOARD_SINGLE_TOOL !== "0" && /^antigravity$/i.test(process.env.WHITEBOARD_HOST || ""));
@@ -109,9 +120,160 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
   S.listening ??= false;
   S.cutIn ??= false;
   S.title ??= "Whiteboard";
+  S.viewedDrawing ??= null;
+  S.userDrawingEvents ??= [];
   S.projectDir ??= null;
+  board.ensureMigrated(S.title && S.title !== "Whiteboard" ? S.title : "Overview");
   const resolveDir = (d: string): string => path.resolve(d.replace(/^~(?=\/|$)/, process.env.HOME || "~"));
   const workDir = (override?: string): string => (override ? resolveDir(override) : S.projectDir || process.cwd());
+
+  interface DiscoveredBoard extends RecentBoard {
+    excalidrawPath: string;
+    statePath: string;
+    planPath: string;
+  }
+
+  function fallbackBoardTitle(id: string): string {
+    const m = /^board-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-\d{2}$/.exec(id);
+    if (m) return `Board ${m[1]} ${m[2]}:${m[3]}`;
+    return id
+      .replace(/[-_]+/g, " ")
+      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }
+
+  function extractPlanTitle(planPath: string): string | null {
+    try {
+      const content = fs.readFileSync(planPath, "utf8");
+      const m = /^\s*#\s+(.+)$/m.exec(content);
+      return m ? m[1].trim() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function extractStateTitle(statePath: string): string | null {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(statePath, "utf8")) as { title?: unknown };
+      if (typeof parsed?.title === "string") {
+        const t = parsed.title.trim();
+        if (t && t !== "Whiteboard") return t;
+      }
+    } catch { /* ignore */ }
+    return null;
+  }
+
+  function discoverRecentBoards(projectDir: string, limit = 5): DiscoveredBoard[] {
+    const dir = path.join(projectDir, "whiteboard");
+    let names: string[];
+    try {
+      names = fs.readdirSync(dir);
+    } catch {
+      return [];
+    }
+    const entries: DiscoveredBoard[] = [];
+    for (const file of names) {
+      if (!file.endsWith(".excalidraw")) continue;
+      const excalidrawPath = path.join(dir, file);
+      let stat: fs.Stats;
+      try {
+        stat = fs.statSync(excalidrawPath);
+        if (!stat.isFile()) continue;
+      } catch {
+        continue;
+      }
+      const id = file.slice(0, -".excalidraw".length);
+      if (!id) continue;
+      const statePath = path.join(dir, `${id}-state.json`);
+      const planPath = path.join(dir, `${id}-plan.md`);
+      const hasState = fs.existsSync(statePath);
+      const hasPlan = fs.existsSync(planPath);
+      const title =
+        (hasState ? extractStateTitle(statePath) : null) ||
+        (hasPlan ? extractPlanTitle(planPath) : null) ||
+        fallbackBoardTitle(id);
+      entries.push({
+        id,
+        title,
+        updatedAt: stat.mtimeMs,
+        hasPlan,
+        hasState,
+        excalidrawPath,
+        statePath,
+        planPath,
+      });
+    }
+    entries.sort((a, b) => b.updatedAt - a.updatedAt);
+    return entries.slice(0, limit);
+  }
+
+  function listRecentBoards(projectDir: string, limit = 5): RecentBoard[] {
+    return discoverRecentBoards(projectDir, limit).map(({ id, title, updatedAt, hasPlan, hasState }) => ({
+      id,
+      title,
+      updatedAt,
+      hasPlan,
+      hasState,
+    }));
+  }
+
+  function rewriteLegacyExcalidraw(rawElements: unknown[], boardTitle: string): {
+    elements: unknown[];
+    summary: Array<{ id: string; desc: string }>;
+  } {
+    const active = rawElements.filter(
+      (el): el is Record<string, unknown> => Boolean(el && typeof el === "object" && !(el as Record<string, unknown>).isDeleted),
+    );
+    const idMap = new Map<string, string>();
+    for (const el of active) {
+      if (typeof el.id === "string" && el.id.startsWith("wb:")) {
+        idMap.set(el.id, `resumed:${el.id.slice(3)}`);
+      }
+    }
+    const mapId = (v: unknown): unknown => (typeof v === "string" && idMap.has(v) ? idMap.get(v) : v);
+
+    const rewritten = active.map((el) => {
+      const next: Record<string, unknown> = { ...el };
+      if (typeof next.id === "string") next.id = mapId(next.id);
+      if (typeof next.containerId === "string") next.containerId = mapId(next.containerId);
+      if (typeof next.frameId === "string") next.frameId = mapId(next.frameId);
+      if (Array.isArray(next.boundElements)) {
+        next.boundElements = next.boundElements.map((b) => {
+          if (b && typeof b === "object") {
+            const rec = b as Record<string, unknown>;
+            return { ...rec, id: mapId(rec.id) };
+          }
+          return b;
+        });
+      }
+      if (next.startBinding && typeof next.startBinding === "object") {
+        const sb = next.startBinding as Record<string, unknown>;
+        next.startBinding = { ...sb, elementId: mapId(sb.elementId) };
+      }
+      if (next.endBinding && typeof next.endBinding === "object") {
+        const eb = next.endBinding as Record<string, unknown>;
+        next.endBinding = { ...eb, elementId: mapId(eb.elementId) };
+      }
+      if (next.customData && typeof next.customData === "object") {
+        const cd = { ...(next.customData as Record<string, unknown>) };
+        delete cd.wb;
+        next.customData = Object.keys(cd).length ? cd : undefined;
+      }
+      return next;
+    });
+
+    const summary: Array<{ id: string; desc: string }> = [];
+    for (const el of rewritten) {
+      if (el.type === "text" && typeof el.text === "string" && el.text.trim()) {
+        const id = typeof el.id === "string" ? el.id : `text-${summary.length}`;
+        summary.push({ id, desc: `text "${el.text.trim().replace(/\s+/g, " ").slice(0, 80)}"` });
+        if (summary.length >= 25) break;
+      }
+    }
+    if (!summary.length) {
+      summary.push({ id: "resumed-board", desc: `resumed board "${boardTitle}"` });
+    }
+    return { elements: rewritten, summary };
+  }
   if (!S.metrics) S.metrics = new Metrics({ host: hostName, title: S.title, projectDir: workDir() });
   else if (!(S.metrics instanceof Metrics)) S.metrics = Object.assign(new Metrics({ host: hostName, title: S.title, projectDir: workDir() }), S.metrics);
   const metrics = S.metrics;
@@ -124,10 +286,17 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
   }
 
   // The web server outlives reloads; it asks the current code what to do.
-  if (S.hub && typeof S.hub.closeLocal !== "function") {
+  if (S.hub && typeof S.hub.closeAll !== "function") {
+    S.hub.closing = true;
+    if (S.hub._relayReconnectTimer) {
+      clearTimeout(S.hub._relayReconnectTimer);
+      S.hub._relayReconnectTimer = null;
+    }
+    try { S.hub.relayWs?.close(); } catch { /* ignore */ }
     for (const ws of S.hub.clients || []) {
       try { ws.close(); } catch { /* ignore */ }
     }
+    try { S.hub.wss?.close(); } catch { /* ignore */ }
     try { S.hub.server?.close(); } catch { /* ignore */ }
     S.hub = null;
   }
@@ -138,11 +307,34 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
     getMetrics: () => S.handlers!.getMetrics(),
     onApiMetric: (ev) => S.handlers!.onApiMetric(ev),
     onMessage: (msg) => S.handlers!.onMessage(msg),
+    onClientChange: (count) => S.handlers!.onClientChange(count),
   });
   const hub = S.hub;
   hub.getMetrics = () => S.handlers!.getMetrics();
   hub.onApiMetric = (ev) => S.handlers!.onApiMetric(ev);
+  hub.onClientChange = (count) => S.handlers!.onClientChange(count);
+  S.sessionActive ??= hub.connected;
+  S.closedReason ??= null;
+  S.closeTimer ??= null;
   const pushMetrics = (): void => hub.broadcast({ type: "metrics", metrics: metrics.snapshot() });
+
+  function clearCloseTimer(): void {
+    if (S.closeTimer) {
+      clearTimeout(S.closeTimer);
+      S.closeTimer = null;
+    }
+  }
+
+  function drainStopItems(): void {
+    let removed = false;
+    for (let i = inbox.length - 1; i >= 0; i--) {
+      if (inbox[i].cancel || inbox[i].closed) {
+        inbox.splice(i, 1);
+        removed = true;
+      }
+    }
+    if (removed && inbox.length === 0) S.cutIn = false;
+  }
 
   let currentBreakdown: MetricBreakdown | null = null;
   const toolDetail = (name: string, a: Record<string, unknown> = {}): string => {
@@ -150,6 +342,8 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
     if (name === "connect") return `${String(a.from || "")}->${String(a.to || "")}`;
     if (name === "draw") return a.id ? `${String(a.type)}:${String(a.id)}` : String(a.type || "");
     if (name === "open_board") return String(a.title || (a.fresh ? "fresh" : ""));
+    if (name === "new_drawing") return String(a.title || a.id || "");
+    if (name === "switch_drawing") return String(a.id || "");
     if (name === "group") return String(a.label || a.id || "");
     if (name === "annotate") return String(a.target || "");
     if (name === "mark") return `${String(a.target || "")}:${String(a.mark || "")}`;
@@ -158,6 +352,7 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
     return String(a.id || a.target || "");
   };
   const DRAW_TOOLS = new Set([
+    "new_drawing", "switch_drawing",
     "add_component", "draw", "draw_raw", "connect", "group", "annotate",
     "update", "style", "move", "mark", "remove", "highlight", "set_direction", "clear_board",
   ]);
@@ -168,8 +363,12 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
     handler: (args: zodTypes.infer<zodTypes.ZodObject<TShape>>) => Promise<CallToolResult>,
   ): void {
     const timedHandler = async (args: Record<string, unknown>): Promise<CallToolResult> => {
-      if (DRAW_TOOLS.has(name) && consumeCancel()) {
-        return text(CANCELLED_MSG);
+      if (DRAW_TOOLS.has(name)) {
+        const stop = consumeStop();
+        if (stop) return text(stopMessage(stop));
+        if (!hub.connected && (S.closedReason === "closed" || S.closedReason === "cancel")) {
+          return text(stopMessage(S.closedReason));
+        }
       }
       if (DRAW_TOOLS.has(name) && (S.cutIn || inbox.length > 0)) {
         return text("Stopped: the user cut in and is talking over you. Stop drawing and call listen() now to hear their correction.");
@@ -196,6 +395,7 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
       title: S.title,
       host: hostName,
       hostProduct,
+      recentBoards: listRecentBoards(workDir(), 5),
       metrics: metrics.snapshot(),
     }),
     getMetrics: (): MetricsSnapshot => metrics.snapshot(),
@@ -227,6 +427,9 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
         pushMetrics();
         pushInbox({ text: "(pressed Finish & send plan)", source: "button", finish: true });
       } else if (msg.type === "cancel") {
+        clearCloseTimer();
+        S.sessionActive = false;
+        S.closedReason = "cancel";
         const entry: TranscriptEntry = { who: "user", text: "(cancelled whiteboard)", at: Date.now() };
         transcript.push(entry);
         hub.broadcast({ type: "transcript", entry });
@@ -237,6 +440,82 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
         hub.interruptPending();
         hub.broadcast({ type: "cancelled" });
         setTimeout(focusHost, 400);
+      } else if (msg.type === "resume_board" && typeof msg.id === "string") {
+        const entry = discoverRecentBoards(workDir(), 20).find((b) => b.id === msg.id);
+        if (!entry) return;
+        if (!S.listening) {
+          S.cutIn = true;
+          hub.interruptPending();
+        }
+
+        let restoredSemantic = false;
+        if (entry.hasState) {
+          try {
+            const parsed = JSON.parse(fs.readFileSync(entry.statePath, "utf8")) as SerializedBoardState;
+            if (parsed && parsed.version === 1) {
+              board.importState(parsed);
+              restoredSemantic = true;
+            }
+          } catch (err) {
+            log(`failed to restore state ${entry.statePath}:`, err instanceof Error ? err.message : String(err));
+          }
+        }
+
+        if (!restoredSemantic) {
+          board.reset();
+          try {
+            const scene = JSON.parse(fs.readFileSync(entry.excalidrawPath, "utf8")) as { elements?: unknown[] };
+            const rawEls = Array.isArray(scene?.elements) ? scene.elements : [];
+            const legacy = rewriteLegacyExcalidraw(rawEls, entry.title);
+            board.userElements = legacy.elements;
+            board.userSummary = legacy.summary;
+          } catch (err) {
+            log(`failed to load legacy board ${entry.excalidrawPath}:`, err instanceof Error ? err.message : String(err));
+          }
+        }
+
+        S.lastSeenUser = new Map(board.userSummary.map((u) => [u.id, u.desc]));
+        S.viewedDrawing = null;
+        S.userDrawingEvents = [];
+        S.title = entry.title;
+        metrics.title = S.title;
+        hub.broadcast({ type: "title", title: S.title });
+        hub.broadcast({ type: "snapshot", ...S.handlers!.getSnapshot() });
+
+        let planExcerpt = "";
+        if (entry.hasPlan) {
+          try {
+            const rawPlan = fs.readFileSync(entry.planPath, "utf8").trim();
+            planExcerpt = rawPlan.length > 2500 ? `${rawPlan.slice(0, 2500)}\n…(truncated)` : rawPlan;
+          } catch { /* ignore */ }
+        }
+
+        const label = `Resumed "${entry.title}"`;
+        const tEntry: TranscriptEntry = { who: "user", text: label, at: Date.now() };
+        transcript.push(tEntry);
+        hub.broadcast({ type: "transcript", entry: tEntry });
+        metrics.onUserMessage({ text: label, source: "button" });
+        pushMetrics();
+
+        const promptLines = [
+          `The user clicked Resume for the saved board "${entry.title}" (${path.relative(workDir(), entry.excalidrawPath)}${entry.hasPlan ? `, plan: ${path.relative(workDir(), entry.planPath)}` : ""}).`,
+          restoredSemantic
+            ? `Full editable board state was restored:\n${board.summary()}`
+            : `Legacy Excalidraw elements were loaded onto the canvas for the user to see and edit.`,
+          ...(planExcerpt ? [`Saved plan excerpt:\n${planExcerpt}`] : []),
+          "Do NOT call open_board(fresh: true) or clear the board — it is already loaded on screen. Briefly welcome the user back to this board and ask what they would like to revise or explore next.",
+        ];
+        pushInbox({ text: promptLines.join("\n\n"), source: "button" });
+      } else if (msg.type === "focus_drawing" && typeof msg.id === "string") {
+        S.viewedDrawing = msg.id === "all" ? null : msg.id;
+      } else if (msg.type === "create_drawing" && typeof msg.title === "string") {
+        const defaultMainTitle = S.title && S.title !== "Whiteboard" ? S.title : "Overview";
+        const created = board.newDrawing({ title: msg.title }, defaultMainTitle);
+        S.viewedDrawing = created.id;
+        S.userDrawingEvents?.push(`User created a new side-by-side drawing "${created.title}" (id: ${created.id}) and switched to it.`);
+        const layout = board.layout();
+        hub.broadcast({ type: "step", seq: 0, layout });
+        hub.broadcast({ type: "focus_drawing", id: created.id });
       } else if (msg.type === "metric" && msg.kind === "speech_done") {
         metrics.onSpeechDone(msg);
         pushMetrics();
@@ -244,9 +523,35 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
         board.userElements = Array.isArray(msg.elements) ? msg.elements : [];
         board.userSummary = Array.isArray(msg.summary) ? msg.summary : [];
         for (const m of msg.moved || []) {
-          if (board.components.has(m.id) || board.items.has(m.id)) board.pinned.set(m.id, { x: Math.round(m.x), y: Math.round(m.y) });
+          board.pin(m.id, m.x, m.y);
         }
       }
+    },
+    onClientChange(count: number): void {
+      if (count > 0) {
+        clearCloseTimer();
+        S.sessionActive = true;
+        S.closedReason = null;
+        drainStopItems();
+        return;
+      }
+      if (!S.sessionActive) return;
+      clearCloseTimer();
+      const fire = (): void => {
+        S.closeTimer = null;
+        if (hub.connected || !S.sessionActive) return;
+        S.sessionActive = false;
+        S.closedReason = "closed";
+        const entry: TranscriptEntry = { who: "user", text: "(closed whiteboard)", at: Date.now() };
+        transcript.push(entry);
+        metrics.onUserMessage({ text: "(closed whiteboard)", source: "tab" });
+        pushMetrics();
+        S.cutIn = true;
+        pushInbox({ text: "(closed whiteboard)", source: "tab", closed: true });
+        hub.interruptPending();
+      };
+      if (closeGraceMs === 0) fire();
+      else S.closeTimer = setTimeout(fire, closeGraceMs);
     },
   };
 
@@ -300,12 +605,27 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
   const CANCELLED_MSG =
     "The user cancelled the whiteboard session and returned to the chat without saving a plan. " +
     "Do not call say(), finish_plan(), or listen(). Stop using whiteboard tools and respond briefly in the chat to continue normally.";
+  const CLOSED_MSG =
+    "The user closed the whiteboard tab, so the whiteboard session has ended without saving a plan. " +
+    "Do not call say(), finish_plan(), listen(), or open_board() again unless the user asks. " +
+    "Stop using whiteboard tools and reply briefly in the chat to continue normally.";
 
-  function consumeCancel(): boolean {
-    if (!inbox.some((m) => m.cancel)) return false;
-    inbox.length = 0;
-    S.cutIn = false;
-    return true;
+  function consumeStop(): "cancel" | "closed" | null {
+    if (inbox.some((m) => m.cancel)) {
+      inbox.length = 0;
+      S.cutIn = false;
+      return "cancel";
+    }
+    if (inbox.some((m) => m.closed)) {
+      inbox.length = 0;
+      S.cutIn = false;
+      return "closed";
+    }
+    return null;
+  }
+
+  function stopMessage(kind: "cancel" | "closed"): string {
+    return kind === "cancel" ? CANCELLED_MSG : CLOSED_MSG;
   }
 
   // Push the current layout to the page and wait until it has been drawn.
@@ -323,7 +643,8 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
       pageAckMs,
       ...(res.timing || {}),
     };
-    if (consumeCancel()) return text(CANCELLED_MSG);
+    const stop = consumeStop();
+    if (stop) return text(stopMessage(stop));
     return text(`${note}${noPageHint(res)}${res.interrupted || S.cutIn ? CUT_IN : ""}`);
   }
 
@@ -356,7 +677,7 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
       text_color: color.optional(),
       start_arrowhead: z.enum(["none", "arrow", "bar", "dot", "circle", "circle_outline", "triangle", "triangle_outline", "diamond", "diamond_outline", "crowfoot_one", "crowfoot_many", "crowfoot_one_or_many"]).optional(),
       end_arrowhead: z.enum(["none", "arrow", "bar", "dot", "circle", "circle_outline", "triangle", "triangle_outline", "diamond", "diamond_outline", "crowfoot_one", "crowfoot_many", "crowfoot_one_or_many"]).optional(),
-      link: z.string().optional().describe("A URL to attach to the element"),
+      link: z.string().optional().describe("A URL or internal drawing link like '#drawing:<drawing_id>' to navigate to another drawing when clicked"),
       locked: z.boolean().optional(),
     })
     .optional()
@@ -443,6 +764,9 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
       },
     },
     guard(async ({ title: newTitle, fresh, project_dir }) => {
+      clearCloseTimer();
+      S.closedReason = null;
+      drainStopItems();
       const url = await hub.start({ retryRelay: Boolean(fresh) || !hub.connected });
       if (project_dir && project_dir.trim()) {
         S.projectDir = resolveDir(project_dir.trim());
@@ -454,19 +778,33 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
         inbox.length = 0;
         S.cutIn = false;
         S.lastSeenUser = new Map();
-        metrics.reset({ title: newTitle || "Whiteboard", host: hostName, projectDir: workDir() });
-        hub.broadcast({ type: "snapshot", layout: board.layout(), userElements: [], transcript, listening: Boolean(S.listening), host: hostName, hostProduct, metrics: metrics.snapshot() });
-      }
-      if (newTitle) {
+        S.viewedDrawing = null;
+        S.userDrawingEvents = [];
+        S.title = newTitle || "Whiteboard";
+        board.defaultDrawingTitle = S.title !== "Whiteboard" ? S.title : "Overview";
+        metrics.reset({ title: S.title, host: hostName, projectDir: workDir() });
+        hub.broadcast({ type: "snapshot", ...S.handlers!.getSnapshot() });
+      } else if (newTitle) {
         S.title = newTitle;
+        board.defaultDrawingTitle = newTitle;
         metrics.title = S.title;
+        if (board.drawings.size === 1 && board.drawings.has("main")) {
+          const main = board.drawings.get("main")!;
+          if (!main.explicit && main.title === "Overview") main.title = newTitle;
+        }
         hub.broadcast({ type: "title", title: S.title });
       }
       const opened = hub.connected ? "already open" : url && openBrowser(url) ? "opening in the browser" : "could not open a browser";
       // Give a freshly opened tab a moment to connect.
       for (let i = 0; i < 40 && !hub.connected; i++) await new Promise((r) => setTimeout(r, 250));
+      if (hub.connected) S.sessionActive = true;
+      else if (fresh) S.sessionActive = false;
+      const recent = listRecentBoards(workDir(), 3);
+      const recentHint = recent.length
+        ? `\nRecent saved boards in whiteboard/: ${recent.map((b) => `"${b.title}"`).join(", ")} (the user can also click Resume on the board).`
+        : "";
       return text(
-        `Whiteboard at ${url} (${opened}; ${hub.connected ? "page connected" : "page not connected yet"}).\n` +
+        `Whiteboard at ${url} (${opened}; ${hub.connected ? "page connected" : "page not connected yet"}).${recentHint}\n` +
           "Tell the user the URL in case the tab did not open. Then greet them with say() and call listen().",
       );
     }),
@@ -483,14 +821,25 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
     },
     guard(async ({ text: t }) => {
       await hub.start();
-      if (consumeCancel()) return text(CANCELLED_MSG);
+      const preStop = consumeStop();
+      if (preStop) return text(stopMessage(preStop));
+      if (!hub.connected && (S.closedReason === "closed" || S.closedReason === "cancel")) {
+        return text(stopMessage(S.closedReason));
+      }
       if (S.cutIn || inbox.length > 0) return text("Not said: the user cut in and is talking over you. Call listen() now to hear them.");
-      const entry: TranscriptEntry = { who: "claude", text: t, at: Date.now() };
+      const activeD = board.drawings.get(board.activeDrawing);
+      const entry: TranscriptEntry = {
+        who: "claude",
+        text: t,
+        at: Date.now(),
+        ...(activeD && board.drawings.size > 0 ? { drawingId: activeD.id, drawingTitle: activeD.title } : {}),
+      };
       transcript.push(entry);
       const ackT0 = Date.now();
       const res = await hub.request({ type: "say", entry }, 60000);
       currentBreakdown = { pageAckMs: Date.now() - ackT0, ...(res.timing || {}) };
-      if (consumeCancel()) return text(CANCELLED_MSG);
+      const postStop = consumeStop();
+      if (postStop) return text(stopMessage(postStop));
       if (res.interrupted || S.cutIn) return text("The user cut in while you were talking. Call listen() now to hear them.");
       if (inbox.length) return text(`Said.${noPageHint(res)} The user has sent a message meanwhile; call listen() to read it.`);
       return text(`Saying it.${noPageHint(res)}`);
@@ -502,13 +851,21 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
     {
       description:
         "Wait for the user's next message (spoken with push-to-talk or typed in the board's chat box), and get any changes they drew on the board since the last listen(). Spoken messages come from speech-to-text, so read past small transcription errors. " +
-        "Blocks until they send something. Call it whenever it is the user's turn.",
+        "Blocks until they send something. Returns immediately if the user cancels or closes the whiteboard tab. Call it whenever it is the user's turn.",
       inputSchema: {
         timeout_seconds: z.number().int().min(5).max(1800).optional().describe("Give up waiting after this long (default 600, or 120 in Antigravity)"),
       },
     },
     guard(async ({ timeout_seconds = defaultListenTimeout }) => {
       await hub.start();
+      const immediateStop = consumeStop();
+      if (immediateStop) {
+        metrics.onListenReturned({ waitedMs: 0, coalesceMs: 0, hadUserMsg: true });
+        return text(stopMessage(immediateStop));
+      }
+      if (!hub.connected && inbox.length === 0 && (S.closedReason === "closed" || S.closedReason === "cancel")) {
+        return text(stopMessage(S.closedReason));
+      }
       const hadPending = inbox.length > 0;
       let waitedMs = 0;
       if (!hadPending) {
@@ -526,9 +883,9 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
         hub.broadcast({ type: "listening", on: false });
       }
       // Give a quick follow-up message a moment to arrive, like a person finishing a thought.
-      const hasCancel = inbox.some((m) => m.cancel);
+      const hasStop = inbox.some((m) => m.cancel || m.closed);
       const coalesceT0 = Date.now();
-      if (!hasCancel) await new Promise((r) => setTimeout(r, hadPending ? 150 : 400));
+      if (!hasStop) await new Promise((r) => setTimeout(r, hadPending ? 150 : 400));
       const coalesceMs = Date.now() - coalesceT0;
       S.cutIn = false;
 
@@ -537,6 +894,10 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
       if (msgs.some((m) => m.cancel)) {
         metrics.onListenReturned({ waitedMs, coalesceMs, hadUserMsg: true });
         return text(CANCELLED_MSG);
+      }
+      if (msgs.some((m) => m.closed)) {
+        metrics.onListenReturned({ waitedMs, coalesceMs, hadUserMsg: true });
+        return text(CLOSED_MSG);
       }
       if (msgs.length > 0) hub.broadcast({ type: "turn_started" });
       metrics.onListenReturned({ waitedMs, coalesceMs, hadUserMsg: msgs.length > 0 });
@@ -555,9 +916,56 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
       S.lastSeenUser = now;
       const boardChanges = [...added, ...changed, ...removed];
       if (boardChanges.length) parts.push(`User's board changes:\n- ${boardChanges.join("\n- ")}`);
+      if (S.userDrawingEvents?.length) {
+        const events = S.userDrawingEvents.splice(0);
+        parts.push(`Drawing workspace changes:\n- ${events.join("\n- ")}`);
+      }
 
       if (!parts.length) return text("No reply yet. The user may be thinking or away; call listen() again to keep waiting.");
       return text(parts.join("\n\n"));
+    }),
+  );
+
+  reg(
+    "new_drawing",
+    {
+      description:
+        "Create a new independent side-by-side drawing on the whiteboard (with its own title, layout direction, and coordinate space), switch to it, and optionally attach a clickable navigation link from an existing element.",
+      inputSchema: {
+        title: z.string().describe("Short title for the new drawing (e.g. 'Auth flow' or 'Data model')"),
+        id: z.string().optional().describe("Optional short stable id (defaults to a slug of title)"),
+        direction: z.enum(["LR", "TB", "RL", "BT"]).optional().describe("Layout direction for this drawing (default LR)"),
+        link_from: z.string().optional().describe("Optional id of an existing element to attach a clickable '#drawing:<id>' jump link onto"),
+      },
+    },
+    guard(async (args) => {
+      const defaultMainTitle = S.title && S.title !== "Whiteboard" ? S.title : "Overview";
+      const res = board.newDrawing(args, defaultMainTitle);
+      S.viewedDrawing = res.id;
+      const stepRes = await drawStep(
+        `Created side-by-side drawing "${res.title}" (id: ${res.id})${res.linkedFrom ? ` and linked from ${res.linkedFrom}` : ""}.`,
+      );
+      hub.broadcast({ type: "focus_drawing", id: res.id });
+      return stepRes;
+    }),
+  );
+
+  reg(
+    "switch_drawing",
+    {
+      description: "Switch the active drawing to an existing side-by-side drawing, optionally renaming it or panning the view to it.",
+      inputSchema: {
+        id: z.string().describe("Id or title of the drawing to switch to"),
+        title: z.string().optional().describe("Optional new title for that drawing"),
+        focus: z.boolean().optional().describe("Pan/zoom the user's view to this drawing (default true)"),
+      },
+    },
+    guard(async ({ id, title, focus = true }) => {
+      const res = board.switchDrawing({ id, title });
+      if (focus) S.viewedDrawing = res.id;
+      const stepRes = await drawStep(`Switched to drawing "${res.title}" (${res.id}).`);
+      if (focus) hub.broadcast({ type: "focus_drawing", id: res.id });
+      return stepRes;
     }),
   );
 
@@ -578,11 +986,13 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
         icon: z.string().optional().describe(`A small picture above the label: a name (${Object.keys(ICONS).slice(0, 24).join(", ")}, ...) or any emoji`),
         place: place.describe("Pin this box at a spot relative to another thing instead of letting the layout choose"),
         look,
+        drawing: z.string().optional().describe("Optional drawing id (defaults to the active drawing)"),
       },
     },
     guard(async (args) => {
-      const { id, existed } = board.addComponent(args);
-      return drawStep(`${existed ? "Updated" : "Drew"} ${id}.`);
+      const { id, existed, renamedFrom } = board.addComponent(args);
+      const renameHint = renamedFrom ? ` (scoped from "${renamedFrom}" to avoid colliding with another drawing)` : "";
+      return drawStep(`${existed ? "Updated" : "Drew"} ${id}${renameHint}.`);
     }),
   );
 
@@ -609,12 +1019,14 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
         src: z.string().optional().describe("For image: a local file path, an http(s) URL or a data: URL"),
         place,
         look,
+        drawing: z.string().optional().describe("Optional drawing id (defaults to the active drawing or anchor's drawing)"),
       },
     },
     guard(async (args) => {
       const file = args.type === "image" && args.src ? await loadImage(args.src) : null;
-      const { id, existed } = board.drawItem(args, () => file);
-      return drawStep(`${existed ? "Redrew" : "Drew"} ${args.type} ${id}.`);
+      const { id, existed, renamedFrom } = board.drawItem(args, () => file);
+      const renameHint = renamedFrom ? ` (scoped from "${renamedFrom}" to avoid colliding with another drawing)` : "";
+      return drawStep(`${existed ? "Redrew" : "Drew"} ${args.type} ${id}${renameHint}.`);
     }),
   );
 
@@ -630,6 +1042,7 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
         id: z.string().optional(),
         elements: z.array(z.record(z.string(), z.any())).min(1),
         relative_to: z.string().optional(),
+        drawing: z.string().optional().describe("Optional drawing id (defaults to the active drawing or anchor's drawing)"),
       },
     },
     guard(async (args) => {
@@ -793,42 +1206,51 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
     "set_direction",
     {
       description:
-        "Re-lay out the whole drawing. direction: LR (left to right, default), TB (top to bottom), RL or BT. " +
+        "Re-lay out the active (or specified) drawing. direction: LR (left to right, default), TB (top to bottom), RL or BT. " +
         "Give root to draw it as a tree: that box on top (for TB) and everything else hanging below it level by level, evenly spaced, whichever way the arrows point. " +
         "Pass root: '' to go back to a flow. Use reset_positions when the user asks to redraw or tidy up, so boxes you or they moved by hand rejoin the layout.",
       inputSchema: {
         direction: z.enum(["LR", "TB", "RL", "BT"]).optional(),
         root: z.string().optional().describe("Id of the box at the top of the tree; '' to stop drawing it as a tree"),
         reset_positions: z.boolean().optional().describe("Forget manual placements and drags so the layout places everything afresh"),
+        drawing: z.string().optional().describe("Optional drawing id (defaults to the active drawing)"),
       },
     },
     guard(async (args) => {
       board.setLayout(args);
       const mode = board.root ? `a ${board.direction} tree from ${board.root}` : board.direction;
-      return drawStep(`Layout is now ${mode}.\n\n${board.summary()}`);
+      return drawStep(`Layout is now ${mode}.\n\n${board.summary(S.viewedDrawing)}`);
     }),
   );
 
   reg(
     "read_board",
     {
-      description: "Get a text summary of everything on the board, with where each thing actually sits in the picture, including what the user drew themselves. Check it before describing the layout to the user.",
+      description: "Get a text summary of everything on the board (including all side-by-side drawings), with where each thing actually sits in the picture, including what the user drew themselves. Check it before describing the layout to the user.",
       inputSchema: {},
     },
-    guard(async () => text(board.summary())),
+    guard(async () => text(board.summary(S.viewedDrawing))),
   );
 
   reg(
     "clear_board",
     {
-      description: "Wipe the assistant's drawing from the board (the user's own drawing stays). Only do this if the user asks.",
-      inputSchema: {},
+      description: "Wipe the assistant's drawing from the board (or only a specific drawing if 'drawing' is given). The user's own drawing stays. Only do this if the user asks.",
+      inputSchema: {
+        drawing: z.string().optional().describe("Optional drawing id to clear (omit to clear the entire board)"),
+      },
     },
-    guard(async () => {
+    guard(async ({ drawing }) => {
+      if (drawing) {
+        const d = board.ensureDrawing(drawing);
+        board.clearDrawing(d.id);
+        return drawStep(`Cleared drawing "${d.title}" (${d.id}).`);
+      }
       const keepUser = { elements: board.userElements, summary: board.userSummary };
       board.reset();
       board.userElements = keepUser.elements;
       board.userSummary = keepUser.summary;
+      S.viewedDrawing = null;
       return drawStep("Board cleared.");
     }),
   );
@@ -843,8 +1265,10 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
     const files: SavedFiles = {
       excalidraw: `${base}.excalidraw`,
       transcript: `${base}-transcript.md`,
+      state: `${base}-state.json`,
     };
     fs.writeFileSync(files.excalidraw, JSON.stringify(res.scene, null, 2));
+    fs.writeFileSync(files.state!, JSON.stringify({ ...board.exportState(), title: S.title }, null, 2));
     if (res.png) {
       files.png = `${base}.png`;
       fs.writeFileSync(files.png, Buffer.from(res.png, "base64"));
@@ -912,6 +1336,9 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
     },
     guard(async ({ plan, project_dir }) => {
       const files = await saveBoard(undefined, plan, project_dir);
+      clearCloseTimer();
+      S.sessionActive = false;
+      S.closedReason = "finished";
       hub.broadcast({ type: "plan", plan, files });
       setTimeout(focusHost, 1500);
       return text(
@@ -937,11 +1364,13 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
             "Shared Excalidraw whiteboard tool. Pass action and optional params object.\n" +
             "Actions and params:\n" +
             "- open_board: { title?, fresh?, project_dir? }\n" +
+            "- new_drawing: { title, id?, direction?, link_from? }\n" +
+            "- switch_drawing: { id, title?, focus? }\n" +
             "- say: { text }\n" +
             "- listen: { timeout_seconds? }\n" +
-            "- add_component: { id, label, kind?, near?, importance?, icon?, place?, look? } (kinds: service, database, queue, cache, client, storage, external, generic, decision; importance: core|normal|detail)\n" +
-            "- draw: { type, id?, text?, title?, items?, icon?, points?, width?, height?, src?, place?, look? } (types: text, list, sticky, rectangle, ellipse, diamond, icon, line, arrow, freedraw, image)\n" +
-            "- draw_raw: { elements, id?, relative_to? }\n" +
+            "- add_component: { id, label, kind?, near?, importance?, icon?, place?, look?, drawing? } (kinds: service, database, queue, cache, client, storage, external, generic, decision; importance: core|normal|detail)\n" +
+            "- draw: { type, id?, text?, title?, items?, icon?, points?, width?, height?, src?, place?, look?, drawing? } (types: text, list, sticky, rectangle, ellipse, diamond, icon, line, arrow, freedraw, image)\n" +
+            "- draw_raw: { elements, id?, relative_to?, drawing? }\n" +
             "- connect: { from, to, label?, style?, look? } (style: solid|dashed)\n" +
             "- group: { label, members, id?, look? }\n" +
             "- annotate: { target, text, side? }\n" +
@@ -951,9 +1380,9 @@ export function install(server: McpServer, S: ServerState): RegisteredTool[] {
             "- mark: { target, mark, color? } (circle|strike|cross|underline|check|star|question|clear)\n" +
             "- remove: { id }\n" +
             "- highlight: { ids }\n" +
-            "- set_direction: { direction?, root?, reset_positions? } (LR|TB|RL|BT)\n" +
+            "- set_direction: { direction?, root?, reset_positions?, drawing? } (LR|TB|RL|BT)\n" +
             "- read_board: {}\n" +
-            "- clear_board: {}\n" +
+            "- clear_board: { drawing? }\n" +
             "- save_board: { path?, project_dir? }\n" +
             "- finish_plan: { plan, project_dir? }\n" +
             "- get_metrics: {}",

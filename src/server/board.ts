@@ -19,6 +19,7 @@ import type {
   KindStyle,
   LayerOrder,
   LayoutComponent,
+  LayoutDrawing,
   LayoutEdge,
   LayoutFile,
   LayoutGroup,
@@ -320,6 +321,16 @@ const sizeImportance: Record<FontSizeChoice, Importance> = {
   xl: "core",
 };
 
+export interface BoardDrawing {
+  id: string;
+  title: string;
+  direction: Direction;
+  root: string | null;
+  explicit: boolean;
+  createdAt: number;
+  lastAdded?: string | null;
+}
+
 export interface BoardComponent {
   id: string;
   label: string;
@@ -329,6 +340,7 @@ export interface BoardComponent {
   icon: string;
   look: Look;
   place?: NormalizedPlace;
+  drawing?: string;
 }
 
 export interface BoardEdge {
@@ -368,6 +380,7 @@ export interface BoardItem {
   place?: NormalizedPlace;
   near?: string;
   look?: Look;
+  drawing?: string;
   fileId?: string;
   aspect?: number;
   elements?: Array<Record<string, unknown> & { type: string; x?: number; y?: number; width?: number; height?: number }>;
@@ -390,6 +403,7 @@ export interface AddComponentInput {
   icon?: string;
   look?: Look;
   place?: PlaceInput;
+  drawing?: string;
 }
 
 export interface DrawItemInput {
@@ -405,12 +419,26 @@ export interface DrawItemInput {
   src?: string;
   place?: PlaceInput;
   look?: Look;
+  drawing?: string;
 }
 
 export interface DrawRawInput {
   id?: string;
   elements: Array<Record<string, unknown>>;
   relative_to?: string;
+  drawing?: string;
+}
+
+export interface NewDrawingInput {
+  id?: string;
+  title: string;
+  direction?: Direction;
+  link_from?: string;
+}
+
+export interface SwitchDrawingInput {
+  id: string;
+  title?: string;
 }
 
 export interface ConnectInput {
@@ -463,6 +491,27 @@ export interface SetLayoutInput {
   direction?: Direction;
   root?: string;
   reset_positions?: boolean;
+  drawing?: string;
+}
+
+export interface SerializedBoardState {
+  version: 1;
+  title?: string;
+  direction: Direction;
+  root: string | null;
+  activeDrawing?: string;
+  drawings?: BoardDrawing[];
+  components: BoardComponent[];
+  edges: BoardEdge[];
+  groups: BoardGroup[];
+  notes: BoardNote[];
+  items: BoardItem[];
+  marks: BoardMark[];
+  order: Array<[string, LayerOrder]>;
+  pinned: Array<[string, { x: number; y: number }]>;
+  files: Array<LayoutFile & { aspect?: number }>;
+  userElements: unknown[];
+  userSummary: UserBoardSummaryEntry[];
 }
 
 interface BlockLayout {
@@ -481,6 +530,9 @@ type DagreEdgeData = EdgeLabel & {
 };
 
 export class Board {
+  drawings!: Map<string, BoardDrawing>;
+  activeDrawing!: string;
+  drawingOrigins!: Map<string, { x: number; y: number }>;
   components!: Map<string, BoardComponent>;
   edges!: Map<string, BoardEdge>;
   groups!: Map<string, BoardGroup>;
@@ -499,12 +551,17 @@ export class Board {
   rev!: number;
   lastAdded!: string | null;
   sides!: Map<string, "flip" | "keep">;
+  defaultDrawingTitle!: string;
 
   constructor() {
     this.reset();
   }
 
   reset(): void {
+    this.drawings = new Map();
+    this.activeDrawing = "main";
+    this.drawingOrigins = new Map();
+    this.defaultDrawingTitle = "Overview";
     this.components = new Map();
     this.edges = new Map();
     this.groups = new Map();
@@ -525,21 +582,116 @@ export class Board {
     this.sides = new Map();
   }
 
+  /** Migrate state left behind by an older hot-reloaded Board instance. */
+  ensureMigrated(defaultTitle?: string): void {
+    if (!(this.drawings instanceof Map)) this.drawings = new Map();
+    if (!this.activeDrawing) this.activeDrawing = "main";
+    if (!(this.drawingOrigins instanceof Map)) this.drawingOrigins = new Map();
+    if (!this.defaultDrawingTitle) this.defaultDrawingTitle = "Overview";
+    if (defaultTitle && defaultTitle !== "Overview") this.defaultDrawingTitle = defaultTitle;
+    const resolvedTitle = defaultTitle || this.defaultDrawingTitle || "Overview";
+    if (this.drawings.size === 0 && (this.components.size > 0 || this.items.size > 0)) {
+      this.drawings.set("main", {
+        id: "main",
+        title: resolvedTitle,
+        direction: this.direction || "LR",
+        root: this.root ?? null,
+        explicit: false,
+        createdAt: Date.now(),
+        lastAdded: this.lastAdded ?? null,
+      });
+      this.activeDrawing = "main";
+    }
+    const fallback = this.activeDrawing || "main";
+    for (const c of this.components.values()) if (!c.drawing) c.drawing = fallback;
+    for (const it of this.items.values()) if (!it.drawing) it.drawing = fallback;
+  }
+
   // ---- lookups -----------------------------------------------------------
 
   has(id: string): boolean {
     return this.components.has(id) || this.items.has(id) || this.groups.has(id) || this.notes.has(id) || this.edges.has(id);
   }
 
-  resolve(id: string | null | undefined): string | null {
-    if (id == null) return null;
-    const raw = String(id);
-    for (const cand of [raw, slug(raw)]) if (this.has(cand)) return cand;
+  resolveDrawing(rawId: string | null | undefined): BoardDrawing | null {
+    if (rawId == null) return null;
+    const raw = String(rawId).trim();
+    if (!raw) return null;
+    const direct = this.drawings.get(raw) || this.drawings.get(slug(raw));
+    if (direct) return direct;
+    const lower = raw.toLowerCase();
+    for (const d of this.drawings.values()) {
+      if (d.title.toLowerCase() === lower) return d;
+    }
     return null;
   }
 
-  must(id: string, what = "anything"): string {
-    const r = this.resolve(id);
+  newDrawingId(base: string): string {
+    const id = slug(base);
+    if (!this.drawings.has(id) && !this.has(id)) return id;
+    let n = 2;
+    while (this.drawings.has(`${id}-${n}`) || this.has(`${id}-${n}`)) n++;
+    return `${id}-${n}`;
+  }
+
+  ensureDrawing(rawId?: string, defaultTitle = this.defaultDrawingTitle || "Overview"): BoardDrawing {
+    this.ensureMigrated(defaultTitle);
+    if (rawId !== undefined && rawId !== "") {
+      const found = this.resolveDrawing(rawId);
+      if (!found) {
+        const list = [...this.drawings.values()].map((d) => `${d.id} ("${d.title}")`).join(", ") || "none";
+        throw new Error(`Unknown drawing "${rawId}". Existing drawings: ${list}. Call new_drawing to create one.`);
+      }
+      return found;
+    }
+    if (this.drawings.size === 0) {
+      const d: BoardDrawing = {
+        id: "main",
+        title: defaultTitle,
+        direction: this.direction || "LR",
+        root: this.root ?? null,
+        explicit: false,
+        createdAt: Date.now(),
+        lastAdded: this.lastAdded ?? null,
+      };
+      this.drawings.set("main", d);
+      this.activeDrawing = "main";
+      return d;
+    }
+    return this.drawings.get(this.activeDrawing) || [...this.drawings.values()][0]!;
+  }
+
+  drawingOf(id: string): string | null {
+    if (this.components.has(id)) return this.components.get(id)!.drawing || this.activeDrawing || "main";
+    if (this.items.has(id)) return this.items.get(id)!.drawing || this.activeDrawing || "main";
+    if (this.groups.has(id)) {
+      for (const m of this.groups.get(id)!.members) {
+        const d = this.drawingOf(m);
+        if (d) return d;
+      }
+    }
+    if (this.notes.has(id)) return this.drawingOf(this.notes.get(id)!.target);
+    if (this.edges.has(id)) return this.drawingOf(this.edges.get(id)!.from);
+    return null;
+  }
+
+  resolve(id: string | null | undefined, preferredDrawing?: string): string | null {
+    if (id == null) return null;
+    const raw = String(id);
+    const s = slug(raw);
+    if (preferredDrawing) {
+      for (const cand of [raw, s]) {
+        if (this.has(cand) && this.drawingOf(cand) === preferredDrawing) return cand;
+      }
+      const scoped = `${preferredDrawing}-${s}`;
+      if (this.has(scoped) && this.drawingOf(scoped) === preferredDrawing) return scoped;
+    }
+    for (const cand of [raw, s]) if (this.has(cand)) return cand;
+    return null;
+  }
+
+  must(id: string, what = "anything", preferredDrawing?: string): string {
+    const r = this.resolve(id, preferredDrawing);
     if (!r) throw new Error(`Nothing on the board has id "${id}" (looking for ${what}). Call read_board to see the ids.`);
     return r;
   }
@@ -552,53 +704,226 @@ export class Board {
     return `${id}-${n}`;
   }
 
-  normPlace(place: PlaceInput | undefined): NormalizedPlace | undefined {
+  normPlace(place: PlaceInput | undefined, preferredDrawing?: string): NormalizedPlace | undefined {
     if (!place || !place.relative_to) return undefined;
-    const anchor = this.must(place.relative_to, "the thing to place it next to");
+    const anchor = this.must(place.relative_to, "the thing to place it next to", preferredDrawing);
     const side: Side = place.side && SIDES.includes(place.side) ? place.side : "below";
     return { anchor, side, gap: Number.isFinite(place.gap) ? place.gap : undefined, align: place.align };
   }
 
-  // ---- mutations -------------------------------------------------------
+  private normalizeLook(look: Look | undefined): Look {
+    const out: Look = { ...(look || {}) };
+    if (typeof out.link === "string") {
+      const m = /^#drawing:(.+)$/i.exec(out.link.trim());
+      if (m) {
+        const d = this.resolveDrawing(m[1]);
+        out.link = d ? `#drawing:${d.id}` : `#drawing:${slug(m[1])}`;
+      }
+    }
+    return out;
+  }
 
-  addComponent({ id: rawId, label, kind = "service", near, importance, icon, look, place }: AddComponentInput): { id: string; existed: boolean } {
-    const id = rawId ? slug(rawId) : slug(label);
-    if (this.items.has(id) || this.groups.has(id)) throw new Error(`"${id}" is already used by something else on the board; pick another id.`);
+  // ---- drawings & mutations --------------------------------------------
+
+  newDrawing(
+    { id: rawId, title, direction, link_from }: NewDrawingInput,
+    defaultMainTitle = this.defaultDrawingTitle || "Overview",
+  ): { id: string; title: string; linkedFrom?: string } {
+    this.ensureMigrated(defaultMainTitle);
+    const cleanTitle = cleanText(title).trim() || `Drawing ${this.drawings.size + 1}`;
+    const id = rawId ? this.newDrawingId(rawId) : this.newDrawingId(cleanTitle);
+    const onlyEmptyImplicit =
+      this.components.size === 0 &&
+      this.items.size === 0 &&
+      (this.drawings.size === 0 || (this.drawings.size === 1 && ![...this.drawings.values()][0]!.explicit));
+    if (onlyEmptyImplicit) {
+      this.drawings.clear();
+    } else if (this.drawings.size === 0) {
+      const main = this.ensureDrawing(undefined, defaultMainTitle);
+      main.explicit = true;
+    } else {
+      for (const existing of this.drawings.values()) existing.explicit = true;
+    }
+    const dir: Direction = direction || "LR";
+    const d: BoardDrawing = {
+      id,
+      title: cleanTitle,
+      direction: dir,
+      root: null,
+      explicit: true,
+      createdAt: Date.now(),
+      lastAdded: null,
+    };
+    this.drawings.set(id, d);
+    this.activeDrawing = id;
+    this.direction = d.direction;
+    this.root = d.root;
+
+    let linkedFrom: string | undefined;
+    if (link_from) {
+      const fromId = this.must(link_from, "the element to link from");
+      this.restyle(fromId, { link: `#drawing:${id}` });
+      linkedFrom = fromId;
+    }
+    return { id, title: cleanTitle, ...(linkedFrom ? { linkedFrom } : {}) };
+  }
+
+  switchDrawing({ id: rawId, title }: SwitchDrawingInput): { id: string; title: string } {
+    this.ensureMigrated();
+    const d = this.resolveDrawing(rawId);
+    if (!d) {
+      const list = [...this.drawings.values()].map((x) => `${x.id} ("${x.title}")`).join(", ") || "none";
+      throw new Error(`Unknown drawing "${rawId}". Existing drawings: ${list}.`);
+    }
+    this.activeDrawing = d.id;
+    this.direction = d.direction;
+    this.root = d.root;
+    if (title && title.trim()) {
+      d.title = cleanText(title).trim();
+      d.explicit = true;
+    }
+    return { id: d.id, title: d.title };
+  }
+
+  clearDrawing(drawingId: string): void {
+    const ids = new Set<string>();
+    for (const [cid, c] of this.components) if ((c.drawing || this.activeDrawing) === drawingId) ids.add(cid);
+    for (const [iid, it] of this.items) if ((it.drawing || this.activeDrawing) === drawingId) ids.add(iid);
+    for (const id of [...ids]) {
+      if (this.has(id)) this.remove(id);
+    }
+    for (const [gid, g] of [...this.groups]) {
+      if (g.members.length === 0) this.groups.delete(gid);
+    }
+    const d = this.drawings.get(drawingId);
+    if (d) {
+      d.lastAdded = null;
+      d.root = null;
+      if (this.activeDrawing === d.id) this.root = null;
+    }
+  }
+
+  removeDrawing(drawingId: string): void {
+    this.clearDrawing(drawingId);
+    this.drawings.delete(drawingId);
+    if (this.activeDrawing === drawingId) {
+      const first = [...this.drawings.values()][0];
+      this.activeDrawing = first ? first.id : "main";
+      this.direction = first ? first.direction : "LR";
+      this.root = first ? first.root : null;
+    }
+  }
+
+  pin(id: string, worldX: number, worldY: number): void {
+    if (!this.components.has(id) && !this.items.has(id)) return;
+    const dId = this.drawingOf(id) || this.activeDrawing || "main";
+    const origin = this.drawingOrigins.get(dId) || { x: 0, y: 0 };
+    this.pinned.set(id, { x: Math.round(worldX - origin.x), y: Math.round(worldY - origin.y) });
+  }
+
+  addComponent({ id: rawId, label, kind = "service", near, importance, icon, look, place, drawing }: AddComponentInput): { id: string; existed: boolean; drawing: string; renamedFrom?: string } {
+    const placeAnchorId = place?.relative_to ? this.resolve(place.relative_to, this.activeDrawing) : null;
+    const placeAnchorDrawing = placeAnchorId ? this.drawingOf(placeAnchorId) : null;
+    const targetDrawing = drawing
+      ? this.ensureDrawing(drawing)
+      : placeAnchorDrawing
+        ? this.ensureDrawing(placeAnchorDrawing)
+        : this.ensureDrawing(undefined);
+
+    let id = rawId ? slug(rawId) : slug(label);
+    let renamedFrom: string | undefined;
+    if (this.items.has(id) || this.groups.has(id)) {
+      if (!rawId) id = this.newId(id);
+      else throw new Error(`"${id}" is already used by something else on the board; pick another id.`);
+    }
+    if (this.components.has(id)) {
+      const existing = this.components.get(id)!;
+      const existingDrawing = existing.drawing || this.activeDrawing || "main";
+      if (existingDrawing !== targetDrawing.id) {
+        const scoped = `${targetDrawing.id}-${id}`;
+        if (this.components.has(scoped) && (this.components.get(scoped)!.drawing || this.activeDrawing) === targetDrawing.id) {
+          id = scoped;
+        } else {
+          renamedFrom = id;
+          id = this.newId(scoped);
+        }
+      }
+    }
     if (!KINDS[kind]) kind = "generic";
     const wrappedLabel = wrap(cleanText(label), KINDS[kind].shape === "rectangle" ? 18 : 14);
     const existed = this.components.has(id);
     const old: Partial<BoardComponent> = existed ? (this.components.get(id) ?? {}) : {};
-    // Without a hint, a new box goes next to the one drawn just before it,
-    // the way you keep drawing where your pen already is.
-    const prev = this.lastAdded && this.lastAdded !== id ? this.lastAdded : undefined;
+    // Without a hint, a new box goes next to the one drawn just before it
+    // in the same drawing, the way you keep drawing where your pen already is.
+    const prev = targetDrawing.lastAdded && targetDrawing.lastAdded !== id && this.drawingOf(targetDrawing.lastAdded) === targetDrawing.id
+      ? targetDrawing.lastAdded
+      : undefined;
+    let resolvedNear: string | undefined;
+    if (near) {
+      const nr = this.resolve(near, targetDrawing.id);
+      if (nr && this.drawingOf(nr) === targetDrawing.id) resolvedNear = nr;
+    } else {
+      const oldNear = old.near && this.drawingOf(old.near) === targetDrawing.id ? old.near : undefined;
+      resolvedNear = oldNear || prev;
+    }
     const resolvedImp: Importance = importance && IMPORTANCE[importance] ? importance : (old.importance || "normal");
     this.components.set(id, {
       id,
       label: wrappedLabel,
       kind,
       importance: resolvedImp,
-      near: near ? slug(near) : old.near || prev,
+      near: resolvedNear,
       icon: icon !== undefined ? iconFor(icon) : old.icon || "",
-      look: { ...(old.look || {}), ...(look || {}) },
-      place: place ? this.normPlace(place) : old.place,
+      look: this.normalizeLook({ ...(old.look || {}), ...(look || {}) }),
+      place: place ? this.normPlace(place, targetDrawing.id) : old.place,
+      drawing: targetDrawing.id,
     });
-    if (!existed) this.lastAdded = id;
-    return { id, existed };
+    if (!existed) {
+      this.lastAdded = id;
+      targetDrawing.lastAdded = id;
+    }
+    return { id, existed, drawing: targetDrawing.id, ...(renamedFrom ? { renamedFrom } : {}) };
   }
 
   // Anything else you can draw on a whiteboard: text, a list, a sticky note,
   // a plain shape, an icon, a line, a freehand stroke or an image.
   drawItem(
-    { id: rawId, type = "text", text, title, items, icon, points, width, height, src, place, look }: DrawItemInput,
+    { id: rawId, type = "text", text, title, items, icon, points, width, height, src, place, look, drawing }: DrawItemInput,
     fileLoader?: (src: string) => (LayoutFile & { aspect?: number }) | null,
-  ): { id: string; existed: boolean } {
+  ): { id: string; existed: boolean; drawing: string; renamedFrom?: string } {
     if (!ITEM_TYPES.includes(type)) throw new Error(`Unknown type "${type}". Use one of: ${ITEM_TYPES.join(", ")}.`);
+    const placeAnchorId = place?.relative_to ? this.resolve(place.relative_to, this.activeDrawing) : null;
+    const placeAnchorDrawing = placeAnchorId ? this.drawingOf(placeAnchorId) : null;
+    const targetDrawing = drawing
+      ? this.ensureDrawing(drawing)
+      : placeAnchorDrawing
+        ? this.ensureDrawing(placeAnchorDrawing)
+        : this.ensureDrawing(undefined);
+
     const base = rawId || title || text || (items && items[0]) || type;
-    const existed = Boolean(rawId && this.items.has(slug(rawId)));
-    const id = existed ? slug(rawId!) : rawId ? slug(rawId) : this.newId(base);
-    if (!existed && this.has(id)) throw new Error(`"${id}" is already on the board; use update/style/move to change it, or pick another id.`);
+    let id = rawId ? slug(rawId) : this.newId(base);
+    let renamedFrom: string | undefined;
+    if (rawId && this.items.has(id) && (this.items.get(id)!.drawing || this.activeDrawing || "main") !== targetDrawing.id) {
+      const scoped = `${targetDrawing.id}-${id}`;
+      if (this.items.has(scoped) && (this.items.get(scoped)!.drawing || this.activeDrawing) === targetDrawing.id) {
+        id = scoped;
+      } else {
+        renamedFrom = id;
+        id = this.newId(scoped);
+      }
+    }
+    const existed = Boolean(rawId && this.items.has(id));
+    if (!existed && this.has(id)) {
+      if (rawId) {
+        const scoped = `${targetDrawing.id}-${id}`;
+        renamedFrom = id;
+        id = this.newId(scoped);
+      } else {
+        throw new Error(`"${id}" is already on the board; use update/style/move to change it, or pick another id.`);
+      }
+    }
     const old: Partial<BoardItem> = existed ? (this.items.get(id) ?? {}) : {};
-    const it: BoardItem = { ...old, id, type, look: { ...(old.look || {}), ...(look || {}) } };
+    const it: BoardItem = { ...old, id, type, drawing: targetDrawing.id, look: this.normalizeLook({ ...(old.look || {}), ...(look || {}) }) };
     if (text !== undefined) it.text = cleanText(text);
     if (title !== undefined) it.title = cleanText(title);
     if (items !== undefined) it.items = items.map((x) => cleanText(x));
@@ -606,8 +931,10 @@ export class Board {
     if (points !== undefined) it.points = points.map((p) => [Number(p[0]) || 0, Number(p[1]) || 0]);
     if (width !== undefined) it.width = width;
     if (height !== undefined) it.height = height;
-    if (place !== undefined) it.place = this.normPlace(place);
-    else if (!existed) it.near = this.lastAdded || undefined;
+    if (place !== undefined) it.place = this.normPlace(place, targetDrawing.id);
+    else if (!existed) {
+      it.near = targetDrawing.lastAdded && this.drawingOf(targetDrawing.lastAdded) === targetDrawing.id ? targetDrawing.lastAdded : undefined;
+    }
     if (type === "list" && !it.items?.length) {
       it.items = String(it.text || "")
         .split(/\n|,\s*/)
@@ -630,27 +957,34 @@ export class Board {
       if (!it.fileId) throw new Error("An image needs src: a local file path, an http(s) URL or a data: URL.");
     }
     this.items.set(id, it);
-    return { id, existed };
+    return { id, existed, drawing: targetDrawing.id, ...(renamedFrom ? { renamedFrom } : {}) };
   }
 
   // Raw Excalidraw elements, for anything the other tools don't cover.
   // Coordinates are relative to the top-left of relative_to, or absolute.
-  drawRaw({ id: rawId, elements, relative_to }: DrawRawInput): { id: string } {
-    const id = rawId ? slug(rawId) : this.newId("sketch");
-    const anchor = relative_to ? this.must(relative_to, "the anchor") : undefined;
+  drawRaw({ id: rawId, elements, relative_to, drawing }: DrawRawInput): { id: string; drawing: string } {
+    const anchorCandidate = relative_to ? this.resolve(relative_to, this.activeDrawing) : null;
+    const anchorDrawing = anchorCandidate ? this.drawingOf(anchorCandidate) : null;
+    const targetDrawing = drawing
+      ? this.ensureDrawing(drawing)
+      : anchorDrawing
+        ? this.ensureDrawing(anchorDrawing)
+        : this.ensureDrawing(undefined);
+    const id = rawId ? this.newId(rawId) : this.newId("sketch");
+    const anchor = relative_to ? this.must(relative_to, "the anchor", targetDrawing.id) : undefined;
     const allowed = new Set(["rectangle", "ellipse", "diamond", "text", "arrow", "line", "freedraw", "frame"]);
     const els = elements.map((e, i) => {
       const t = String(e.type || "");
       if (!allowed.has(t)) throw new Error(`Element ${i} has type "${String(e.type)}"; use one of ${[...allowed].join(", ")}.`);
       return { ...e, type: t };
     });
-    this.items.set(id, { id, type: "raw", elements: els, anchor });
-    return { id };
+    this.items.set(id, { id, type: "raw", elements: els, anchor, drawing: targetDrawing.id });
+    return { id, drawing: targetDrawing.id };
   }
 
   connect({ from: rawFrom, to: rawTo, label, style = "solid", look }: ConnectInput): { id: string } {
-    const from = this.resolve(rawFrom);
-    const to = this.resolve(rawTo);
+    const from = this.resolve(rawFrom, this.activeDrawing);
+    const to = this.resolve(rawTo, this.activeDrawing);
     for (const [end, raw] of [[from, rawFrom], [to, rawTo]] as const) {
       if (!end || !(this.components.has(end) || this.items.has(end) || this.notes.has(end))) {
         throw new Error(`Unknown thing "${raw}". Draw it first (add_component or draw), then connect.`);
@@ -660,13 +994,13 @@ export class Board {
     const t = to!;
     const id = `e-${f}-${t}`;
     const old = this.edges.get(id);
-    this.edges.set(id, { id, from: f, to: t, label, style, look: { ...(old?.look || {}), ...(look || {}) } });
+    this.edges.set(id, { id, from: f, to: t, label, style, look: this.normalizeLook({ ...(old?.look || {}), ...(look || {}) }) });
     return { id };
   }
 
   group({ id: rawId, label, members: rawMembers, look }: GroupInput): { id: string } {
     const id = slug(rawId || label);
-    const members = rawMembers.map((m) => this.must(m, "a group member"));
+    const members = rawMembers.map((m) => this.must(m, "a group member", this.activeDrawing));
     for (const m of members) {
       if (!this.components.has(m) && !this.items.has(m)) throw new Error(`"${m}" can't go in a group; only boxes and drawn items can.`);
     }
@@ -675,17 +1009,24 @@ export class Board {
       if (g.id !== id) g.members = g.members.filter((m) => !members.includes(m));
     }
     const old = this.groups.get(id);
-    this.groups.set(id, { id, label, members, look: { ...(old?.look || {}), ...(look || {}) } });
+    this.groups.set(id, { id, label, members, look: this.normalizeLook({ ...(old?.look || {}), ...(look || {}) }) });
     return { id };
   }
 
   annotate({ target: rawTarget, text: rawText, side }: AnnotateInput): { id: string } {
-    const target = this.must(rawTarget, "the thing the note is about");
+    const target = this.must(rawTarget, "the thing the note is about", this.activeDrawing);
     const text = wrap(cleanText(rawText), 26);
     if (side) {
       // A note on a chosen side is a sticky placed exactly there.
       const id = this.newId(`n-${target}`);
-      this.items.set(id, { id, type: "sticky", text, look: {}, place: { anchor: target, side } });
+      this.items.set(id, {
+        id,
+        type: "sticky",
+        text,
+        look: {},
+        place: { anchor: target, side },
+        drawing: this.drawingOf(target) || this.activeDrawing,
+      });
       return { id };
     }
     let n = 1;
@@ -696,7 +1037,7 @@ export class Board {
   }
 
   mark({ target: rawTarget, mark, color }: MarkInput): { id: string | null } {
-    const target = this.must(rawTarget, "the thing to mark");
+    const target = this.must(rawTarget, "the thing to mark", this.activeDrawing);
     if (mark === "clear") {
       for (const [k, m] of this.marks) if (m.target === target) this.marks.delete(k);
       return { id: null };
@@ -707,8 +1048,8 @@ export class Board {
   }
 
   move({ id: rawId, relative_to, side = "below", gap, align }: MoveInput): void {
-    const id = this.must(rawId, "the thing to move");
-    const place = this.normPlace({ relative_to, side, gap, align });
+    const id = this.must(rawId, "the thing to move", this.activeDrawing);
+    const place = this.normPlace({ relative_to, side, gap, align }, this.drawingOf(id) || this.activeDrawing);
     if (!place) throw new Error("Missing relative_to target.");
     if (place.anchor === id) throw new Error("Can't place something relative to itself.");
     this.pinned.delete(id);
@@ -722,10 +1063,10 @@ export class Board {
   }
 
   restyle(rawId: string, look: Look): void {
-    const id = this.must(rawId, "the thing to style");
+    const id = this.must(rawId, "the thing to style", this.activeDrawing);
     const target = this.components.get(id) || this.items.get(id) || this.edges.get(id) || this.groups.get(id) || this.notes.get(id);
     if (!target) return;
-    target.look = { ...(target.look || {}), ...look };
+    target.look = this.normalizeLook({ ...(target.look || {}), ...look });
     for (const k of Object.keys(target.look) as Array<keyof Look>) {
       if (target.look[k] === null) delete target.look[k];
     }
@@ -733,7 +1074,18 @@ export class Board {
   }
 
   update({ id: rawId, label, kind, text, importance, icon, items, title }: UpdateInput): void {
-    const id = this.must(rawId);
+    const id = this.resolve(rawId, this.activeDrawing);
+    if (!id) {
+      const d = this.resolveDrawing(rawId);
+      if (d) {
+        if (title || label) {
+          d.title = cleanText(title || label);
+          d.explicit = true;
+        }
+        return;
+      }
+      throw new Error(`Nothing on the board has id "${rawId}" (looking for anything). Call read_board to see the ids.`);
+    }
     if (this.components.has(id)) {
       const c = this.components.get(id)!;
       if (importance && IMPORTANCE[importance]) c.importance = importance;
@@ -756,7 +1108,15 @@ export class Board {
   }
 
   remove(id: string): void {
-    const sid = this.must(id, "the thing to erase");
+    const sid = this.resolve(id, this.activeDrawing);
+    if (!sid) {
+      const d = this.resolveDrawing(id);
+      if (d) {
+        this.removeDrawing(d.id);
+        return;
+      }
+      throw new Error(`Nothing on the board has id "${id}" (looking for the thing to erase). Call read_board to see the ids.`);
+    }
     const dropRefs = (x: string): void => {
       for (const [eid, e] of this.edges) if (e.from === x || e.to === x) this.edges.delete(eid);
       for (const [nid, n] of this.notes) if (n.target === x) this.notes.delete(nid);
@@ -774,6 +1134,10 @@ export class Board {
       }
       this.pinned.delete(x);
       if (this.root === x) this.root = null;
+      for (const d of this.drawings.values()) {
+        if (d.root === x) d.root = null;
+        if (d.lastAdded === x) d.lastAdded = null;
+      }
       this.order.delete(x);
       this.highlights.delete(x);
     };
@@ -796,13 +1160,25 @@ export class Board {
     if (this.marks.has(sid)) { this.marks.delete(sid); return; }
   }
 
-  setLayout({ direction, root, reset_positions }: SetLayoutInput): void {
-    if (direction) this.direction = direction;
-    if (root !== undefined) this.root = root ? this.must(root, "the root of the tree") : null;
+  setLayout({ direction, root, reset_positions, drawing }: SetLayoutInput): void {
+    const d = this.ensureDrawing(drawing);
+    if (direction) d.direction = direction;
+    if (root !== undefined) d.root = root ? this.must(root, "the root of the tree", d.id) : null;
     if (reset_positions) {
-      for (const c of this.components.values()) c.place = undefined;
-      this.pinned.clear();
-      this.sides.clear();
+      for (const c of this.components.values()) {
+        if ((c.drawing || this.activeDrawing) === d.id) {
+          c.place = undefined;
+          this.pinned.delete(c.id);
+          for (const k of [...this.sides.keys()]) if (k.split("|").includes(c.id)) this.sides.delete(k);
+        }
+      }
+      for (const it of this.items.values()) {
+        if ((it.drawing || this.activeDrawing) === d.id) this.pinned.delete(it.id);
+      }
+    }
+    if (d.id === this.activeDrawing) {
+      this.direction = d.direction;
+      this.root = d.root;
     }
   }
 
@@ -881,12 +1257,13 @@ export class Board {
 
   // The hub of the drawing: boxes marked core, or else the one box clearly
   // more connected than any other.
-  coreIds(): string[] {
-    const explicit = [...this.components.values()].filter((c) => c.importance === "core").map((c) => c.id);
+  coreIds(comps: BoardComponent[] = [...this.components.values()], edges: BoardEdge[] = [...this.edges.values()]): string[] {
+    const compIds = new Set(comps.map((c) => c.id));
+    const explicit = comps.filter((c) => c.importance === "core").map((c) => c.id);
     if (explicit.length) return explicit;
     const deg = new Map<string, number>();
-    for (const e of this.edges.values()) {
-      if (!this.components.has(e.from) || !this.components.has(e.to)) continue;
+    for (const e of edges) {
+      if (!compIds.has(e.from) || !compIds.has(e.to)) continue;
       for (const n of [e.from, e.to]) deg.set(n, (deg.get(n) || 0) + 1);
     }
     const ranked = [...deg].sort((a, b) => b[1] - a[1]);
@@ -970,6 +1347,7 @@ export class Board {
   treeLayout(
     g: graphlib.Graph,
     {
+      direction,
       root,
       links,
       reversed,
@@ -977,7 +1355,9 @@ export class Board {
       sizes,
       routed,
       nodeOf: nodeOfEnd,
+      edges,
     }: {
+      direction: Direction;
       root: string;
       links: Array<[string, string]>;
       reversed: (a: string, b: string) => boolean;
@@ -985,9 +1365,10 @@ export class Board {
       sizes: Map<string, Size>;
       routed: Map<string, [string, string]>;
       nodeOf: (id: string) => string | null;
+      edges: BoardEdge[];
     },
   ): void {
-    const vertical = this.direction === "TB" || this.direction === "BT";
+    const vertical = direction === "TB" || direction === "BT";
     const nodes = g.nodes().filter((n) => !n.startsWith("grp:"));
     const dims = (n: string): { cross: number; flow: number; a: number; boxStart: number; boxEnd: number } => {
       const b = blocks.get(n);
@@ -1053,7 +1434,7 @@ export class Board {
     // Rows: one per level, as deep as its deepest block, with room between
     // rows for the connectors and their labels.
     const labelled = new Set<string>();
-    for (const e of this.edges.values()) {
+    for (const e of edges) {
       if (e.label) {
         labelled.add(`${e.from}|${e.to}`);
         labelled.add(`${e.to}|${e.from}`);
@@ -1076,7 +1457,7 @@ export class Board {
     // Neighbours joined by a labelled arrow get room for the label.
     const gapBetween = (a: string, b: string): number => {
       let gGap = sep;
-      for (const e of this.edges.values()) {
+      for (const e of edges) {
         const ends = [nodeOfEnd(e.from), nodeOfEnd(e.to)];
         if (e.label && ends.includes(a) && ends.includes(b)) gGap = Math.max(gGap, edgeLabelSize(e.label).w + 70);
       }
@@ -1121,7 +1502,7 @@ export class Board {
     }
 
     // Generic (cross, flow) -> board (x, y).
-    const sign = this.direction === "BT" || this.direction === "RL" ? -1 : 1;
+    const sign = direction === "BT" || direction === "RL" ? -1 : 1;
     const toXY = (cross: number, flow: number): { x: number; y: number } =>
       vertical ? { x: cross, y: sign * flow } : { x: sign * flow, y: cross };
     for (const n of nodes) {
@@ -1162,22 +1543,50 @@ export class Board {
     }
   }
 
-  layout(): BoardLayout {
-    const comps = [...this.components.values()];
-    const items = [...this.items.values()];
+  private layoutDrawing({
+    drawing,
+    comps,
+    items,
+    edges: drawingEdges,
+    groups: drawingGroups,
+    notes: drawingNotes,
+  }: {
+    drawing: BoardDrawing;
+    comps: BoardComponent[];
+    items: BoardItem[];
+    edges: BoardEdge[];
+    groups: BoardGroup[];
+    notes: BoardNote[];
+  }): {
+    components: LayoutComponent[];
+    edges: LayoutEdge[];
+    groups: LayoutGroup[];
+    notes: LayoutNote[];
+    items: LayoutItem[];
+    rects: Map<string, Rect>;
+    frames: Map<string, Rect>;
+    noteRects: Map<string, Rect>;
+  } {
+    const dir = drawing.direction || "LR";
     const attachSides = new Set<Side>(["below", "above", "left", "right"]);
+    const compIds = new Set(comps.map((c) => c.id));
+    const itemIds = new Set(items.map((it) => it.id));
+    const groupIds = new Set(drawingGroups.map((g) => g.id));
+    const noteIds = new Set(drawingNotes.map((n) => n.id));
+    const edgeById = new Map(drawingEdges.map((e) => [e.id, e]));
+    const inDrawing = (id: string): boolean => compIds.has(id) || itemIds.has(id) || groupIds.has(id) || noteIds.has(id) || edgeById.has(id);
 
     // Things placed on a side of a box travel with that box: the layout
     // treats the box and its attachments as one block, so the space is kept.
     const attachedTo = (it: BoardItem): string | null =>
-      it.type !== "raw" && it.place && attachSides.has(it.place.side) && this.components.has(it.place.anchor) && !this.pinned.has(it.id)
+      it.type !== "raw" && it.place && attachSides.has(it.place.side) && compIds.has(it.place.anchor) && !this.pinned.has(it.id)
         ? it.place.anchor
         : null;
     const freeItem = (it: BoardItem): boolean =>
       it.type !== "raw" &&
       !this.pinned.has(it.id) &&
-      (!it.place || (it.place.side === "inside" && this.groups.has(it.place.anchor)));
-    const movedComp = (c: BoardComponent): boolean => Boolean(c.place && this.resolve(c.place.anchor) && c.place.anchor !== c.id);
+      (!it.place || (it.place.side === "inside" && groupIds.has(it.place.anchor)));
+    const movedComp = (c: BoardComponent): boolean => Boolean(c.place && inDrawing(c.place.anchor) && c.place.anchor !== c.id);
 
     const sizes = new Map<string, Size>();
     for (const c of comps) sizes.set(c.id, this.componentSize(c));
@@ -1185,9 +1594,9 @@ export class Board {
 
     // Which layout node stands for each drawable thing.
     const nodeOf = (id: string): string | null => {
-      if (this.components.has(id)) return movedComp(this.components.get(id)!) ? null : id;
+      if (compIds.has(id)) return movedComp(this.components.get(id)!) ? null : id;
       const it = this.items.get(id);
-      if (!it) return null;
+      if (!it || !itemIds.has(id)) return null;
       if (freeItem(it)) return id;
       const a = attachedTo(it);
       if (a && !movedComp(this.components.get(a)!)) return a;
@@ -1197,9 +1606,9 @@ export class Board {
     // Which way each link runs in the layout. As a tree, everything hangs
     // down from the root whichever way its arrow points. As a flow
     // (left-right), a hub's leaves are balanced on both of its sides.
-    const cores = new Set(this.coreIds());
+    const cores = new Set(this.coreIds(comps, drawingEdges));
     const links: Array<[string, string]> = [];
-    for (const e of this.edges.values()) {
+    for (const e of drawingEdges) {
       const a = nodeOf(e.from);
       const b = nodeOf(e.to);
       if (!a || !b || a === b) continue;
@@ -1207,7 +1616,7 @@ export class Board {
     }
     const pairKey = (a: string, b: string): string => (a < b ? `${a}|${b}` : `${b}|${a}`);
     const depth = new Map<string, number>();
-    const root = this.root ? nodeOf(this.root) : null;
+    const root = drawing.root ? nodeOf(drawing.root) : null;
     if (root) {
       depth.set(root, 0);
       const queue = [root];
@@ -1219,7 +1628,7 @@ export class Board {
         }
       }
     }
-    const flowMode = !root && (this.direction === "LR" || this.direction === "RL");
+    const flowMode = !root && (dir === "LR" || dir === "RL");
     const flips = flowMode ? this.hubFlips(links, cores) : new Set<string>();
     const reversed = (a: string, b: string): boolean =>
       root && depth.has(a) && depth.has(b) ? depth.get(a)! > depth.get(b)! : flips.has(pairKey(a, b));
@@ -1232,7 +1641,7 @@ export class Board {
       busy.get(v)!.add("out");
       busy.get(w)!.add("in");
     }
-    const vertical = this.direction === "TB" || this.direction === "BT";
+    const vertical = dir === "TB" || dir === "BT";
     const flowSide: Record<Direction, { in: Side; out: Side }> = {
       LR: { in: "left", out: "right" },
       RL: { in: "right", out: "left" },
@@ -1242,7 +1651,7 @@ export class Board {
     const crossSide: Side = vertical ? "right" : "below";
     const sideFor = (compId: string, side: Side): Side => {
       const b = busy.get(compId);
-      const fs = flowSide[this.direction];
+      const fs = flowSide[dir];
       if (b && ((side === fs.in && b.has("in")) || (side === fs.out && b.has("out")))) return crossSide;
       return side;
     };
@@ -1285,11 +1694,11 @@ export class Board {
     }
 
     const g = new dagre.graphlib.Graph({ compound: true, multigraph: true });
-    g.setGraph({ rankdir: this.direction, nodesep: 90, edgesep: 40, ranksep: 100, marginx: 40, marginy: 40 });
+    g.setGraph({ rankdir: dir, nodesep: 90, edgesep: 40, ranksep: 100, marginx: 40, marginy: 40 });
     g.setDefaultEdgeLabel(() => ({}));
     for (const c of comps) if (!movedComp(c)) g.setNode(c.id, { width: blocks.get(c.id)!.w, height: blocks.get(c.id)!.h });
     for (const it of items) if (freeItem(it)) g.setNode(it.id, { width: sizes.get(it.id)!.w, height: sizes.get(it.id)!.h });
-    for (const grp of this.groups.values()) {
+    for (const grp of drawingGroups) {
       const ms = grp.members.filter((m) => g.hasNode(m));
       if (!ms.length) continue;
       g.setNode(`grp:${grp.id}`, { label: grp.label, paddingTop: 56, paddingLeft: 36, paddingRight: 36, paddingBottom: 36 });
@@ -1300,7 +1709,7 @@ export class Board {
     }
 
     const routed = new Map<string, [string, string]>();
-    for (const e of this.edges.values()) {
+    for (const e of drawingEdges) {
       const a = nodeOf(e.from);
       const b = nodeOf(e.to);
       if (!a || !b || a === b) continue;
@@ -1320,8 +1729,8 @@ export class Board {
       if (n && n !== x.id && g.hasNode(n)) g.setEdge(n, x.id, { weight: 1, minlen: 1 }, `near-${x.id}`);
     }
 
-    if (root) this.treeLayout(g, { root, links, reversed, blocks, sizes, routed, nodeOf });
-    else dagre.layout(g);
+    if (root) this.treeLayout(g, { direction: dir, root, links, reversed, blocks, sizes, routed, nodeOf, edges: drawingEdges });
+    else if (g.nodeCount() > 0) dagre.layout(g);
 
     const rects = new Map<string, Rect>(); // drawable id -> {x,y,w,h}
     const blockRects = new Map<string, Rect>(); // comp id -> rect of the whole block
@@ -1363,7 +1772,7 @@ export class Board {
     // same boxes (one each way) run side by side and their labels don't sit
     // on top of each other. Ends are trimmed to the actual shapes.
     const edgeRoutes = new Map<string, { pts: Point[]; label: { x: number; y: number } | null; elbow: boolean }>();
-    for (const e of this.edges.values()) {
+    for (const e of drawingEdges) {
       const r = routed.get(e.id);
       if (!r || this.pinned.has(e.from) || this.pinned.has(e.to)) continue;
       const ge = g.edge({ v: r[0], w: r[1], name: e.id }) as DagreEdgeData | undefined;
@@ -1387,7 +1796,7 @@ export class Board {
     for (const it of items) if (!rects.has(it.id) && it.type !== "raw") pending.push({ kind: "item", x: it });
     const frameRect = (gid: string): Rect | null => {
       const grp = this.groups.get(gid);
-      if (!grp) return null;
+      if (!grp || !groupIds.has(gid)) return null;
       const ms = grp.members.map((m) => blockRects.get(m) || rects.get(m)).filter((m): m is Rect => Boolean(m));
       if (!ms.length) return null;
       const x1 = Math.min(...ms.map((m) => m.x)) - 32;
@@ -1400,10 +1809,10 @@ export class Board {
     const edgeLabelRect = (id: string): Rect | null => {
       const r = edgeRoutes.get(id);
       if (r?.label) {
-        const s = edgeLabelSize(this.edges.get(id)?.label);
+        const s = edgeLabelSize(edgeById.get(id)?.label);
         return { x: r.label.x - s.w / 2, y: r.label.y - s.h / 2, w: s.w, h: s.h };
       }
-      const e = this.edges.get(id);
+      const e = edgeById.get(id);
       if (!e) return null;
       const a = rects.get(e.from);
       const b = rects.get(e.to);
@@ -1413,7 +1822,7 @@ export class Board {
       return { x: mx - 10, y: my - 10, w: 20, h: 20 };
     };
     const anchorRect = (id: string): Rect | null =>
-      rects.get(id) || (this.groups.has(id) ? frameRect(id) : null) || noteRects.get(id) || edgeLabelRect(id);
+      rects.get(id) || (groupIds.has(id) ? frameRect(id) : null) || noteRects.get(id) || edgeLabelRect(id);
 
     for (let pass = 0; pass < 6 && pending.length; pass++) {
       for (let i = 0; i < pending.length; i++) {
@@ -1465,6 +1874,7 @@ export class Board {
         return {
           ...c,
           ...rects.get(c.id)!,
+          drawing: drawing.id,
           label: this.componentLabel(c),
           core: cores.has(c.id),
           fontSize: imp.font,
@@ -1474,7 +1884,7 @@ export class Board {
         };
       });
 
-    const edges: LayoutEdge[] = [...this.edges.values()].map((e) => {
+    const edges: LayoutEdge[] = drawingEdges.map((e) => {
       const route = edgeRoutes.get(e.id);
       const a = rects.get(e.from);
       const b = rects.get(e.to);
@@ -1494,8 +1904,8 @@ export class Board {
       };
     });
 
-    const liveGroups = [...this.groups.values()].filter((grp) => grp.members.some((m) => rects.has(m)));
-    const groupOfAny = (id: string): boolean => [...this.groups.values()].some((gItem) => gItem.members.includes(id));
+    const liveGroups = drawingGroups.filter((grp) => grp.members.some((m) => rects.has(m)));
+    const groupOfAny = (id: string): boolean => drawingGroups.some((gItem) => gItem.members.includes(id));
     // A frame also takes in what was placed next to its members (a list under
     // a box, a line under that list), unless it went outside on purpose.
     const tagAlong = (gid: string): Set<string> => {
@@ -1523,7 +1933,7 @@ export class Board {
     );
     const groupOf = (id: string): string | undefined => liveGroups.find((grp) => grp.members.includes(id))?.id;
 
-    const notes = this.placeNotes({ rects, edges, frames, groupOf, anchorRect });
+    const notes = this.placeNotes({ direction: dir, drawingNotes, rects, edges, frames, groupOf, anchorRect });
     for (const n of notes) noteRects.set(n.id, n);
 
     // Grow a group's frame to take in the notes on its members.
@@ -1539,33 +1949,221 @@ export class Board {
         f.h = y2 - f.y;
       }
     }
-    const groups: LayoutGroup[] = liveGroups.map((grp) => ({ ...grp, ...frames.get(grp.id)!, highlight: this.highlights.has(grp.id) }));
+    const groups: LayoutGroup[] = liveGroups.map((grp) => ({ ...grp, ...frames.get(grp.id)!, drawing: drawing.id, highlight: this.highlights.has(grp.id) }));
 
     const outItems: LayoutItem[] = items
       .filter((it) => rects.has(it.id))
       .map((it) => ({
         ...it,
         ...rects.get(it.id)!,
+        drawing: drawing.id,
         content: this.itemText(it),
         highlight: this.highlights.has(it.id),
       }));
 
+    return { components, edges, groups, notes, items: outItems, rects, frames, noteRects };
+  }
+
+  layout(): BoardLayout {
+    this.ensureMigrated();
+    this.drawingOrigins.clear();
+
+    if (this.drawings.size === 0 && this.components.size === 0 && this.items.size === 0) {
+      this.lastLayout = {
+        rev: ++this.rev,
+        direction: this.direction,
+        root: this.root,
+        activeDrawing: this.activeDrawing,
+        drawings: [],
+        components: [],
+        edges: [],
+        groups: [],
+        notes: [],
+        items: [],
+        marks: [],
+        order: Object.fromEntries(this.order),
+        files: [...this.files.values()],
+      };
+      return this.lastLayout;
+    }
+
+    const drawingsList = [...this.drawings.values()];
+    if (!drawingsList.some((d) => d.id === this.activeDrawing) && drawingsList.length > 0) {
+      this.activeDrawing = drawingsList[0]!.id;
+    }
+    const showFrames = drawingsList.length > 1 || drawingsList.some((d) => d.explicit);
+    const DRAWING_GAP = 160;
+    const PAD_X = 48;
+    const PAD_TOP = 48;
+    const PAD_BOTTOM = 44;
+
+    const allComponents: LayoutComponent[] = [];
+    const allEdges: LayoutEdge[] = [];
+    const allGroups: LayoutGroup[] = [];
+    const allNotes: LayoutNote[] = [];
+    const allItems: LayoutItem[] = [];
+    const layoutDrawings: LayoutDrawing[] = [];
+    const worldRects = new Map<string, Rect>();
+    const worldFrames = new Map<string, Rect>();
+    const worldNoteRects = new Map<string, Rect>();
+    const crossEdges: BoardEdge[] = [];
+
+    for (const e of this.edges.values()) {
+      const df = this.drawingOf(e.from);
+      const dt = this.drawingOf(e.to);
+      if (df && dt && df !== dt) crossEdges.push(e);
+    }
+
+    let cursorX = 0;
+    for (const d of drawingsList) {
+      const comps = [...this.components.values()].filter((c) => (c.drawing || this.activeDrawing) === d.id);
+      const items = [...this.items.values()].filter((it) => (it.drawing || this.activeDrawing) === d.id);
+      const itemAndCompIds = new Set([...comps.map((c) => c.id), ...items.map((i) => i.id)]);
+      const drawingNotes = [...this.notes.values()].filter((n) => {
+        const td = this.drawingOf(n.target);
+        return td === d.id;
+      });
+      const noteIds = new Set(drawingNotes.map((n) => n.id));
+      const drawingGroups = [...this.groups.values()].filter((g) => g.members.some((m) => itemAndCompIds.has(m)));
+      const drawingEdges = [...this.edges.values()].filter((e) => {
+        const df = this.drawingOf(e.from);
+        const dt = this.drawingOf(e.to);
+        return (df === d.id && dt === d.id) || ((itemAndCompIds.has(e.from) || noteIds.has(e.from)) && (itemAndCompIds.has(e.to) || noteIds.has(e.to)));
+      });
+
+      const local = this.layoutDrawing({ drawing: d, comps, items, edges: drawingEdges, groups: drawingGroups, notes: drawingNotes });
+      const boundsList: Rect[] = [
+        ...local.components.map((c) => ({ x: c.x, y: c.y, w: c.w, h: c.h })),
+        ...local.items.map((i) => ({ x: i.x, y: i.y, w: i.w, h: i.h })),
+        ...local.groups.map((g) => ({ x: g.x, y: g.y, w: g.w, h: g.h })),
+        ...local.notes.map((n) => ({ x: n.x, y: n.y, w: n.w, h: n.h })),
+      ];
+      for (const e of local.edges) {
+        if (e.labelBox) boundsList.push(e.labelBox);
+        for (const [px, py] of e.points || []) boundsList.push({ x: px, y: py, w: 1, h: 1 });
+      }
+      const validBounds = boundsList.filter((r) => [r.x, r.y, r.w, r.h].every(Number.isFinite));
+
+      let dx = 0;
+      let dy = 0;
+      let frame: Rect;
+      if (!showFrames) {
+        if (validBounds.length) {
+          const minX = Math.min(...validBounds.map((r) => r.x));
+          const minY = Math.min(...validBounds.map((r) => r.y));
+          const maxX = Math.max(...validBounds.map((r) => r.x + r.w));
+          const maxY = Math.max(...validBounds.map((r) => r.y + r.h));
+          frame = { x: minX - PAD_X, y: minY - PAD_TOP, w: maxX - minX + PAD_X * 2, h: maxY - minY + PAD_TOP + PAD_BOTTOM };
+        } else {
+          frame = { x: 0, y: 0, w: 460, h: 300 };
+        }
+      } else if (validBounds.length) {
+        const minX = Math.min(...validBounds.map((r) => r.x));
+        const minY = Math.min(...validBounds.map((r) => r.y));
+        const maxX = Math.max(...validBounds.map((r) => r.x + r.w));
+        const maxY = Math.max(...validBounds.map((r) => r.y + r.h));
+        const frameW = Math.max(360, Math.round(maxX - minX + PAD_X * 2));
+        const frameH = Math.max(240, Math.round(maxY - minY + PAD_TOP + PAD_BOTTOM));
+        dx = Math.round(cursorX + PAD_X - minX);
+        dy = Math.round(PAD_TOP - minY);
+        frame = { x: cursorX, y: 0, w: frameW, h: frameH };
+        cursorX += frameW + DRAWING_GAP;
+      } else {
+        const frameW = 460;
+        const frameH = 300;
+        dx = cursorX + PAD_X;
+        dy = PAD_TOP;
+        frame = { x: cursorX, y: 0, w: frameW, h: frameH };
+        cursorX += frameW + DRAWING_GAP;
+      }
+
+      this.drawingOrigins.set(d.id, { x: dx, y: dy });
+
+      for (const c of local.components) {
+        const shifted = { ...c, x: c.x + dx, y: c.y + dy };
+        allComponents.push(shifted);
+        worldRects.set(shifted.id, { x: shifted.x, y: shifted.y, w: shifted.w, h: shifted.h });
+      }
+      for (const it of local.items) {
+        const shifted = { ...it, x: it.x + dx, y: it.y + dy };
+        allItems.push(shifted);
+        worldRects.set(shifted.id, { x: shifted.x, y: shifted.y, w: shifted.w, h: shifted.h });
+      }
+      for (const g of local.groups) {
+        const shifted = { ...g, x: g.x + dx, y: g.y + dy };
+        allGroups.push(shifted);
+        worldFrames.set(shifted.id, { x: shifted.x, y: shifted.y, w: shifted.w, h: shifted.h });
+      }
+      for (const n of local.notes) {
+        const shifted = { ...n, x: n.x + dx, y: n.y + dy };
+        allNotes.push(shifted);
+        worldNoteRects.set(shifted.id, { x: shifted.x, y: shifted.y, w: shifted.w, h: shifted.h });
+      }
+      for (const e of local.edges) {
+        allEdges.push({
+          ...e,
+          ...(e.points ? { points: e.points.map(([px, py]): Point => [px + dx, py + dy]) } : {}),
+          ...(e.labelBox ? { labelBox: { ...e.labelBox, x: e.labelBox.x + dx, y: e.labelBox.y + dy } } : {}),
+        });
+      }
+
+      const linkedTo = new Set<string>();
+      for (const x of [...comps, ...items, ...drawingGroups, ...drawingEdges]) {
+        const link = x.look?.link?.trim();
+        const m = link ? /^#drawing:([a-z0-9-]+)$/i.exec(link) : null;
+        if (m) {
+          const target = this.resolveDrawing(m[1]);
+          if (target && target.id !== d.id) linkedTo.add(target.id);
+        }
+      }
+
+      layoutDrawings.push({
+        id: d.id,
+        title: d.title,
+        direction: d.direction,
+        root: d.root,
+        x: frame.x,
+        y: frame.y,
+        w: frame.w,
+        h: frame.h,
+        elementCount: comps.length + items.length,
+        active: d.id === this.activeDrawing,
+        explicit: d.explicit,
+        ...(linkedTo.size ? { linkedTo: [...linkedTo] } : {}),
+      });
+    }
+
+    for (const e of crossEdges) {
+      allEdges.push({ ...e });
+    }
+
+    const worldAnchorRect = (id: string): Rect | null =>
+      worldRects.get(id) || worldFrames.get(id) || worldNoteRects.get(id) || null;
+
     const marks: LayoutMark[] = [...this.marks.values()]
       .map((m) => {
-        const r = anchorRect(m.target) || noteRects.get(m.target);
+        const r = worldAnchorRect(m.target);
         return r ? { ...m, x: r.x, y: r.y, w: r.w, h: r.h } : null;
       })
       .filter((m): m is LayoutMark => Boolean(m));
+
+    const activeD = this.drawings.get(this.activeDrawing);
+    if (activeD) {
+      this.direction = activeD.direction;
+      this.root = activeD.root;
+    }
 
     this.lastLayout = {
       rev: ++this.rev,
       direction: this.direction,
       root: this.root,
-      components,
-      edges,
-      groups,
-      notes,
-      items: outItems,
+      activeDrawing: this.activeDrawing,
+      drawings: layoutDrawings,
+      components: allComponents,
+      edges: allEdges,
+      groups: allGroups,
+      notes: allNotes,
+      items: allItems,
       marks,
       order: Object.fromEntries(this.order),
       files: [...this.files.values()],
@@ -1576,12 +2174,16 @@ export class Board {
   // A note goes right next to what it talks about, in the first free spot
   // around it, the way you'd scribble beside a box rather than in a corner.
   placeNotes({
+    direction,
+    drawingNotes,
     rects,
     edges,
     frames,
     groupOf,
     anchorRect,
   }: {
+    direction: Direction;
+    drawingNotes: BoardNote[];
     rects: Map<string, Rect>;
     edges: LayoutEdge[];
     frames: Map<string, Rect>;
@@ -1597,10 +2199,10 @@ export class Board {
       for (let i = 1; i < e.points.length; i++) segs.push([e.points[i - 1], e.points[i]]);
     }
     const gap = 30;
-    const preferBelow = !(this.direction === "TB" || this.direction === "BT");
+    const preferBelow = !(direction === "TB" || direction === "BT");
     const out: LayoutNote[] = [];
 
-    for (const n of this.notes.values()) {
+    for (const n of drawingNotes) {
       const { w, h } = noteSize(n.text);
       const t = rects.get(n.target) || frames.get(n.target) || anchorRect(n.target);
       if (!t) continue;
@@ -1661,20 +2263,35 @@ export class Board {
 
   // ---- reading -----------------------------------------------------------
 
-  summary(): string {
+  summary(viewedDrawing?: string | null): string {
+    this.ensureMigrated();
     const lines: string[] = [];
-    if (!this.components.size && !this.items.size && !this.userSummary.length) return "The board is empty.";
+    const multi = this.drawings.size > 1 || [...this.drawings.values()].some((d) => d.explicit);
+    if (!this.components.size && !this.items.size && !this.userSummary.length && !multi) return "The board is empty.";
+    const L = this.layout();
+    if (L.drawings.length > 1 || L.drawings.some((d) => d.explicit)) {
+      lines.push("Drawings (side-by-side, left to right):");
+      for (const d of L.drawings) {
+        const linksStr = d.linkedTo?.length ? ` [links to: ${d.linkedTo.join(", ")}]` : "";
+        lines.push(`- ${d.id}: "${d.title}"${d.active ? " (active)" : ""} (${d.direction}${d.root ? ` tree from ${d.root}` : ""}, ${d.elementCount} items)${linksStr}`);
+      }
+      if (viewedDrawing && viewedDrawing !== this.activeDrawing && this.drawings.has(viewedDrawing)) {
+        const vd = this.drawings.get(viewedDrawing)!;
+        lines.push(`User is currently viewing drawing: ${vd.id} ("${vd.title}").`);
+      }
+    }
     const lookStr = (l: Look | undefined): string => {
       const keys = Object.entries(l || {}).filter(([k]) => k !== "layer");
       return keys.length ? ` {${keys.map(([k, v]) => `${k}: ${String(v)}`).join(", ")}}` : "";
     };
     const placeStr = (p: NormalizedPlace | undefined): string => (p ? ` ${p.side} ${p.anchor}` : "");
+    const drawingTag = (dId?: string): string => (this.drawings.size > 1 && dId ? ` [drawing ${dId}]` : "");
     const groupOf = (id: string): BoardGroup | undefined => [...this.groups.values()].find((g) => g.members.includes(id));
     if (this.components.size) {
       lines.push("Components:");
       for (const c of this.components.values()) {
         const grp = groupOf(c.id);
-        lines.push(`- ${c.id}: "${c.label}" (${c.kind}${c.importance && c.importance !== "normal" ? `, ${c.importance}` : ""})${c.icon ? ` icon ${c.icon}` : ""}${grp ? ` in group ${grp.id}` : ""}${placeStr(c.place)}${lookStr(c.look)}${this.pinned.has(c.id) ? " [moved by user]" : ""}`);
+        lines.push(`- ${c.id}: "${c.label}" (${c.kind}${c.importance && c.importance !== "normal" ? `, ${c.importance}` : ""})${c.icon ? ` icon ${c.icon}` : ""}${grp ? ` in group ${grp.id}` : ""}${placeStr(c.place)}${lookStr(c.look)}${drawingTag(c.drawing)}${this.pinned.has(c.id) ? " [moved by user]" : ""}`);
       }
     }
     if (this.items.size) {
@@ -1682,7 +2299,7 @@ export class Board {
       for (const it of this.items.values()) {
         const what = it.type === "raw" ? `${(it.elements || []).length} raw elements` : it.type === "image" ? "image" : `"${this.itemText(it).replace(/\n/g, " / ")}"`;
         const grp = groupOf(it.id);
-        lines.push(`- ${it.id}: ${it.type} ${what}${placeStr(it.place)}${it.anchor ? ` relative to ${it.anchor}` : ""}${grp ? ` in group ${grp.id}` : ""}${lookStr(it.look)}`);
+        lines.push(`- ${it.id}: ${it.type} ${what}${placeStr(it.place)}${it.anchor ? ` relative to ${it.anchor}` : ""}${grp ? ` in group ${grp.id}` : ""}${lookStr(it.look)}${drawingTag(it.drawing)}`);
       }
     }
     if (this.edges.size) {
@@ -1703,7 +2320,6 @@ export class Board {
     }
     // Where things actually are, so what Claude says about the picture
     // ("BigQuery on the left") matches what the user sees.
-    const L = this.layout();
     const placed = [
       ...L.components.map((c) => ({ id: c.id, x: c.x, y: c.y, w: c.w, h: c.h })),
       ...L.items.map((i) => ({ id: i.id, x: i.x, y: i.y, w: i.w, h: i.h })),
@@ -1733,5 +2349,82 @@ export class Board {
       for (const u of this.userSummary) lines.push(`- ${u.desc}`);
     }
     return lines.join("\n");
+  }
+
+  /** Export semantic board state as plain JSON-serializable data. */
+  exportState(): SerializedBoardState {
+    this.ensureMigrated();
+    return {
+      version: 1,
+      direction: this.direction,
+      root: this.root,
+      activeDrawing: this.activeDrawing,
+      drawings: [...this.drawings.values()],
+      components: [...this.components.values()],
+      edges: [...this.edges.values()],
+      groups: [...this.groups.values()],
+      notes: [...this.notes.values()],
+      items: [...this.items.values()],
+      marks: [...this.marks.values()],
+      order: [...this.order.entries()],
+      pinned: [...this.pinned.entries()],
+      files: [...this.files.values()],
+      userElements: this.userElements,
+      userSummary: this.userSummary,
+    };
+  }
+
+  /** Replace the current board with a previously exported semantic state. */
+  importState(state: SerializedBoardState): void {
+    this.reset();
+    const validDirs = new Set<Direction>(["LR", "TB", "RL", "BT"]);
+    this.direction = validDirs.has(state.direction) ? state.direction : "LR";
+    this.root = typeof state.root === "string" ? state.root : null;
+    if (Array.isArray(state.drawings) && state.drawings.length > 0) {
+      for (const d of state.drawings) {
+        if (!d?.id) continue;
+        this.drawings.set(d.id, {
+          id: d.id,
+          title: d.title || d.id,
+          direction: validDirs.has(d.direction) ? d.direction : "LR",
+          root: typeof d.root === "string" ? d.root : null,
+          explicit: Boolean(d.explicit),
+          createdAt: typeof d.createdAt === "number" ? d.createdAt : Date.now(),
+          lastAdded: typeof d.lastAdded === "string" ? d.lastAdded : null,
+        });
+      }
+      this.activeDrawing =
+        typeof state.activeDrawing === "string" && this.drawings.has(state.activeDrawing)
+          ? state.activeDrawing
+          : [...this.drawings.keys()][0] || "main";
+      const activeD = this.drawings.get(this.activeDrawing);
+      if (activeD) {
+        this.direction = activeD.direction;
+        this.root = activeD.root;
+      }
+    }
+    for (const c of state.components || []) if (c?.id) this.components.set(c.id, c);
+    for (const e of state.edges || []) if (e?.id) this.edges.set(e.id, e);
+    for (const g of state.groups || []) if (g?.id) this.groups.set(g.id, g);
+    for (const n of state.notes || []) if (n?.id) this.notes.set(n.id, n);
+    for (const it of state.items || []) if (it?.id) this.items.set(it.id, it);
+    for (const m of state.marks || []) if (m?.id) this.marks.set(m.id, m);
+    for (const pair of state.order || []) {
+      if (Array.isArray(pair) && pair[0] && (pair[1] === "front" || pair[1] === "back")) {
+        this.order.set(pair[0], pair[1]);
+      }
+    }
+    for (const pair of state.pinned || []) {
+      if (Array.isArray(pair) && pair[0] && pair[1] && Number.isFinite(pair[1].x) && Number.isFinite(pair[1].y)) {
+        this.pinned.set(pair[0], { x: pair[1].x, y: pair[1].y });
+      }
+    }
+    for (const f of state.files || []) if (f?.id) this.files.set(f.id, f);
+    this.userElements = Array.isArray(state.userElements) ? state.userElements : [];
+    this.userSummary = Array.isArray(state.userSummary) ? state.userSummary : [];
+    this.ensureMigrated(typeof state.title === "string" && state.title && state.title !== "Whiteboard" ? state.title : "Overview");
+    this.highlights.clear();
+    this.lastLayout = null;
+    this.rev = 1;
   }
 }

@@ -11,7 +11,7 @@ import type {
   ExcalidrawLinearElement,
   ExcalidrawTextElement,
 } from "@excalidraw/excalidraw/element/types";
-import type { Point } from "../../src/shared/types.js";
+import type { Point, Rect } from "../../src/shared/types.js";
 import { isClaude } from "./scene.js";
 
 const ease = (t: number): number => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
@@ -143,6 +143,7 @@ export class Animator {
   busy: boolean;
   aborted: boolean;
   _waiters: Set<() => void>;
+  _cancelCamera: (() => void) | null;
 
   constructor(api: ExcalidrawImperativeAPI, { onPen, onBusy }: AnimatorOptions) {
     this.api = api;
@@ -155,6 +156,7 @@ export class Animator {
     this.busy = false;
     this.aborted = false;
     this._waiters = new Set();
+    this._cancelCamera = null;
   }
 
   abort(): void {
@@ -238,12 +240,12 @@ export class Animator {
     this.commit();
   }
 
-  async step(finalEls: readonly ExcalidrawElement[]): Promise<void> {
+  async step(finalEls: readonly ExcalidrawElement[], activeBounds?: Rect | null): Promise<void> {
     this.aborted = false;
     this.busy = true;
     this.onBusy(true);
     try {
-      await this._step(finalEls);
+      await this._step(finalEls, activeBounds);
       if (this.aborted) this.instant(finalEls);
     } finally {
       this.busy = false;
@@ -252,7 +254,7 @@ export class Animator {
     }
   }
 
-  async _step(finalEls: readonly ExcalidrawElement[]): Promise<void> {
+  async _step(finalEls: readonly ExcalidrawElement[], activeBounds?: Rect | null): Promise<void> {
     const prev = this.rendered;
     const finalById = new Map(finalEls.map((e) => [e.id, e]));
     const removed = [...prev.keys()].filter((id) => !finalById.has(id));
@@ -311,15 +313,25 @@ export class Animator {
     });
     if (!added.length) {
       this.rendered = finalById;
-      if (reshaped) await this.ensureVisible(finalEls, moving);
+      if (reshaped) await this.ensureVisible(finalEls, moving, activeBounds);
       return;
     }
 
-    await this.ensureVisible(finalEls, added);
+    await this.ensureVisible(finalEls, added, activeBounds);
 
     // Phase B: draw new things one at a time.
     const addedIds = new Set(added.map((e) => e.id));
     for (const e of added) {
+      const wb = e.customData?.wb as string | undefined;
+      if (wb === "drawing" || wb === "drawingTitle") {
+        const targetOp = e.opacity ?? 100;
+        await this.animate(180, (t) => {
+          this.live.set(e.id, bump(e, { opacity: targetOp * t }));
+        });
+        this.live.set(e.id, e);
+        this.commit();
+        continue;
+      }
       if (isTextEl(e) && e.containerId && addedIds.has(e.containerId)) continue; // written with its container
       if (SHAPES.has(e.type)) {
         await this.traceShape(e);
@@ -422,12 +434,76 @@ export class Animator {
     this.commit();
   }
 
+  // Smoothly pan/zoom the camera to frame an arbitrary scene-coordinate rectangle.
+  focusBounds(
+    bounds: Rect,
+    {
+      pad = 64,
+      topPad = 84,
+      minZoom = 0.2,
+      maxZoom = 1,
+      durationMs = 420,
+    }: { pad?: number; topPad?: number; minZoom?: number; maxZoom?: number; durationMs?: number } = {},
+  ): Promise<void> {
+    this._cancelCamera?.();
+    const s = this.api.getAppState();
+    if (!s.width || !s.height) return Promise.resolve();
+    const minX = bounds.x - pad;
+    const minY = bounds.y - topPad;
+    const maxX = bounds.x + bounds.w + pad;
+    const maxY = bounds.y + bounds.h + pad;
+    const fit = Math.min(s.width / Math.max(1, maxX - minX), s.height / Math.max(1, maxY - minY));
+    const z1 = Math.max(minZoom, Math.min(maxZoom, fit));
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const sx1 = s.width / (2 * z1) - cx;
+    const sy1 = s.height / (2 * z1) - cy;
+    const sx0 = s.scrollX;
+    const sy0 = s.scrollY;
+    const z0 = s.zoom.value;
+    const offX = (cx + sx0) * z0 - s.width / 2;
+    const offY = (cy + sy0) * z0 - s.height / 2;
+    if (Math.hypot(offX, offY) < 20 && Math.abs(z1 - z0) < 0.03) return Promise.resolve();
+    if (document.hidden || durationMs < 1) {
+      this.api.updateScene({
+        appState: { scrollX: sx1, scrollY: sy1, zoom: { value: z1 as NormalizedZoomValue } },
+        captureUpdate: CaptureUpdateAction.NEVER,
+      });
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      const t0 = performance.now();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let doneFlag = false;
+      const finish = (): void => {
+        if (doneFlag) return;
+        doneFlag = true;
+        clearTimeout(timer);
+        if (this._cancelCamera === finish) this._cancelCamera = null;
+        resolve();
+      };
+      this._cancelCamera = finish;
+      const tick = (): void => {
+        if (doneFlag) return;
+        const raw = Math.min(1, (performance.now() - t0) / durationMs);
+        const t = ease(raw);
+        this.api.updateScene({
+          appState: { scrollX: lerp(sx0, sx1, t), scrollY: lerp(sy0, sy1, t), zoom: { value: lerp(z0, z1, t) as NormalizedZoomValue } },
+          captureUpdate: CaptureUpdateAction.NEVER,
+        });
+        if (raw < 1) timer = setTimeout(tick, 16);
+        else finish();
+      };
+      tick();
+    });
+  }
+
   // Step back from the board: keep the drawing (Claude's and the user's) in
   // view. If it fits at a readable size, show all of it, centred. If it has
   // grown too big for that, stay at a readable zoom and pan to what was just
   // drawn, the way you walk along a long whiteboard instead of squinting at
   // it from across the room.
-  async ensureVisible(els: readonly ExcalidrawElement[], focus?: readonly ExcalidrawElement[]): Promise<void> {
+  async ensureVisible(els: readonly ExcalidrawElement[], focus?: readonly ExcalidrawElement[], activeBounds?: Rect | null): Promise<void> {
     const MIN_ZOOM = 0.6;
     const box = (list: readonly ExcalidrawElement[]): { minX: number; minY: number; maxX: number; maxY: number } | null => {
       let minX = Infinity;
@@ -441,10 +517,15 @@ export class Animator {
       }
       return Number.isFinite(minX) ? { minX, minY, maxX, maxY } : null;
     };
-    const all = box([...els, ...this.api.getSceneElements().filter((e) => !isClaude(e))]);
+    const all = activeBounds
+      ? { minX: activeBounds.x - 64, minY: activeBounds.y - 84, maxX: activeBounds.x + activeBounds.w + 64, maxY: activeBounds.y + activeBounds.h + 64 }
+      : (() => {
+          const b = box([...els, ...this.api.getSceneElements().filter((e) => !isClaude(e))]);
+          if (!b) return null;
+          const pad = 70;
+          return { minX: b.minX - pad, minY: b.minY - pad, maxX: b.maxX + pad, maxY: b.maxY + pad };
+        })();
     if (!all) return;
-    const pad = 70;
-    all.minX -= pad; all.minY -= pad; all.maxX += pad; all.maxY += pad;
     const s = this.api.getAppState();
     const z0 = s.zoom.value;
     const fit = Math.min(s.width / (all.maxX - all.minX), s.height / (all.maxY - all.minY));

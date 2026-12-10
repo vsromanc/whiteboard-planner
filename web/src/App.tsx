@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Excalidraw, exportToBlob, serializeAsJSON } from "@excalidraw/excalidraw";
 import type { BinaryFileData, DataURL, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { ExcalidrawElement, FileId } from "@excalidraw/excalidraw/element/types";
@@ -8,8 +8,11 @@ import type {
   ClientTiming,
   ClientToServerMessage,
   ElevenVoice,
+  LayoutDrawing,
   MetricsSnapshot,
   MovedItem,
+  RecentBoard,
+  Rect,
   SavedFiles,
   ServerToClientMessage,
   SttMode,
@@ -34,12 +37,107 @@ const NAMES: Record<string, string> = {
 const ls = (k: string, d: string): string => localStorage.getItem(k) ?? d;
 const fmtMs = (ms: number | null | undefined): string =>
   ms === null || ms === undefined ? "—" : ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(2)}s`;
+const fmtAgo = (ts: number): string => {
+  const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (sec < 60) return "just now";
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  return `${Math.floor(hr / 24)}d ago`;
+};
+
+const TEMPLATES: Array<{ id: string; icon: string; label: string; prompt: string }> = [
+  { id: "arch", icon: "🏗", label: "Architecture", prompt: "Let's design a system architecture. Ask me what we're building." },
+  { id: "flow", icon: "🔀", label: "User flow", prompt: "Let's map out a user flow step by step. Ask me what flow we're designing." },
+  { id: "data", icon: "🗄", label: "Data model", prompt: "Let's design a data model with entities and relationships. Ask me what domain we're modeling." },
+  { id: "compare", icon: "⚖️", label: "Compare options", prompt: "Let's compare a few design options side by side using a decision diagram. Ask me what decision we're weighing." },
+];
 
 interface ChatMessage {
   key: number;
   who: "user" | "claude";
   text: string;
   shown: number;
+  drawingId?: string;
+  drawingTitle?: string;
+}
+
+const escapeRegex = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function renderPlainWithDrawingTitles(
+  text: string,
+  drawings: LayoutDrawing[],
+  onNavigate: (id: string) => void,
+  keyPrefix: string,
+): ReactNode {
+  const candidates = drawings
+    .filter((d) => d.title.trim().length >= 3)
+    .slice()
+    .sort((a, b) => b.title.length - a.title.length);
+  if (drawings.length < 2 || !candidates.length || !text) return text;
+
+  const byLower = new Map(candidates.map((d) => [d.title.trim().toLowerCase(), d]));
+  const pattern = new RegExp(`(?<![\\w])(${candidates.map((d) => escapeRegex(d.title.trim())).join("|")})(?![\\w])`, "gi");
+  const out: ReactNode[] = [];
+  let last = 0;
+  let match: RegExpExecArray | null;
+  let idx = 0;
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > last) out.push(text.slice(last, match.index));
+    const matched = match[1];
+    const target = byLower.get(matched.toLowerCase());
+    if (target) {
+      out.push(
+        <button
+          key={`${keyPrefix}-t-${idx++}`}
+          type="button"
+          className="chat-drawing-link"
+          onClick={() => onNavigate(target.id)}
+          title={`Jump to "${target.title}"`}
+        >
+          {matched} ↗
+        </button>,
+      );
+    } else {
+      out.push(matched);
+    }
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out.length ? out : text;
+}
+
+function renderMessageText(text: string, drawings: LayoutDrawing[], onNavigate: (id: string) => void): ReactNode {
+  if (!text) return text;
+  const linkRe = /\[([^\]]+)\]\(#drawing:([a-z0-9-]+)\)/gi;
+  const nodes: ReactNode[] = [];
+  let last = 0;
+  let match: RegExpExecArray | null;
+  let idx = 0;
+  while ((match = linkRe.exec(text)) !== null) {
+    if (match.index > last) {
+      nodes.push(renderPlainWithDrawingTitles(text.slice(last, match.index), drawings, onNavigate, `p-${idx}`));
+    }
+    const label = match[1];
+    const targetId = match[2];
+    nodes.push(
+      <button
+        key={`l-${idx++}`}
+        type="button"
+        className="chat-drawing-link"
+        onClick={() => onNavigate(targetId)}
+        title={`Jump to drawing "${label}"`}
+      >
+        {label} ↗
+      </button>,
+    );
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) {
+    nodes.push(renderPlainWithDrawingTitles(text.slice(last), drawings, onNavigate, `p-${idx}`));
+  }
+  return nodes.length ? nodes : text;
 }
 
 interface PlanState {
@@ -101,12 +199,28 @@ export default function App() {
   const [planSent, setPlanSent] = useState(false);
   const [cancelled, setCancelled] = useState(false);
   const [cancelledOverlay, setCancelledOverlay] = useState(false);
+  const [recentBoards, setRecentBoards] = useState<RecentBoard[]>([]);
+  const [hasBoardContent, setHasBoardContent] = useState(false);
+  const [startDismissed, setStartDismissed] = useState(false);
+  const [resumeMenuOpen, setResumeMenuOpen] = useState(false);
+  const [drawings, setDrawings] = useState<LayoutDrawing[]>([]);
+  const [activeDrawingId, setActiveDrawingId] = useState<string>("main");
+  const [viewedDrawingId, setViewedDrawingId] = useState<string | null>(null);
+  const [drawingsOpen, setDrawingsOpen] = useState<boolean>(false);
+  const [navHistory, setNavHistory] = useState<string[]>([]);
+  const [addingDrawing, setAddingDrawing] = useState(false);
+  const [newDrawingDraft, setNewDrawingDraft] = useState("");
 
   const wsRef = useRef<WebSocket | null>(null);
   const animRef = useRef<Animator | null>(null);
   const queueRef = useRef<Promise<unknown>>(Promise.resolve());
   const pinsRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+  const prevOriginsRef = useRef<Map<string, { x: number; y: number }>>(new Map());
   const layoutRef = useRef<BoardLayout | null>(null);
+  const drawingsToggledRef = useRef(false);
+  const viewedDrawingRef = useRef<string | null>(null);
+  viewedDrawingRef.current = viewedDrawingId;
+  const navigateRef = useRef<(id: string | "all", opts?: { recordBack?: boolean; notifyServer?: boolean }) => void>(() => {});
   const speakerRef = useRef<Speaker | null>(null);
   if (!speakerRef.current) speakerRef.current = new Speaker();
   const micRef = useRef<Mic | null>(null);
@@ -209,6 +323,7 @@ export default function App() {
   // or labels are measured too narrow and get clipped at the edges.
   const fontsFor = async (layout: BoardLayout): Promise<void> => {
     const texts = [
+      ...(layout.drawings || []).map((d) => d.title),
       ...layout.components.map((c) => c.label),
       ...(layout.items || []).map((i) => i.content || i.text || ""),
       ...(layout.notes || []).map((n) => n.text),
@@ -248,12 +363,83 @@ export default function App() {
     return toElements(buildSkeleton(layout, pinsRef.current), prev);
   };
 
+  const syncLayoutDrawings = (layout: BoardLayout, resetOrigins = false): void => {
+    const list = layout.drawings || [];
+    const nextOrigins = new Map(list.map((d) => [d.id, { x: d.x, y: d.y }]));
+    if (!resetOrigins && prevOriginsRef.current.size > 0) {
+      const shiftPin = (id: string, dId?: string): void => {
+        const pin = pinsRef.current.get(id);
+        const key = dId || layout.activeDrawing;
+        const prevO = prevOriginsRef.current.get(key);
+        const nextO = nextOrigins.get(key);
+        if (!pin || !prevO || !nextO) return;
+        const dx = nextO.x - prevO.x;
+        const dy = nextO.y - prevO.y;
+        if (dx || dy) pinsRef.current.set(id, { x: pin.x + dx, y: pin.y + dy });
+      };
+      for (const c of layout.components) shiftPin(c.id, c.drawing);
+      for (const it of layout.items || []) shiftPin(it.id, it.drawing);
+    }
+    prevOriginsRef.current = nextOrigins;
+    setDrawings(list);
+    setActiveDrawingId(layout.activeDrawing || "main");
+    if (list.length >= 2 && !drawingsToggledRef.current) setDrawingsOpen(true);
+  };
+
+  const activeBoundsOf = (layout: BoardLayout): Rect | null => {
+    const list = layout.drawings || [];
+    if (list.length <= 1 && !list.some((d) => d.explicit)) return null;
+    const d = list.find((x) => x.id === layout.activeDrawing);
+    return d ? { x: d.x, y: d.y, w: d.w, h: d.h } : null;
+  };
+
+  const navigateToDrawing = useCallback((id: string | "all", opts?: { recordBack?: boolean; notifyServer?: boolean }) => {
+    const anim = animRef.current;
+    const layout = layoutRef.current;
+    if (!anim) return;
+    if (id === "all") {
+      const list = layout?.drawings || [];
+      let bounds: Rect | null = null;
+      if (list.length > 0) {
+        const minX = Math.min(...list.map((d) => d.x));
+        const minY = Math.min(...list.map((d) => d.y));
+        const maxX = Math.max(...list.map((d) => d.x + d.w));
+        const maxY = Math.max(...list.map((d) => d.y + d.h));
+        bounds = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+      } else if (api) {
+        const els = api.getSceneElements().filter((e) => !e.isDeleted);
+        if (els.length) {
+          const minX = Math.min(...els.map((e) => e.x));
+          const minY = Math.min(...els.map((e) => e.y));
+          const maxX = Math.max(...els.map((e) => e.x + e.width));
+          const maxY = Math.max(...els.map((e) => e.y + e.height));
+          bounds = { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+        }
+      }
+      if (bounds) void anim.focusBounds(bounds, { pad: 70, topPad: 90, minZoom: 0.15, maxZoom: 1 });
+      setViewedDrawingId(null);
+      if (opts?.notifyServer !== false) send({ type: "focus_drawing", id: "all" });
+      return;
+    }
+    const list = layout?.drawings || [];
+    const target = list.find((d) => d.id === id) || list.find((d) => d.title.toLowerCase() === id.toLowerCase());
+    if (!target) return;
+    if (opts?.recordBack && viewedDrawingRef.current && viewedDrawingRef.current !== target.id) {
+      const prevId = viewedDrawingRef.current;
+      setNavHistory((h) => (h[h.length - 1] === prevId ? h : [...h.slice(-9), prevId]));
+    }
+    void anim.focusBounds({ x: target.x, y: target.y, w: target.w, h: target.h });
+    setViewedDrawingId(target.id);
+    if (opts?.notifyServer !== false) send({ type: "focus_drawing", id: target.id });
+  }, [api]);
+  navigateRef.current = navigateToDrawing;
+
   // Speak one sentence and show it as a caption that types along with the
   // voice. Resolves once the voice has started, so the pen can draw while
   // Claude is still talking; speechEndRef resolves when it has finished.
-  const startSpeech = (text: string, h: PreparedSpeech | null): Promise<void> => {
+  const startSpeech = (text: string, h: PreparedSpeech | null, drawingId?: string, drawingTitle?: string): Promise<void> => {
     const key = ++msgKey.current;
-    setMessages((m) => [...m, { key, who: "claude", text, shown: 0 }]);
+    setMessages((m) => [...m, { key, who: "claude", text, shown: 0, drawingId, drawingTitle }]);
     speakingRef.current = true;
     setSpeaking(true);
     if (!h) {
@@ -303,6 +489,17 @@ export default function App() {
         if (msg.host) setHost(msg.host);
         if (msg.hostProduct) setHostProduct(msg.hostProduct);
         if (msg.metrics) setMetrics(msg.metrics);
+        if (msg.recentBoards) setRecentBoards(msg.recentBoards);
+        const snapshotHasContent = Boolean(
+          msg.layout.components.length ||
+          (msg.layout.items?.length ?? 0) ||
+          (msg.layout.notes?.length ?? 0) ||
+          (msg.layout.groups?.length ?? 0) ||
+          (msg.layout.drawings?.length ?? 0) > 1 ||
+          msg.layout.drawings?.some((d) => d.explicit) ||
+          msg.userElements?.length,
+        );
+        setHasBoardContent(snapshotHasContent);
         if (!msg.transcript.length) {
           setPlan(null);
           setFinishing(false);
@@ -311,36 +508,71 @@ export default function App() {
           setCancelledOverlay(false);
           cutActiveRef.current = false;
           setInterrupted(false);
+          if (!snapshotHasContent) {
+            setStartDismissed(false);
+            setResumeMenuOpen(false);
+            setNavHistory([]);
+            setViewedDrawingId(null);
+          }
         }
         if (msg.title) { setTitle(msg.title); document.title = `${msg.title} · Skiss`; }
-        setMessages(msg.transcript.map((t) => ({ key: ++msgKey.current, who: t.who, text: t.text, shown: t.text.length })));
+        setMessages(msg.transcript.map((t) => ({
+          key: ++msgKey.current,
+          who: t.who,
+          text: t.text,
+          shown: t.text.length,
+          drawingId: t.drawingId,
+          drawingTitle: t.drawingTitle,
+        })));
+        pinsRef.current = new Map();
+        syncLayoutDrawings(msg.layout, true);
         void enqueue(async () => {
           if (anim && api) {
             const hasUser = api.getSceneElements().some((e) => !isClaude(e));
             if (!hasUser && msg.userElements?.length) {
-              api.updateScene({ elements: [...api.getSceneElementsIncludingDeleted(), ...(msg.userElements as ExcalidrawElement[])] });
+              const activeUser = (msg.userElements as ExcalidrawElement[]).filter((e) => !e.isDeleted);
+              api.updateScene({ elements: [...api.getSceneElementsIncludingDeleted().filter(isClaude), ...activeUser] });
             }
-            if (!msg.userElements?.length && msg.layout.components.length === 0) {
+            if (!msg.userElements?.length && !snapshotHasContent) {
               // Fresh board: drop anything the user drew in an earlier session.
               api.updateScene({ elements: api.getSceneElements().filter(isClaude) });
             }
-            pinsRef.current = new Map();
             await fontsFor(msg.layout);
             const els = finalElements(msg.layout);
             anim.instant(els);
-            await anim.ensureVisible(els);
+            const urlDrawing = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("drawing") : null;
+            const list = msg.layout.drawings || [];
+            const targetD = urlDrawing ? list.find((d) => d.id === urlDrawing) : list.length > 1 ? list.find((d) => d.id === msg.layout.activeDrawing) : null;
+            if (targetD) {
+              await anim.focusBounds({ x: targetD.x, y: targetD.y, w: targetD.w, h: targetD.h });
+              setViewedDrawingId(targetD.id);
+            } else {
+              const focusEls = els.length ? els : api.getSceneElements();
+              if (focusEls.length) await anim.ensureVisible(focusEls);
+            }
           }
         });
         break;
       }
       case "step": {
-        if (userBlocking()) {
+        syncLayoutDrawings(msg.layout);
+        if (
+          msg.layout.components.length ||
+          (msg.layout.items?.length ?? 0) ||
+          (msg.layout.notes?.length ?? 0) ||
+          (msg.layout.groups?.length ?? 0) ||
+          (msg.layout.drawings?.length ?? 0) > 1 ||
+          msg.layout.drawings?.some((d) => d.explicit)
+        ) {
+          setHasBoardContent(true);
+        }
+        if (userBlocking() && msg.seq > 0) {
           send({ type: "ack", seq: msg.seq, interrupted: true });
           break;
         }
         const enqAt = performance.now();
         void enqueue(async () => {
-          if (userBlocking()) {
+          if (userBlocking() && msg.seq > 0) {
             send({ type: "ack", seq: msg.seq, interrupted: true });
             return;
           }
@@ -353,15 +585,18 @@ export default function App() {
             fontsMs = Math.round(performance.now() - f0);
             const els = finalElements(msg.layout);
             const a0 = performance.now();
-            await anim.step(els);
+            if (msg.seq === 0) anim.instant(els);
+            else await anim.step(els, activeBoundsOf(msg.layout));
             animateMs = Math.round(performance.now() - a0);
           }
-          send({
-            type: "ack",
-            seq: msg.seq,
-            ...(anim?.aborted || userBlocking() ? { interrupted: true } : {}),
-            timing: { queueWaitMs, fontsMs, animateMs },
-          });
+          if (msg.seq > 0) {
+            send({
+              type: "ack",
+              seq: msg.seq,
+              ...(anim?.aborted || userBlocking() ? { interrupted: true } : {}),
+              timing: { queueWaitMs, fontsMs, animateMs },
+            });
+          }
         });
         break;
       }
@@ -386,7 +621,7 @@ export default function App() {
             return;
           }
           const s0 = performance.now();
-          await startSpeech(text, h);
+          await startSpeech(text, h, msg.entry.drawingId, msg.entry.drawingTitle);
           const ttsStartMs = Math.round(performance.now() - s0);
           send({
             type: "ack",
@@ -406,7 +641,17 @@ export default function App() {
         window.location.reload();
         break;
       case "transcript":
-        setMessages((m) => [...m, { key: ++msgKey.current, who: msg.entry.who, text: msg.entry.text, shown: msg.entry.text.length }]);
+        setMessages((m) => [
+          ...m,
+          {
+            key: ++msgKey.current,
+            who: msg.entry.who,
+            text: msg.entry.text,
+            shown: msg.entry.text.length,
+            drawingId: msg.entry.drawingId,
+            drawingTitle: msg.entry.drawingTitle,
+          },
+        ]);
         break;
       case "listening":
         listeningRef.current = !!msg.on;
@@ -439,6 +684,9 @@ export default function App() {
       case "title":
         setTitle(msg.title);
         document.title = `${msg.title} · Skiss`;
+        break;
+      case "focus_drawing":
+        navigateRef.current(msg.id, { notifyServer: false });
         break;
       case "export":
         if (!api) break;
@@ -494,7 +742,24 @@ export default function App() {
       };
     };
     connect();
-    return () => { closed = true; wsRef.current?.close(); };
+    const onPageHide = (): void => {
+      closed = true;
+      try { wsRef.current?.close(1000, "page closed"); } catch { /* ignore */ }
+    };
+    const onPageShow = (ev: PageTransitionEvent): void => {
+      if (ev.persisted && closed) {
+        closed = false;
+        connect();
+      }
+    };
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      closed = true;
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
+      wsRef.current?.close();
+    };
   }, [api, onServerMessage, loadVoiceStatus]);
 
   // Tell the server what the user drew, and which of Claude's boxes they moved.
@@ -518,6 +783,7 @@ export default function App() {
         }
       }
       const user = elements.filter((e) => !isClaude(e) && !e.isDeleted);
+      if (user.length > 0) setHasBoardContent(true);
       send({ type: "user_board", elements: user, summary: describeUserBoard(elements), moved });
     }, 700);
   }, []);
@@ -531,13 +797,19 @@ export default function App() {
   const boardHints = (): string[] => {
     const l = layoutRef.current;
     if (!l) return [];
-    return [...(l.components || []), ...(l.edges || []), ...(l.groups || [])]
-      .map((x) => x.label)
+    return [
+      ...(l.drawings || []).map((d) => d.title),
+      ...(l.components || []).map((c) => c.label),
+      ...(l.edges || []).map((e) => e.label),
+      ...(l.groups || []).map((g) => g.label),
+    ]
       .filter((x): x is string => Boolean(x))
       .flatMap((t) => String(t).split(/\n/));
   };
 
   const userSaid = (text: string, source?: "voice" | "typed", timing: ClientTiming | null = null): void => {
+    setStartDismissed(true);
+    setResumeMenuOpen(false);
     send({ type: "user_message", text, ...(source ? { source } : {}), ...(timing ? { timing } : {}) });
     setDraft("");
   };
@@ -588,6 +860,8 @@ export default function App() {
   const startTalk = async ({ auto = false }: { auto?: boolean } = {}): Promise<void> => {
     if (recRef.current) return;
     setMicError("");
+    setStartDismissed(true);
+    setResumeMenuOpen(false);
     // Talking over Claude interrupts it, like in a real conversation.
     cutIn();
     const mode = sttRef.current;
@@ -739,6 +1013,21 @@ export default function App() {
         if (recRef.current) { stopTalk("cancel"); return; }
         if (!listeningRef.current) { cutIn(); return; }
       }
+      if (e.altKey && !e.metaKey && !e.ctrlKey && !typing(e.target)) {
+        if (e.key === "0") {
+          e.preventDefault();
+          navigateRef.current("all");
+          return;
+        }
+        if (/^[1-9]$/.test(e.key)) {
+          const d = layoutRef.current?.drawings?.[Number(e.key) - 1];
+          if (d) {
+            e.preventDefault();
+            navigateRef.current(d.id, { recordBack: true });
+            return;
+          }
+        }
+      }
       if (e.code !== "Space" || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
@@ -764,6 +1053,8 @@ export default function App() {
 
   const onDraftChange = (e: ChangeEvent<HTMLTextAreaElement>): void => {
     setDraft(e.target.value);
+    setStartDismissed(true);
+    setResumeMenuOpen(false);
     // Starting to type while Claude is talking counts as cutting in.
     cutIn();
   };
@@ -855,6 +1146,41 @@ export default function App() {
     : "Hold Space or the 🎤 to talk · Enter sends typed text";
 
   const lastClaude = [...messages].reverse().find((m) => m.who === "claude");
+  const showStartStrip =
+    connected &&
+    !sessionEnded &&
+    !plan &&
+    !cancelled &&
+    !finishing &&
+    !startDismissed &&
+    !hasBoardContent &&
+    !recording &&
+    !transcribing &&
+    !messages.some((m) => m.who === "user");
+
+  const resumeSavedBoard = (id: string): void => {
+    cutIn();
+    setStartDismissed(true);
+    setResumeMenuOpen(false);
+    setHasBoardContent(true);
+    send({ type: "resume_board", id });
+  };
+
+  const startWithPrompt = (prompt: string): void => {
+    cutIn();
+    setStartDismissed(true);
+    setResumeMenuOpen(false);
+    userSaid(prompt, "typed");
+  };
+
+  const toggleMute = (): void => {
+    if (tts === "off") {
+      setTtsPick("auto");
+    } else {
+      speakerRef.current?.stop();
+      setTtsPick("off");
+    }
+  };
   const metricTurns = (metrics?.turns || []).filter((t) => t.turn > 0 || t.steps?.length > 0);
   const lastUserTurn = [...metricTurns].reverse().find((t) => t.turn > 0);
   const copyMetricsJson = (): void => {
@@ -865,15 +1191,55 @@ export default function App() {
     }).catch(() => {});
   };
 
-  // Showing or hiding the chat changes the board's width: refit the drawing.
+  // Showing or hiding the chat or drawings rail changes the board's width: refit the view.
   useEffect(() => {
     localStorage.setItem("wb-chat", chatOpen ? "1" : "0");
     const t = setTimeout(() => {
       const anim = animRef.current;
-      if (anim && anim.rendered.size) void anim.ensureVisible([...anim.rendered.values()]);
+      const layout = layoutRef.current;
+      if (!anim) return;
+      const ab = layout ? activeBoundsOf(layout) : null;
+      if (ab) void anim.focusBounds(ab);
+      else if (anim.rendered.size) void anim.ensureVisible([...anim.rendered.values()]);
     }, 120);
     return () => clearTimeout(t);
-  }, [chatOpen]);
+  }, [chatOpen, drawingsOpen]);
+
+  const toggleDrawingsRail = (): void => {
+    drawingsToggledRef.current = true;
+    setDrawingsOpen((o) => !o);
+  };
+
+  const submitNewDrawing = (e: FormEvent): void => {
+    e.preventDefault();
+    const t = newDrawingDraft.trim();
+    if (!t) return;
+    setStartDismissed(true);
+    setResumeMenuOpen(false);
+    setNewDrawingDraft("");
+    setAddingDrawing(false);
+    send({ type: "create_drawing", title: t });
+  };
+
+  const goBackDrawing = (): void => {
+    if (!navHistory.length) return;
+    const prev = navHistory[navHistory.length - 1];
+    setNavHistory((h) => h.slice(0, -1));
+    navigateToDrawing(prev, { recordBack: false });
+  };
+
+  const onCanvasScroll = useCallback((scrollX: number, scrollY: number, zoom: { value: number }) => {
+    const list = layoutRef.current?.drawings;
+    if (!api || !list || list.length < 2) return;
+    const s = api.getAppState();
+    if (!s.width || !s.height || !zoom.value) return;
+    const cx = s.width / (2 * zoom.value) - scrollX;
+    const cy = s.height / (2 * zoom.value) - scrollY;
+    const hit = list.find((d) => cx >= d.x - 40 && cx <= d.x + d.w + 40 && cy >= d.y - 80 && cy <= d.y + d.h + 40);
+    if (hit && hit.id !== viewedDrawingRef.current) {
+      setViewedDrawingId(hit.id);
+    }
+  }, [api]);
 
   return (
     <div className="app">
@@ -888,6 +1254,13 @@ export default function App() {
             <option value={2}>fast</option>
           </select>
         </label>
+        <button
+          className={`drawingsbtn ${drawingsOpen ? "on" : ""}`}
+          onClick={toggleDrawingsRail}
+          title={drawingsOpen ? "Hide drawings list" : "Show drawings list (Alt+1..9 to jump)"}
+        >
+          ◫ Drawings{drawings.length > 1 ? ` (${drawings.length})` : ""}
+        </button>
         <button className="chatbtn" onClick={() => setChatOpen((o) => !o)} title={chatOpen ? "Hide the chat to give the board more room" : "Show the chat"}>
           {chatOpen ? "Hide chat" : "Show chat"}
         </button>
@@ -1115,13 +1488,216 @@ export default function App() {
         </div>
       )}
       <main>
+        <aside className={`drawings-rail ${drawingsOpen ? "" : "closed"}`} aria-label="Drawings navigator">
+          <div className="drawings-head">
+            <span className="drawings-title">Drawings {drawings.length > 0 ? <span className="drawings-count">{drawings.length}</span> : null}</span>
+            <div className="drawings-head-actions">
+              {drawings.length > 1 && (
+                <button
+                  type="button"
+                  className="drawings-fitall"
+                  onClick={() => navigateToDrawing("all")}
+                  title="Zoom out to see all drawings side by side (Alt+0)"
+                >
+                  ⊞ All
+                </button>
+              )}
+              <button
+                type="button"
+                className="drawings-close"
+                onClick={toggleDrawingsRail}
+                title="Hide drawings list"
+                aria-label="Hide drawings list"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+          {navHistory.length > 0 && (() => {
+            const backId = navHistory[navHistory.length - 1];
+            const backDrawing = drawings.find((d) => d.id === backId);
+            return (
+              <button type="button" className="drawing-back" onClick={goBackDrawing} title="Return to previous drawing">
+                ← Back to {backDrawing?.title || backId}
+              </button>
+            );
+          })()}
+          <div className="drawings-list">
+            {drawings.length === 0 ? (
+              <div className="drawings-empty">Start drawing or add a side-by-side drawing below.</div>
+            ) : (
+              drawings.map((d, idx) => {
+                const isViewed = viewedDrawingId ? d.id === viewedDrawingId : d.active;
+                return (
+                  <div key={d.id} className={`drawing-entry ${isViewed ? "viewed" : ""}`}>
+                    <button
+                      type="button"
+                      className={`drawing-item ${isViewed ? "viewed" : ""} ${d.active ? "agent-active" : ""}`}
+                      onClick={() => navigateToDrawing(d.id, { recordBack: true })}
+                      title={`Jump to "${d.title}"${idx < 9 ? ` (Alt+${idx + 1})` : ""}`}
+                    >
+                      <span className="drawing-idx">{idx + 1}</span>
+                      <span className="drawing-name">{d.title}</span>
+                      {d.active && drawings.length > 1 && <span className="drawing-active-dot" title="Active drawing for assistant" />}
+                      <span className="drawing-meta">{d.elementCount}</span>
+                    </button>
+                    {d.linkedTo && d.linkedTo.length > 0 && (
+                      <div className="drawing-sublinks">
+                        {d.linkedTo.map((tid) => {
+                          const target = drawings.find((x) => x.id === tid);
+                          return (
+                            <button
+                              key={tid}
+                              type="button"
+                              className="drawing-sublink"
+                              onClick={() => navigateToDrawing(tid, { recordBack: true })}
+                              title={`Follow link to "${target?.title || tid}"`}
+                            >
+                              ↗ {target?.title || tid}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+          <div className="drawings-footer">
+            {addingDrawing ? (
+              <form className="drawings-newform" onSubmit={submitNewDrawing}>
+                <input
+                  type="text"
+                  value={newDrawingDraft}
+                  onChange={(e) => setNewDrawingDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      setAddingDrawing(false);
+                      setNewDrawingDraft("");
+                    }
+                  }}
+                  placeholder="Drawing title…"
+                  autoFocus
+                />
+                <div className="drawings-newactions">
+                  <button type="submit" className="small" disabled={!newDrawingDraft.trim()}>Add</button>
+                  <button type="button" className="small link" onClick={() => { setAddingDrawing(false); setNewDrawingDraft(""); }}>Cancel</button>
+                </div>
+              </form>
+            ) : (
+              <button
+                type="button"
+                className="drawings-addbtn"
+                onClick={() => setAddingDrawing(true)}
+                disabled={!connected || sessionEnded}
+                title="Create a new independent side-by-side drawing"
+              >
+                + New drawing
+              </button>
+            )}
+          </div>
+        </aside>
         <div className="board">
           <Excalidraw
             excalidrawAPI={(a) => { window.__wbApi = a; setApi(a); }}
             onChange={onBoardChange}
+            onScrollChange={onCanvasScroll}
+            onLinkOpen={(element, event) => {
+              const link = (element.link || "").trim();
+              const m = /^#drawing:([a-z0-9-]+)$/i.exec(link);
+              if (m) {
+                event.preventDefault();
+                navigateToDrawing(m[1], { recordBack: true });
+              }
+            }}
             initialData={{ appState: { viewBackgroundColor: "#ffffff", currentItemFontFamily: 5 } }}
             UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false } }}
           />
+          {showStartStrip && (
+            <div className="startstrip" role="region" aria-label="Quick start options">
+              <div className="startstrip-head">
+                <span>Quick start — or hold Space, type, or draw</span>
+                <button
+                  type="button"
+                  className="startstrip-close"
+                  onClick={() => { setStartDismissed(true); setResumeMenuOpen(false); }}
+                  aria-label="Dismiss quick start"
+                  title="Dismiss"
+                >
+                  ×
+                </button>
+              </div>
+              <div className="startstrip-chips">
+                {recentBoards.length > 0 && (
+                  <div className="startstrip-resume-group">
+                    <button
+                      type="button"
+                      className="startchip primary"
+                      onClick={() => resumeSavedBoard(recentBoards[0].id)}
+                      title={`Resume "${recentBoards[0].title}" (${fmtAgo(recentBoards[0].updatedAt)})`}
+                    >
+                      <span className="startchip-label">↩ Resume &ldquo;{recentBoards[0].title}&rdquo;</span>
+                    </button>
+                    {recentBoards.length > 1 && (
+                      <button
+                        type="button"
+                        className="startchip primary startchip-more"
+                        onClick={() => setResumeMenuOpen((o) => !o)}
+                        aria-label="More recent boards"
+                        aria-expanded={resumeMenuOpen}
+                        title="Choose another recent board"
+                      >
+                        ▾
+                      </button>
+                    )}
+                    {resumeMenuOpen && (
+                      <div className="startstrip-menu" role="menu">
+                        {recentBoards.map((b) => (
+                          <button
+                            key={b.id}
+                            type="button"
+                            className="startstrip-menuitem"
+                            role="menuitem"
+                            onClick={() => resumeSavedBoard(b.id)}
+                          >
+                            <span className="startstrip-menutitle">{b.title}</span>
+                            <span className="startstrip-menutime">{fmtAgo(b.updatedAt)}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className="startchip"
+                  onClick={() => startWithPrompt("Map out this codebase on the board first — take a quick look at the project and sketch the current architecture.")}
+                >
+                  🗺 Map this repo
+                </button>
+                {TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    className="startchip"
+                    onClick={() => startWithPrompt(tpl.prompt)}
+                  >
+                    {tpl.icon} {tpl.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className={`startchip ${tts === "off" ? "active" : ""}`}
+                  onClick={toggleMute}
+                  aria-pressed={tts === "off"}
+                  title={tts === "off" ? "Unmute assistant voice" : "Mute assistant voice (captions only)"}
+                >
+                  {tts === "off" ? "🔇 Voice off" : "🔊 Mute voice"}
+                </button>
+              </div>
+            </div>
+          )}
           {pen && <div className="pen" style={{ left: pen.x, top: pen.y }}>✏️</div>}
         </div>
         {!chatOpen && lastClaude && (
@@ -1130,12 +1706,37 @@ export default function App() {
         <aside className={`chat ${chatOpen ? "" : "closed"}`}>
           <div className="messages">
             {messages.length === 0 && <div className="empty">{host} will say hello here. You can type at any time.</div>}
-            {messages.map((m) => (
-              <div key={m.key} className={`msg ${m.who}`}>
-                <div className="who">{m.who === "user" ? "You" : host}</div>
-                <div className="text">{m.text.slice(0, m.shown)}{m.shown < m.text.length && <span className="caret">▍</span>}</div>
-              </div>
-            ))}
+            {messages.map((m, idx) => {
+              const prev = idx > 0 ? messages[idx - 1] : null;
+              const showDrawingChip =
+                drawings.length >= 2 &&
+                m.drawingId &&
+                m.drawingId !== prev?.drawingId &&
+                drawings.some((d) => d.id === m.drawingId);
+              const chipTitle = drawings.find((d) => d.id === m.drawingId)?.title || m.drawingTitle || m.drawingId;
+              const shownText = m.text.slice(0, m.shown);
+              return (
+                <div key={m.key} className={`msg ${m.who}`}>
+                  <div className="who">
+                    <span>{m.who === "user" ? "You" : host}</span>
+                    {showDrawingChip && (
+                      <button
+                        type="button"
+                        className="chat-drawing-pill"
+                        onClick={() => navigateToDrawing(m.drawingId!, { recordBack: true })}
+                        title={`Jump to "${chipTitle}"`}
+                      >
+                        ◫ {chipTitle} ↗
+                      </button>
+                    )}
+                  </div>
+                  <div className="text">
+                    {renderMessageText(shownText, drawings, (id) => navigateToDrawing(id, { recordBack: true }))}
+                    {m.shown < m.text.length && <span className="caret">▍</span>}
+                  </div>
+                </div>
+              );
+            })}
             {connected && !listening && !speaking && !drawing && !planSent && !cancelled && !transcribing && messages.length > 0 && (
               <div className="msg claude thinking"><div className="text"><span>●</span><span>●</span><span>●</span></div></div>
             )}
