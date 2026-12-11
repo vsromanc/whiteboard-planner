@@ -41,6 +41,6 @@ mkdir -p /opt/skiss
 echo ""
 echo "Bootstrap complete."
 echo "Next steps:"
-echo "  1. git clone https://github.com/vsromanc/whiteboard-planner.git /opt/skiss"
+echo "  1. git clone https://github.com/vsromanc/skiss.git /opt/skiss"
 echo "  2. cd /opt/skiss && cp .env.example .env && nano .env"
 echo "  3. ./deploy/hetzner/deploy.sh"

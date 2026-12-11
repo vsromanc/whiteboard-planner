@@ -3,6 +3,6 @@
   "version": "0.8.0",
   "description": "Skiss: plan with AI on a shared Excalidraw whiteboard. Talks it through and draws step by step, like a colleague at a whiteboard.",
   "author": { "name": "vsromanc" },
-  "repository": "https://github.com/vsromanc/whiteboard-planner",
+  "repository": "https://github.com/vsromanc/skiss",
   "keywords": ["skiss", "whiteboard", "excalidraw", "planning", "system-design"]
 }

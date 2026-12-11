@@ -6,7 +6,7 @@ Instead of dumping a wall of architecture text in seconds, your assistant sits a
 
 Works with **Antigravity** & **Claude Code** · Runs locally on your machine · Zero API keys required
 
-![Skiss drawing a URL shortener on the shared whiteboard](docs/demo.gif)
+![Skiss drawing a URL shortener and adapting to hand-drawn annotations](docs/demo.gif)
 
 ---
 
@@ -15,7 +15,7 @@ Works with **Antigravity** & **Claude Code** · Runs locally on your machine · 
 Requires **Node.js 18+**. Paste this into **Antigravity** or **Claude Code**:
 
 ```text
-Install Skiss from https://github.com/vsromanc/whiteboard-planner
+Install Skiss from https://github.com/vsromanc/skiss
 ```
 
 Restart or reload plugins if prompted, then type `/skiss`.
@@ -28,8 +28,8 @@ The plugin in `plugins/skiss` ships prebuilt—no build step needed.
 **Antigravity:**
 
 ```bash
-git clone https://github.com/vsromanc/whiteboard-planner.git
-agy plugin install ./whiteboard-planner/plugins/skiss
+git clone https://github.com/vsromanc/skiss.git
+agy plugin install ./skiss/plugins/skiss
 ```
 
 *(Or symlink `plugins/skiss` to `~/.gemini/config/plugins/skiss`.)*
@@ -37,7 +37,7 @@ agy plugin install ./whiteboard-planner/plugins/skiss
 **Claude Code:**
 
 ```text
-/plugin marketplace add vsromanc/whiteboard-planner
+/plugin marketplace add vsromanc/skiss
 /plugin install skiss@skiss
 ```
 
@@ -49,11 +49,11 @@ Then restart Claude Code or run `/reload-plugins`.
 
 ## How to use
 
-Open your project and type `/skiss` (or `/skiss a URL shortener`). Your browser opens a local whiteboard and your assistant greets you:
+Open your project and type `/skiss`. Your browser opens a local whiteboard — just start talking (or typing) about what you want to design:
 
 - **Talk or type:** Hold `Space` (or click 🎤) to speak, turn on **hands-free** in Voice settings, or type in chat—interrupt your assistant anytime just by talking or typing.
 - **Watch it draw:** Your assistant adds one or two elements per turn with live pen strokes and automatic layout.
-- **Draw & mark up too:** Sketch your own boxes and arrows, drag boxes around, or toggle **Annotate** (`Alt+A`) to circle what you want changed.
+- **Draw & annotate too:** Click **✎ Annotate** (`Alt+A`) to circle elements, draw arrows, and leave a note so your assistant sees your exact markup and updates the board—or sketch and drag boxes freely.
 - **Explore side by side:** Open additional drawings in the sidebar (`Alt+1..9`, `Alt+0`) to compare options or zoom into details.
 - **Wrap up:** Click **✓ Done** (or say "let's wrap up") to review the handoff prompt and save the diagram, transcript, and plan locally in `skiss/`.
 
@@ -61,4 +61,4 @@ Open your project and type `/skiss` (or `/skiss a URL shortener`). Your browser 
 
 ---
 
-[Architecture & design](docs/design.md) · [Developer guide](AGENTS.md) · [Self-hosting](deploy/hetzner/README.md) · [Open source licenses](THIRD_PARTY_LICENSES.txt)
+[Architecture & design](docs/design.md) · [Developer guide](AGENTS.md) · [Self-hosting](deploy/hetzner/README.md) · [License (Apache-2.0)](LICENSE) · [Third-party licenses](THIRD_PARTY_LICENSES.txt)

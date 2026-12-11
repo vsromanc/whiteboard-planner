@@ -1,6 +1,6 @@
 # AGENTS.md — Engineering Rules & Architecture Guide
 
-This repository (`whiteboard-planner` / **Skiss**) implements an MCP-powered shared Excalidraw whiteboard where an AI assistant talks and draws step-by-step in the user's browser. Every change here should follow Linus Torvalds's core engineering values: **good taste, clear data structures, shallow code, zero breakage for users, and proof through running code.**
+This repository (**Skiss**) implements an MCP-powered shared Excalidraw whiteboard where an AI assistant talks and draws step-by-step in the user's browser. Every change here should follow Linus Torvalds's core engineering values: **good taste, clear data structures, shallow code, zero breakage for users, and proof through running code.**
 
 ---
 

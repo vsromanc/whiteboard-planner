@@ -31,13 +31,13 @@ SSH into your server as `root` and run the bootstrap script (installs Docker Eng
 
 ```sh
 ssh root@<server-ip>
-curl -fsSL https://raw.githubusercontent.com/vsromanc/whiteboard-planner/main/deploy/hetzner/setup.sh | bash
+curl -fsSL https://raw.githubusercontent.com/vsromanc/skiss/main/deploy/hetzner/setup.sh | bash
 ```
 
 Or if you cloned the repository first:
 
 ```sh
-git clone https://github.com/vsromanc/whiteboard-planner.git /opt/skiss
+git clone https://github.com/vsromanc/skiss.git /opt/skiss
 cd /opt/skiss
 sudo ./deploy/hetzner/setup.sh
 ```
@@ -45,7 +45,7 @@ sudo ./deploy/hetzner/setup.sh
 ## 4. Configure `.env` and start Skiss
 
 ```sh
-git clone https://github.com/vsromanc/whiteboard-planner.git /opt/skiss
+git clone https://github.com/vsromanc/skiss.git /opt/skiss
 cd /opt/skiss
 cp .env.example .env
 nano .env

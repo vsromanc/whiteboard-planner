@@ -24,6 +24,12 @@ function copyAssets(): Plugin {
         fs.copyFileSync(notices, path.join(outDir, "THIRD_PARTY_LICENSES.txt"));
         fs.copyFileSync(notices, path.resolve("plugins/skiss/THIRD_PARTY_LICENSES.txt"));
       }
+      for (const f of ["LICENSE", "NOTICE"]) {
+        const srcFile = path.resolve(f);
+        if (fs.existsSync(srcFile)) {
+          fs.copyFileSync(srcFile, path.resolve("plugins/skiss", f));
+        }
+      }
     },
   };
 }
