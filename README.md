@@ -51,14 +51,14 @@ Then restart Claude Code or run `/reload-plugins`.
 
 Open your project and type `/skiss`. Your browser opens a local whiteboard — just start talking (or typing) about what you want to design:
 
-- **Talk or type:** Hold `Space` (or click 🎤) to speak, turn on **hands-free** in Voice settings, or type in chat—interrupt your assistant anytime just by talking or typing.
+- **Talk or type:** Hold `Space` (or click 🎤) to speak, or type in chat—interrupt your assistant anytime just by talking or typing.
 - **Watch it draw:** Your assistant adds one or two elements per turn with live pen strokes and automatic layout.
 - **Draw & annotate too:** Click **✎ Annotate** (`Alt+A`) to circle elements, draw arrows, and leave a note so your assistant sees your exact markup and updates the board—or sketch and drag boxes freely.
 - **Explore side by side:** Open additional drawings in the sidebar (`Alt+1..9`, `Alt+0`) to compare options or zoom into details.
 - **Wrap up:** Click **✓ Done** (or say "let's wrap up") to review the handoff prompt and save the diagram, transcript, and plan locally in `skiss/`.
 
-**Voice:** Works out of the box with your browser's built-in voice and speech recognition; optionally add an ElevenLabs, OpenAI, or Deepgram key in **Voice settings** (🔊), stored only on your machine.
+**Voice:** Runs locally in your browser using built-in speech synthesis and speech recognition—zero API keys required.
 
 ---
 
-[Architecture & design](docs/design.md) · [Developer guide](AGENTS.md) · [Self-hosting](deploy/hetzner/README.md) · [License (Apache-2.0)](LICENSE) · [Third-party licenses](THIRD_PARTY_LICENSES.txt)
+[Architecture & design](docs/design.md) · [Developer guide](AGENTS.md) · [License (Apache-2.0)](LICENSE) · [Third-party licenses](THIRD_PARTY_LICENSES.txt)

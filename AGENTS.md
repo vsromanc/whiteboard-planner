@@ -26,9 +26,9 @@ This repository (**Skiss**) implements an MCP-powered shared Excalidraw whiteboa
 
 5. **Centralized constants — single source of truth.**
    Never bury shared palettes, magic limits, MIME maps, tool sets, or UI presets inline in logic files or duplicate them across modules. Put constants in the layer's `constants.ts` module:
-   - `src/shared/constants.ts`: cross-boundary constants shared by server, cloud, and web (`COLORS`, `FONT_SIZES`, `ARROWHEAD_TYPES`, `MIN_READABLE_ZOOM`, `WB_ELEMENT_PREFIX`, `DRAWING_LINK_RE`).
-   - `src/server/constants.ts`: server and cloud constants (`MIME_TYPES`, `IMAGE_EXT_MIME`, `DRAW_TOOLS`, `HOST_APP_MAP`, `DEFAULT_VIEWPORT`, `GROUP_PAD`, `DRAWING_GAP`, `DRAWING_PAD`, `EMPTY_FRAME_SIZE`, `MIN_FRAME_SIZE`, `DAGRE_GRAPH_DEFAULTS`, `VOICE_ENV_KEYS`, `TECH_TERMS`, `OPENAI_VOICES`, `DEFAULT_ELEVEN_VOICE`, `CUT_IN_MSG`, `CANCELLED_MSG`, `CLOSED_MSG`, `CLOUD_DEFAULTS`).
-   - `web/src/constants.ts`: browser UI constants (`CLOUD_PROVIDERS`, `PROVIDER_NAMES`, `TEMPLATES`, `ANNOTATE_COLORS`, `DEFAULT_ANNOTATE_COLOR`, `TARGET_WB_KINDS`, `FINISH_PRESETS`, `GENERIC_TITLES`, `HIGHLIGHT_COLOR`, `EXCALIDRAW_FONTS`, `STROKE_WIDTHS`, `SLOPPINESS`, `SHAPE_NAMES`, `GOOD_VOICE_PATTERNS`, `SPEECH_CHARS_PER_SEC`, `MIC_SAMPLE_RATE`, `MIC_PREROLL_SEC`, `ANIMATOR_SHAPES`).
+   - `src/shared/constants.ts`: cross-boundary constants shared by server and web (`COLORS`, `FONT_SIZES`, `ARROWHEAD_TYPES`, `MIN_READABLE_ZOOM`, `WB_ELEMENT_PREFIX`, `DRAWING_LINK_RE`).
+   - `src/server/constants.ts`: server constants (`MIME_TYPES`, `IMAGE_EXT_MIME`, `DRAW_TOOLS`, `HOST_APP_MAP`, `DEFAULT_VIEWPORT`, `GROUP_PAD`, `DRAWING_GAP`, `DRAWING_PAD`, `EMPTY_FRAME_SIZE`, `MIN_FRAME_SIZE`, `DAGRE_GRAPH_DEFAULTS`, `CUT_IN_MSG`, `CANCELLED_MSG`, `CLOSED_MSG`).
+   - `web/src/constants.ts`: browser UI constants (`PROVIDER_NAMES`, `TEMPLATES`, `ANNOTATE_COLORS`, `DEFAULT_ANNOTATE_COLOR`, `TARGET_WB_KINDS`, `FINISH_PRESETS`, `GENERIC_TITLES`, `HIGHLIGHT_COLOR`, `EXCALIDRAW_FONTS`, `STROKE_WIDTHS`, `SLOPPINESS`, `SHAPE_NAMES`, `GOOD_VOICE_PATTERNS`, `SPEECH_CHARS_PER_SEC`, `ANIMATOR_SHAPES`, `THEME_STORAGE_KEY`, `THEME_OPTIONS`).
 
 6. **No gratuitous abstractions.**
    Plain functions, plain interfaces, and direct data flow beat factories, deep inheritance hierarchies, and speculative event buses. Solve today's problem simply and visibly.
@@ -36,7 +36,7 @@ This repository (**Skiss**) implements an MCP-powered shared Excalidraw whiteboa
 7. **Explicit ownership & single source of truth.**
    Every state domain has one owner:
    - `Board` owns the semantic graph and layout computation.
-   - `Hub` owns HTTP/WebSocket/relay transport and `seq`/`ack` pacing.
+   - `Hub` owns local HTTP/WebSocket transport, optional `extraApi` extension routing, and `seq`/`ack` pacing.
    - `Animator` owns Excalidraw scene diffing and pen-trace animations.
    Sync derived fields from one helper instead of updating copies in multiple places.
 
@@ -73,24 +73,22 @@ This repository (**Skiss**) implements an MCP-powered shared Excalidraw whiteboa
 src/shared/
   constants.ts          # Shared palettes, font sizes, arrowheads, zoom/ID constants
   types.ts              # Board/layout DTOs + re-export of protocol.ts
-  protocol.ts           # WS/relay messages, voice status, metrics & persistence types
+  protocol.ts           # WS messages, voice modes, metrics & persistence types
 
 src/server/
-  constants.ts          # MIME maps, layout spacing, voice terms, session/cloud defaults
+  constants.ts          # MIME maps, layout spacing, and session messages
   shim.ts               # Persistent stdio MCP launcher & hot-reload watcher
   index.ts              # core.mjs entry: exports install(), Board, Hub
   zod.ts                # Shared Zod instance injected by shim.ts
   host.ts               # Host detection (Claude Code / Antigravity), browser launch/focus
   images.ts             # Image loading, MIME sniffing, dimension parsing
   persistence.ts        # Board discovery, legacy rewrite, saveBoardFiles, restoreSavedBoard
-  session.ts            # ServerState initialization & WebSocket/relay message handlers
+  session.ts            # ServerState initialization & WebSocket message handlers
   tool-schemas.ts       # Shared Zod schemas, toolDetail, single-tool multiplexer spec
   tools-session.ts      # Session & persistence MCP tools (open, say, listen, read, save, finish)
   tools-drawing.ts      # Drawing & viewport MCP tools (canvas, focus, draw, connect, edit, remove)
   tools.ts              # Tool registration, drawStep wrapper, single/multi-tool wiring
-  hub.ts                # Local HTTP/WS server & req/ack sequencing
-  hub-relay.ts          # Outbound cloud relay WS client & reconnect loop
-  voice.ts              # Server-side ElevenLabs / OpenAI / Deepgram proxy
+  hub.ts                # Local HTTP/WS server, extraApi hook, & req/ack sequencing
   metrics.ts            # Per-turn latency metrics & JSONL logger
   board.ts              # Board state class, ID resolution, public delegators
   board/
@@ -106,12 +104,6 @@ src/server/
     layout.ts           # Multi-drawing world layout, hub flips, viewport report
     summary.ts          # Plain-language board summary for read_board / listen
 
-src/cloud/
-  quota.ts              # Room model, daily/IP/session voice quota tracking
-  ws.ts                 # /ws/host & /ws/client upgrade handling, keepalive & reaping
-  server.ts             # Hosted HTTP server (/api/*, /health, /, /s/<id>, static assets)
-  landing.html          # Hosted landing page
-
 web/src/
   constants.ts          # UI palettes, presets, style maps, voice/animator constants
   App.tsx               # Top-level whiteboard coordinator & component composition
@@ -119,20 +111,20 @@ web/src/
   scene.ts              # BoardLayout -> Excalidraw skeletons & element reconciliation
   animator-paths.ts     # Pen-trace paths, polyline interpolation, geometry keys
   animator.ts           # Pen-trace, slide, arrow-pull animations & camera focus
-  voice.ts              # TTS prefetch/playback (Speaker) & mic capture/VAD (Mic)
+  voice.ts              # Browser SpeechSynthesis TTS playback & captions
   annotate.ts           # Spatial annotation summary & cropped export selection
   describe.ts           # Plain-language summary of user-drawn shapes
   finish.ts             # Topic inference & finish-handoff prompt presets
-  session.ts            # Hosted URL session/token parser
   hooks/
-    useVoiceInput.ts    # Voice settings, API keys, STT capture, hands-free VAD
+    useVoiceInput.ts    # Browser TTS settings & SpeechRecognition input
+    useTheme.ts         # Light/dark/system theme state & Excalidraw sync
     useAnnotateMode.ts  # Annotate mode state, markup export, submission
     useBoardNavigation.ts # Drawing switcher, viewport reporting, scroll/resize sync
     useBoardSocket.ts   # WS lifecycle, message queue, snapshot/step/say/export handlers
     useKeyboardShortcuts.ts # Global Space push-to-talk, Esc, Alt+A/0/1..9 shortcuts
   components/
     HeaderBar.tsx       # Top bar, status indicator, annotate/settings/cancel/done
-    SettingsModal.tsx   # Voice, animation speed, API keys, and timing breakdown
+    SettingsModal.tsx   # Theme, animation speed, browser voice, and timing breakdown
     FinishModal.tsx     # Finish handoff modal + done/cancelled overlays
     DrawingsRail.tsx    # Side-by-side drawings sidebar & navigation
     AnnotateBar.tsx     # Floating markup toolbar & clear-markup pill
@@ -146,11 +138,10 @@ web/src/
 
 ```bash
 npm run typecheck                     # Server + web TypeScript checks
-npm run build                         # Full typecheck + server, cloud, and web bundles
+npm run build                         # Full typecheck + server and web bundles
 node scripts/layout-stability-test.mjs
 node scripts/drawings-test.mjs
 node scripts/viewport-layout-test.mjs
 node scripts/annotate-test.mjs
 node scripts/finish-test.mjs
-npm run test:relay
 ```

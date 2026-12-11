@@ -39,11 +39,9 @@ import { useAnnotateMode } from "./hooks/useAnnotateMode.js";
 import { useTheme } from "./hooks/useTheme.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
 import { buildSkeleton, isClaude, toElements } from "./scene.js";
-import { getSession } from "./session.js";
 import type { PreparedSpeech } from "./voice.js";
 
 export default function App() {
-  const session = getSession();
   const theme = useTheme();
   const themeSyncRef = useRef(theme.syncFromExcalidraw);
   themeSyncRef.current = theme.syncFromExcalidraw;
@@ -138,24 +136,7 @@ export default function App() {
     send,
   });
 
-  const boardHints = (): string[] => {
-    const l = layoutRef.current;
-    if (!l) return [];
-    return [
-      ...(l.drawings || []).map((d) => d.title),
-      ...(l.components || []).map((c) => c.label),
-      ...(l.edges || []).map((e) => e.label),
-      ...(l.groups || []).map((g) => g.label),
-    ]
-      .filter((x): x is string => Boolean(x))
-      .flatMap((t) => String(t).split(/\n/));
-  };
-
   const voice = useVoiceInput({
-    title,
-    settingsOpen,
-    handsFreeBlocked: cancelled || planSent || annotate.annotating || finishModalOpen,
-    speakingRef,
     annotatingRef: annotate.annotatingRef,
     annotatePromptRef: annotate.annotatePromptRef,
     annotatePromptBaseRef: annotate.annotatePromptBaseRef,
@@ -164,7 +145,6 @@ export default function App() {
     dismissStart,
     cutIn: () => cutInRef.current(),
     userSaid: (t, s, timing) => userSaidRef.current(t, s, timing),
-    boardHints,
   });
 
   recBridgeRef.current = {
@@ -173,7 +153,7 @@ export default function App() {
   };
 
   const userBlocking = (): boolean =>
-    cutActiveRef.current || Boolean(voice.recRef.current) || voice.transcribingRef.current;
+    cutActiveRef.current || Boolean(voice.recRef.current);
 
   const userSaid = (text: string, source?: "voice" | "typed", timing: ClientTiming | null = null): void => {
     annotate.clearSubmittedAnnotations();
@@ -595,8 +575,6 @@ export default function App() {
     }
   }, [api, clearSubmittedAnnotations, getViewport]);
 
-  const { loadVoiceStatus } = voice;
-
   // WebSocket with reconnect.
   useEffect(() => {
     if (!api) return;
@@ -606,16 +584,12 @@ export default function App() {
     let retry = 500;
     const connect = (): void => {
       const proto = location.protocol === "https:" ? "wss" : "ws";
-      const wsUrl = session.hosted
-        ? `${proto}://${location.host}/ws/client?session=${encodeURIComponent(session.sessionId)}&token=${encodeURIComponent(session.token)}`
-        : `${proto}://${location.host}/ws`;
-      const ws = new WebSocket(wsUrl);
+      const ws = new WebSocket(`${proto}://${location.host}/ws`);
       wsRef.current = ws;
       ws.onopen = () => {
         setConnected(true);
         setSessionEnded(false);
         retry = 500;
-        void loadVoiceStatus();
         reportViewportRef.current(true);
       };
       ws.onmessage = (ev: MessageEvent<string>) => onServerMessage(JSON.parse(ev.data) as ServerToClientMessage);
@@ -648,7 +622,7 @@ export default function App() {
       window.removeEventListener("pageshow", onPageShow);
       wsRef.current?.close();
     };
-  }, [api, onServerMessage, loadVoiceStatus]);
+  }, [api, onServerMessage]);
 
   // Tell the server what the user drew, and which of Claude's boxes they moved.
   const onBoardChange = useCallback((elements: readonly ExcalidrawElement[], appState: AppState) => {
@@ -823,8 +797,6 @@ export default function App() {
       ? { text: `Cancelled — back in ${hostProduct}`, cls: "" }
     : voice.recording
       ? { text: "Listening to you…", cls: "rec" }
-    : voice.transcribing
-      ? { text: "Got it…", cls: "busy" }
     : annotate.annotating
       ? { text: "Annotating board…", cls: "annotate" }
     : interrupted
@@ -834,12 +806,10 @@ export default function App() {
     : speaking
       ? { text: `${host} is talking…`, cls: "busy" }
     : listening
-      ? { text: voice.handsFree && voice.cloudStt ? "Your turn, just talk" : "Your turn", cls: "you" }
+      ? { text: "Your turn", cls: "you" }
       : { text: `${host} is thinking…`, cls: "think" };
 
-  const talkHint = voice.handsFree && voice.cloudStt
-    ? "Hands-free: just talk, a pause sends it · Space still works · Enter sends typed text"
-    : "Hold Space or the 🎤 to talk · Enter sends typed text";
+  const talkHint = "Hold Space or the 🎤 to talk · Enter sends typed text";
 
   const showStartStrip =
     connected &&
@@ -851,7 +821,6 @@ export default function App() {
     !startDismissed &&
     !hasBoardContent &&
     !voice.recording &&
-    !voice.transcribing &&
     !messages.some((m) => m.who === "user");
 
   const resumeSavedBoard = (id: string): void => {
@@ -925,7 +894,6 @@ export default function App() {
         annotateSubmitting={annotate.annotateSubmitting}
         tts={voice.tts}
         speed={speed}
-        staleServer={voice.staleServer}
         connected={connected}
         finishing={finishing}
         cancelled={cancelled}
@@ -935,7 +903,7 @@ export default function App() {
         onEnterAnnotate={annotate.enterAnnotateMode}
         onCancelAnnotate={annotate.cancelAnnotate}
         onSubmitAnnotate={() => { void annotate.submitAnnotate(); }}
-        onOpenSettings={() => { setSettingsOpen(true); void voice.loadVoiceStatus(); }}
+        onOpenSettings={() => setSettingsOpen(true)}
         resolvedTheme={theme.resolved}
         onToggleTheme={theme.toggle}
         onCancel={cancelSession}
@@ -949,29 +917,13 @@ export default function App() {
         themePreference={theme.preference}
         onSetThemePreference={theme.setPreference}
         host={host}
-        staleServer={voice.staleServer}
         speed={speed}
         setSpeed={setSpeed}
         tts={voice.tts}
         ttsPick={voice.ttsPick}
         setTtsPick={voice.setTtsPick}
-        stt={voice.stt}
-        sttPick={voice.sttPick}
-        setSttPick={voice.setSttPick}
-        cloudStt={voice.cloudStt}
         voiceName={voice.voiceName}
         setVoiceName={voice.setVoiceName}
-        elevenVoicePick={voice.elevenVoicePick}
-        elevenVoices={voice.elevenVoices}
-        onPickElevenVoice={(id) => { void voice.pickElevenVoice(id); }}
-        handsFree={voice.handsFree}
-        setHandsFree={voice.setHandsFree}
-        vstatus={voice.vstatus}
-        keys={voice.keys}
-        keyDraft={voice.keyDraft}
-        setKeyDraft={voice.setKeyDraft}
-        keyMsg={voice.keyMsg}
-        onSaveKey={(p, rem) => { void voice.saveKey(p, rem); }}
         onPreview={voice.previewVoice}
         metrics={metrics}
         metricsCopied={metricsCopied}
@@ -1067,7 +1019,6 @@ export default function App() {
             setAnnotatePrompt={annotate.setAnnotatePrompt}
             annotateSubmitting={annotate.annotateSubmitting}
             recording={voice.recording}
-            transcribing={voice.transcribing}
             inputRef={annotate.annotateInputRef}
             onApplyTool={annotate.applyAnnotateTool}
             onApplyColor={annotate.applyAnnotateColor}
@@ -1101,14 +1052,9 @@ export default function App() {
           drawing={drawing}
           planSent={planSent}
           cancelled={cancelled}
-          transcribing={voice.transcribing}
           annotating={annotate.annotating}
           recording={voice.recording}
-          isRecordingAuto={Boolean(voice.recRef.current?.auto)}
           hasActiveRec={Boolean(voice.recRef.current)}
-          handsFree={voice.handsFree}
-          cloudStt={voice.cloudStt}
-          level={voice.level}
           draft={draft}
           micError={voice.micError}
           talkHint={talkHint}

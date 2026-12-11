@@ -15,7 +15,6 @@ export interface HeaderBarProps {
   annotateSubmitting: boolean;
   tts: TtsMode;
   speed: number;
-  staleServer: boolean;
   connected: boolean;
   finishing: boolean;
   cancelled: boolean;
@@ -45,7 +44,6 @@ export function HeaderBar({
   annotateSubmitting,
   tts,
   speed,
-  staleServer,
   connected,
   finishing,
   cancelled,
@@ -139,12 +137,12 @@ export function HeaderBar({
         )}
       </button>
       <button
-        className={`settingsbtn ${staleServer ? "warn" : ""}`}
+        className="settingsbtn"
         data-voice={tts}
         onClick={onOpenSettings}
         title={`Settings — Voice: ${PROVIDER_NAMES[tts]} · Speed: ${speed === 0.5 ? "slow" : speed === 2 ? "fast" : "normal"}`}
       >
-        ⚙ Settings{tts === "off" ? <span className="settingsbtn-badge" aria-label="Voice muted">🔇</span> : null}{staleServer ? " ⚠" : ""}
+        ⚙ Settings{tts === "off" ? <span className="settingsbtn-badge" aria-label="Voice muted">🔇</span> : null}
       </button>
       <button
         className="cancelbtn"

@@ -123,32 +123,8 @@ export type ApiMetricEvent =
   | { kind: "tts_api"; provider: string; textLen: number; ms: number; error: string | null }
   | { kind: "stt_api"; provider: string; bytes: number; ms: number };
 
-export type VoiceProvider = "elevenlabs" | "openai" | "deepgram";
-export type TtsMode = "elevenlabs" | "openai" | "browser" | "off";
-export type SttMode = "elevenlabs" | "openai" | "deepgram" | "browser";
-
-export interface VoiceQuota {
-  ttsCharsRemaining: number;
-  sttRemaining: number;
-}
-
-export interface VoiceStatus {
-  keys: Record<VoiceProvider, boolean>;
-  fromEnv: Record<VoiceProvider, boolean>;
-  tts: TtsMode;
-  stt: SttMode;
-  voices: { openai: string[] };
-  elevenVoice: string;
-  hosted?: boolean;
-  configFile?: string;
-  quota?: VoiceQuota;
-}
-
-export interface ElevenVoice {
-  id: string;
-  name: string;
-  desc: string;
-}
+export type TtsMode = "browser" | "off";
+export type SttMode = "browser";
 
 export interface BoardSnapshot {
   layout: BoardLayout;
@@ -209,18 +185,6 @@ export type ClientToServerMessage =
       drawingIds?: string[];
       png?: string | null;
     };
-
-export type RelayHostToCloudMessage =
-  | { type: "relay:broadcast"; payload: ServerToClientMessage }
-  | { type: "relay:to_client"; clientId: string; payload: ServerToClientMessage }
-  | { type: "relay:api_metric"; ev: ApiMetricEvent };
-
-export type RelayCloudToHostMessage =
-  | { type: "relay:ready"; sessionId: string }
-  | { type: "relay:client_joined"; clientId: string; count: number }
-  | { type: "relay:client_left"; clientId: string; count: number }
-  | { type: "relay:from_client"; clientId: string; payload: ClientToServerMessage }
-  | { type: "relay:api_metric"; ev: ApiMetricEvent };
 
 export interface HttpError extends Error {
   status?: number;

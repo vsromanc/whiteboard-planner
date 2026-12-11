@@ -2328,7 +2328,7 @@ var require_websocket = __commonJS({
     var protocolVersions = [8, 13];
     var readyStates = ["CONNECTING", "OPEN", "CLOSING", "CLOSED"];
     var subprotocolRegex = /^[!#$%&'*+\-.0-9A-Z^_`|a-z~]+$/;
-    var WebSocket2 = class _WebSocket extends EventEmitter {
+    var WebSocket3 = class _WebSocket extends EventEmitter {
       /**
        * Create a new `WebSocket`.
        *
@@ -2721,35 +2721,35 @@ var require_websocket = __commonJS({
         }
       }
     };
-    Object.defineProperty(WebSocket2, "CONNECTING", {
+    Object.defineProperty(WebSocket3, "CONNECTING", {
       enumerable: true,
       value: readyStates.indexOf("CONNECTING")
     });
-    Object.defineProperty(WebSocket2.prototype, "CONNECTING", {
+    Object.defineProperty(WebSocket3.prototype, "CONNECTING", {
       enumerable: true,
       value: readyStates.indexOf("CONNECTING")
     });
-    Object.defineProperty(WebSocket2, "OPEN", {
+    Object.defineProperty(WebSocket3, "OPEN", {
       enumerable: true,
       value: readyStates.indexOf("OPEN")
     });
-    Object.defineProperty(WebSocket2.prototype, "OPEN", {
+    Object.defineProperty(WebSocket3.prototype, "OPEN", {
       enumerable: true,
       value: readyStates.indexOf("OPEN")
     });
-    Object.defineProperty(WebSocket2, "CLOSING", {
+    Object.defineProperty(WebSocket3, "CLOSING", {
       enumerable: true,
       value: readyStates.indexOf("CLOSING")
     });
-    Object.defineProperty(WebSocket2.prototype, "CLOSING", {
+    Object.defineProperty(WebSocket3.prototype, "CLOSING", {
       enumerable: true,
       value: readyStates.indexOf("CLOSING")
     });
-    Object.defineProperty(WebSocket2, "CLOSED", {
+    Object.defineProperty(WebSocket3, "CLOSED", {
       enumerable: true,
       value: readyStates.indexOf("CLOSED")
     });
-    Object.defineProperty(WebSocket2.prototype, "CLOSED", {
+    Object.defineProperty(WebSocket3.prototype, "CLOSED", {
       enumerable: true,
       value: readyStates.indexOf("CLOSED")
     });
@@ -2762,10 +2762,10 @@ var require_websocket = __commonJS({
       "readyState",
       "url"
     ].forEach((property) => {
-      Object.defineProperty(WebSocket2.prototype, property, { enumerable: true });
+      Object.defineProperty(WebSocket3.prototype, property, { enumerable: true });
     });
     ["open", "error", "close", "message"].forEach((method) => {
-      Object.defineProperty(WebSocket2.prototype, `on${method}`, {
+      Object.defineProperty(WebSocket3.prototype, `on${method}`, {
         enumerable: true,
         get() {
           for (const listener of this.listeners(method)) {
@@ -2787,9 +2787,9 @@ var require_websocket = __commonJS({
         }
       });
     });
-    WebSocket2.prototype.addEventListener = addEventListener;
-    WebSocket2.prototype.removeEventListener = removeEventListener;
-    module.exports = WebSocket2;
+    WebSocket3.prototype.addEventListener = addEventListener;
+    WebSocket3.prototype.removeEventListener = removeEventListener;
+    module.exports = WebSocket3;
     function initAsClient(websocket, address, protocols, options) {
       const opts = {
         allowSynchronousEvents: true,
@@ -2991,7 +2991,7 @@ var require_websocket = __commonJS({
       });
       req.on("upgrade", (res, socket, head) => {
         websocket.emit("upgrade", res);
-        if (websocket.readyState !== WebSocket2.CONNECTING) return;
+        if (websocket.readyState !== WebSocket3.CONNECTING) return;
         req = websocket._req = null;
         const upgrade = res.headers.upgrade;
         if (upgrade === void 0 || upgrade.toLowerCase() !== "websocket") {
@@ -3066,7 +3066,7 @@ var require_websocket = __commonJS({
       return opts;
     }
     function emitErrorAndClose(websocket, err) {
-      websocket._readyState = WebSocket2.CLOSING;
+      websocket._readyState = WebSocket3.CLOSING;
       websocket._errorEmitted = true;
       websocket.emit("error", err);
       websocket.emitClose();
@@ -3083,7 +3083,7 @@ var require_websocket = __commonJS({
       return tls.connect(options);
     }
     function abortHandshake(websocket, stream, message) {
-      websocket._readyState = WebSocket2.CLOSING;
+      websocket._readyState = WebSocket3.CLOSING;
       const err = new Error(message);
       Error.captureStackTrace(err, abortHandshake);
       if (stream.setHeader) {
@@ -3152,7 +3152,7 @@ var require_websocket = __commonJS({
     }
     function receiverOnPing(data) {
       const websocket = this[kWebSocket];
-      if (websocket._autoPong && websocket.readyState === WebSocket2.OPEN) {
+      if (websocket._autoPong && websocket.readyState === WebSocket3.OPEN) {
         if (websocket._maxPendingAutoPongs > 0 && websocket._pendingAutoPongs >= websocket._maxPendingAutoPongs) {
           websocket.terminate();
         } else {
@@ -3173,9 +3173,9 @@ var require_websocket = __commonJS({
     }
     function senderOnError(err) {
       const websocket = this[kWebSocket];
-      if (websocket.readyState === WebSocket2.CLOSED) return;
-      if (websocket.readyState === WebSocket2.OPEN) {
-        websocket._readyState = WebSocket2.CLOSING;
+      if (websocket.readyState === WebSocket3.CLOSED) return;
+      if (websocket.readyState === WebSocket3.OPEN) {
+        websocket._readyState = WebSocket3.CLOSING;
         setCloseTimer(websocket);
       }
       this._socket.end();
@@ -3195,7 +3195,7 @@ var require_websocket = __commonJS({
       this.removeListener("close", socketOnClose);
       this.removeListener("data", socketOnData);
       this.removeListener("end", socketOnEnd);
-      websocket._readyState = WebSocket2.CLOSING;
+      websocket._readyState = WebSocket3.CLOSING;
       if (!this._readableState.endEmitted && !websocket._closeFrameReceived && !websocket._receiver._writableState.errorEmitted && this._readableState.length !== 0) {
         const chunk = this.read(this._readableState.length);
         websocket._receiver.write(chunk);
@@ -3217,7 +3217,7 @@ var require_websocket = __commonJS({
     }
     function socketOnEnd() {
       const websocket = this[kWebSocket];
-      websocket._readyState = WebSocket2.CLOSING;
+      websocket._readyState = WebSocket3.CLOSING;
       websocket._receiver.end();
       this.end();
     }
@@ -3226,7 +3226,7 @@ var require_websocket = __commonJS({
       this.removeListener("error", socketOnError);
       this.on("error", NOOP);
       if (websocket) {
-        websocket._readyState = WebSocket2.CLOSING;
+        websocket._readyState = WebSocket3.CLOSING;
         this.destroy();
       }
     }
@@ -3237,7 +3237,7 @@ var require_websocket = __commonJS({
 var require_stream = __commonJS({
   "node_modules/ws/lib/stream.js"(exports, module) {
     "use strict";
-    var WebSocket2 = require_websocket();
+    var WebSocket3 = require_websocket();
     var { Duplex } = __require("stream");
     function emitClose(stream) {
       stream.emit("close");
@@ -3387,7 +3387,7 @@ var require_websocket_server = __commonJS({
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
-    var WebSocket2 = require_websocket();
+    var WebSocket3 = require_websocket();
     var { CLOSE_TIMEOUT, GUID, kWebSocket } = require_constants();
     var keyRegex = /^[+/0-9A-Za-z]{22}==$/;
     var RUNNING = 0;
@@ -3456,7 +3456,7 @@ var require_websocket_server = __commonJS({
           host: null,
           path: null,
           port: null,
-          WebSocket: WebSocket2,
+          WebSocket: WebSocket3,
           ...options
         };
         if (options.port == null && !options.server && !options.noServer || options.port != null && (options.server || options.noServer) || options.server && options.noServer) {
@@ -3781,7 +3781,7 @@ var require_websocket_server = __commonJS({
 });
 
 // src/server/index.ts
-import path8 from "node:path";
+import path7 from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/server/host.ts
@@ -3789,6 +3789,18 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 
 // src/server/constants.ts
+var MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".woff2": "font/woff2",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".gif": "image/gif",
+  ".ico": "image/x-icon",
+  ".txt": "text/plain; charset=utf-8"
+};
 var IMAGE_EXT_MIME = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -3812,90 +3824,9 @@ var DRAWING_PAD = { x: 32, top: 36, bottom: 32 };
 var EMPTY_FRAME_SIZE = { w: 460, h: 300 };
 var MIN_FRAME_SIZE = { w: 360, h: 240 };
 var DAGRE_GRAPH_DEFAULTS = { nodesep: 68, edgesep: 32, ranksep: 72, marginx: 24, marginy: 24 };
-var VOICE_ENV_KEYS = {
-  elevenlabs: "ELEVENLABS_API_KEY",
-  openai: "OPENAI_API_KEY",
-  deepgram: "DEEPGRAM_API_KEY"
-};
-var TECH_TERMS = [
-  "URL",
-  "API",
-  "REST",
-  "gRPC",
-  "HTTP",
-  "HTTPS",
-  "WebSocket",
-  "JSON",
-  "CDN",
-  "DNS",
-  "S3",
-  "SQL",
-  "NoSQL",
-  "Postgres",
-  "MySQL",
-  "Redis",
-  "Kafka",
-  "RabbitMQ",
-  "SQS",
-  "DynamoDB",
-  "Cassandra",
-  "MongoDB",
-  "Elasticsearch",
-  "Kubernetes",
-  "Docker",
-  "Lambda",
-  "load balancer",
-  "cache",
-  "queue",
-  "shard",
-  "replica",
-  "microservice",
-  "OAuth",
-  "JWT",
-  "SDK",
-  "CLI",
-  "UI",
-  "latency",
-  "throughput",
-  "QPS",
-  "idempotent",
-  "webhook",
-  "cron"
-];
-var OPENAI_VOICES = [
-  "ash",
-  "coral",
-  "ballad",
-  "sage",
-  "verse",
-  "alloy",
-  "echo",
-  "shimmer",
-  "nova",
-  "onyx",
-  "fable"
-];
-var DEFAULT_ELEVEN_VOICE = "JBFqnCBsd6RMkjVDRZzb";
 var CUT_IN_MSG = " The user has started talking over you, so stop here and call listen() now to hear them.";
 var CANCELLED_MSG = "The user cancelled the Skiss session and returned to the chat without saving a plan. Do not call say(), finish(), or listen(). Stop using Skiss tools and respond briefly in the chat to continue normally.";
 var CLOSED_MSG = "The user closed the Skiss tab, so the session has ended without saving a plan. Do not call say(), finish(), listen(), or open() again unless the user asks. Stop using Skiss tools and reply briefly in the chat to continue normally.";
-var CLOUD_DEFAULTS = {
-  maxSessionsPerIp: 10,
-  maxTtsCharsPerSession: 4e4,
-  maxSttReqPerSession: 200,
-  maxTtsCharsPerIpDay: 12e4,
-  maxSttReqPerIpDay: 500,
-  maxDailyTtsChars: 2e6,
-  maxDailySttReq: 5e3,
-  elevenVoicesCacheTtlMs: 10 * 60 * 1e3,
-  maxWsPayloadBytes: 16 * 1024 * 1024,
-  maxSmallBodyBytes: 64 * 1024,
-  maxAudioBodyBytes: 10 * 1024 * 1024,
-  wsPingIntervalMs: 25e3,
-  reapIntervalMs: 3e4,
-  hostGraceMs: 12e4,
-  sessionMaxIdleMs: 6 * 60 * 60 * 1e3
-};
 
 // src/server/host.ts
 function envVal(skissKey, legacyKey) {
@@ -3950,7 +3881,7 @@ function openBrowser(url) {
 }
 
 // src/server/session.ts
-import path6 from "node:path";
+import path5 from "node:path";
 
 // src/shared/constants.ts
 var COLORS = {
@@ -6927,8 +6858,8 @@ function layoutDrawing(board, {
   const crossSide = vertical ? "right" : "below";
   const sideFor = (compId, side) => {
     const b = busy.get(compId);
-    const fs6 = flowSide[dir];
-    if (b && (side === fs6.in && b.has("in") || side === fs6.out && b.has("out"))) return crossSide;
+    const fs5 = flowSide[dir];
+    if (b && (side === fs5.in && b.has("in") || side === fs5.out && b.has("out"))) return crossSide;
     return side;
   };
   const blocks = /* @__PURE__ */ new Map();
@@ -8291,9 +8222,8 @@ var Board = class {
 
 // src/server/hub.ts
 import http from "node:http";
-import fs2 from "node:fs";
-import path3 from "node:path";
-import crypto2 from "node:crypto";
+import fs from "node:fs";
+import path2 from "node:path";
 
 // node_modules/ws/wrapper.mjs
 var import_stream = __toESM(require_stream(), 1);
@@ -8304,330 +8234,8 @@ var import_sender = __toESM(require_sender(), 1);
 var import_subprotocol = __toESM(require_subprotocol(), 1);
 var import_websocket = __toESM(require_websocket(), 1);
 var import_websocket_server = __toESM(require_websocket_server(), 1);
-var wrapper_default = import_websocket.default;
-
-// src/server/voice.ts
-import fs from "node:fs";
-import os from "node:os";
-import path2 from "node:path";
-import crypto from "node:crypto";
-var EXPLICIT_CONFIG_FILE = process.env.SKISS_VOICE_CONFIG || process.env.WHITEBOARD_VOICE_CONFIG;
-var CONFIG_FILE = EXPLICIT_CONFIG_FILE || path2.join(os.homedir(), ".config", "skiss", "voice.json");
-var LEGACY_CONFIG_FILE = path2.join(os.homedir(), ".config", "whiteboard", "voice.json");
-var ENV_KEYS = VOICE_ENV_KEYS;
-var PROVIDERS = Object.keys(ENV_KEYS);
-var isHosted = () => process.env.SKISS_HOSTED === "1";
-function readConfig() {
-  try {
-    return JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8"));
-  } catch {
-    if (!EXPLICIT_CONFIG_FILE) {
-      try {
-        return JSON.parse(fs.readFileSync(LEGACY_CONFIG_FILE, "utf8"));
-      } catch {
-      }
-    }
-    return {};
-  }
-}
-function writeConfig(cfg) {
-  fs.mkdirSync(path2.dirname(CONFIG_FILE), { recursive: true, mode: 448 });
-  fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2) + "\n", { mode: 384 });
-  try {
-    fs.chmodSync(CONFIG_FILE, 384);
-  } catch {
-  }
-}
-var MOCK = !!(process.env.SKISS_VOICE_MOCK || process.env.WHITEBOARD_VOICE_MOCK);
-function mockWav(text) {
-  const rate = 16e3;
-  const secs = Math.min(6, 0.4 + text.length / 16);
-  const n = Math.round(rate * secs);
-  const buf = Buffer.alloc(44 + n * 2);
-  buf.write("RIFF", 0);
-  buf.writeUInt32LE(36 + n * 2, 4);
-  buf.write("WAVEfmt ", 8);
-  buf.writeUInt32LE(16, 16);
-  buf.writeUInt16LE(1, 20);
-  buf.writeUInt16LE(1, 22);
-  buf.writeUInt32LE(rate, 24);
-  buf.writeUInt32LE(rate * 2, 28);
-  buf.writeUInt16LE(2, 32);
-  buf.writeUInt16LE(16, 34);
-  buf.write("data", 36);
-  buf.writeUInt32LE(n * 2, 40);
-  for (let i = 0; i < n; i++) buf.writeInt16LE(Math.round(Math.sin(i / 8) * 600), 44 + i * 2);
-  return buf;
-}
-function keyFor(provider) {
-  if (MOCK) return "mock";
-  if (isHosted()) return process.env[ENV_KEYS[provider]] || "";
-  return process.env[ENV_KEYS[provider]] || readConfig().keys?.[provider] || "";
-}
-function hostedForbidden() {
-  const e = new Error("Voice keys are managed by Skiss.");
-  e.status = 403;
-  return e;
-}
-function voiceStatus(opts = {}) {
-  const hosted = isHosted();
-  const cfg = hosted ? {} : readConfig();
-  const keys = Object.fromEntries(PROVIDERS.map((p) => [p, !!keyFor(p)]));
-  const fromEnv = Object.fromEntries(PROVIDERS.map((p) => [p, !!process.env[ENV_KEYS[p]]]));
-  const reqTts = opts.defaultTts || process.env.SKISS_DEFAULT_TTS || "";
-  const reqStt = opts.defaultStt || process.env.SKISS_DEFAULT_STT || "";
-  const defaultTts = keys.elevenlabs ? "elevenlabs" : keys.openai ? "openai" : "browser";
-  const defaultStt = keys.elevenlabs ? "elevenlabs" : keys.openai ? "openai" : keys.deepgram ? "deepgram" : "browser";
-  const tts = reqTts === "browser" || (reqTts === "elevenlabs" || reqTts === "openai") && keys[reqTts] ? reqTts : defaultTts;
-  const stt = reqStt === "browser" || PROVIDERS.includes(reqStt) && keys[reqStt] ? reqStt : defaultStt;
-  const out = {
-    keys,
-    fromEnv,
-    // What the page uses unless the person picked something else.
-    tts,
-    stt,
-    voices: { openai: OPENAI_VOICES },
-    elevenVoice: opts.elevenVoice || cfg.elevenlabs_voice || DEFAULT_ELEVEN_VOICE
-  };
-  if (hosted) out.hosted = true;
-  else out.configFile = CONFIG_FILE.replace(os.homedir(), "~");
-  return out;
-}
-function saveKey(provider, key) {
-  if (isHosted()) throw hostedForbidden();
-  if (!PROVIDERS.includes(provider)) throw new Error(`Unknown provider ${provider}`);
-  const p = provider;
-  const cfg = readConfig();
-  cfg.keys = { ...cfg.keys || {} };
-  if (key) cfg.keys[p] = key.trim();
-  else delete cfg.keys[p];
-  writeConfig(cfg);
-}
-async function providerError(res, provider) {
-  let detail = "";
-  try {
-    detail = (await res.text()).slice(0, 300);
-  } catch {
-  }
-  const e = new Error(`${provider} said ${res.status}${detail ? `: ${detail}` : ""}`);
-  e.status = res.status;
-  return e;
-}
-async function testKey(provider, key) {
-  const k = key.trim();
-  let res;
-  if (MOCK) return;
-  if (provider === "elevenlabs") res = await fetch("https://api.elevenlabs.io/v1/models", { headers: { "xi-api-key": k } });
-  else if (provider === "openai") res = await fetch("https://api.openai.com/v1/models", { headers: { authorization: `Bearer ${k}` } });
-  else if (provider === "deepgram") res = await fetch("https://api.deepgram.com/v1/projects", { headers: { authorization: `Token ${k}` } });
-  else throw new Error("Unknown provider");
-  if (res.status === 401) throw await providerError(res, provider);
-}
-async function listElevenVoices() {
-  const key = keyFor("elevenlabs");
-  if (!key) return [];
-  const res = await fetch("https://api.elevenlabs.io/v1/voices", { headers: { "xi-api-key": key } });
-  if (!res.ok) throw await providerError(res, "elevenlabs");
-  const data = await res.json();
-  return (data.voices || []).map((v) => ({
-    id: v.voice_id,
-    name: v.name,
-    desc: [v.labels?.accent, v.labels?.gender, v.labels?.description || v.labels?.descriptive].filter(Boolean).join(", ")
-  }));
-}
-function setElevenVoice(id) {
-  if (isHosted()) throw hostedForbidden();
-  const cfg = readConfig();
-  cfg.elevenlabs_voice = id;
-  writeConfig(cfg);
-}
-var clips = /* @__PURE__ */ new Map();
-function sweepClips() {
-  const old = Date.now() - 5 * 60 * 1e3;
-  for (const [id, c] of clips) if (c.at < old) clips.delete(id);
-}
-async function ttsFetch(provider, text, opts) {
-  if (MOCK) return new Response(new Uint8Array(mockWav(text)), { headers: { "content-type": "audio/wav" } });
-  if (provider === "elevenlabs") {
-    const voice = opts.voice || (isHosted() ? DEFAULT_ELEVEN_VOICE : readConfig().elevenlabs_voice || DEFAULT_ELEVEN_VOICE);
-    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice)}/stream?output_format=mp3_44100_128`, {
-      method: "POST",
-      headers: { "xi-api-key": keyFor("elevenlabs"), "content-type": "application/json", accept: "audio/mpeg" },
-      body: JSON.stringify({
-        text,
-        model_id: opts.model || "eleven_flash_v2_5",
-        voice_settings: { stability: 0.45, similarity_boost: 0.8, style: 0.15, use_speaker_boost: true, speed: opts.rate || 1 },
-        // Earlier sentences help it keep the same tone across a turn.
-        ...opts.previous ? { previous_text: opts.previous.slice(-300) } : {}
-      })
-    });
-    if (!res.ok) throw await providerError(res, "elevenlabs");
-    return res;
-  }
-  if (provider === "openai") {
-    const res = await fetch("https://api.openai.com/v1/audio/speech", {
-      method: "POST",
-      headers: { authorization: `Bearer ${keyFor("openai")}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        model: opts.model || "gpt-4o-mini-tts",
-        voice: opts.voice && OPENAI_VOICES.includes(opts.voice) ? opts.voice : "ash",
-        input: text,
-        response_format: "mp3",
-        instructions: "You are a friendly senior engineer thinking out loud at a whiteboard with a colleague. Speak casually and warmly at a relaxed conversational pace, with natural pauses, like a real person, not an announcer."
-      })
-    });
-    if (!res.ok) throw await providerError(res, "openai");
-    return res;
-  }
-  throw new Error(`No text-to-speech for ${provider}`);
-}
-function prepareClip(provider, text, opts = {}) {
-  sweepClips();
-  if (!PROVIDERS.includes(provider)) throw new Error(`No text-to-speech for ${provider}`);
-  const p = provider;
-  if (!keyFor(p)) throw new Error(`No ${p} key saved`);
-  const id = crypto.randomBytes(12).toString("hex");
-  const clip = { chunks: [], done: false, error: null, listeners: /* @__PURE__ */ new Set(), at: Date.now(), mime: "audio/mpeg" };
-  clips.set(id, clip);
-  const notify = () => {
-    for (const l of clip.listeners) l();
-  };
-  void (async () => {
-    try {
-      const res = await ttsFetch(p, text, opts);
-      clip.mime = res.headers.get("content-type") || "audio/mpeg";
-      if (!res.body) throw new Error("Empty response body");
-      for await (const chunk of res.body) {
-        clip.chunks.push(Buffer.from(chunk));
-        notify();
-      }
-    } catch (err) {
-      clip.error = err instanceof Error ? err : new Error(String(err));
-    }
-    clip.done = true;
-    notify();
-  })();
-  return id;
-}
-function clipReady(id) {
-  const clip = clips.get(id);
-  if (!clip) return Promise.resolve({ error: "gone" });
-  return new Promise((resolve) => {
-    const check = () => {
-      if (clip.error) {
-        clip.listeners.delete(check);
-        resolve({ error: clip.error.message });
-      } else if (clip.chunks.length || clip.done) {
-        clip.listeners.delete(check);
-        resolve({ ok: true });
-      }
-    };
-    clip.listeners.add(check);
-    check();
-  });
-}
-function streamClip(id, res) {
-  const clip = clips.get(id);
-  if (!clip) {
-    res.writeHead(404).end();
-    return;
-  }
-  res.writeHead(200, { "content-type": clip.mime, "cache-control": "no-store" });
-  let sent = 0;
-  const pump = () => {
-    while (sent < clip.chunks.length) res.write(clip.chunks[sent++]);
-    if (clip.done) {
-      clip.listeners.delete(pump);
-      res.end();
-    }
-  };
-  clip.listeners.add(pump);
-  res.on("close", () => clip.listeners.delete(pump));
-  pump();
-}
-function hintTerms(hints) {
-  const seen = /* @__PURE__ */ new Set();
-  const out = [];
-  for (const t of [...hints || [], ...TECH_TERMS]) {
-    const term = String(t).replace(/\s+/g, " ").trim();
-    if (!term || term.length > 40 || term.split(" ").length > 4) continue;
-    const k = term.toLowerCase();
-    if (seen.has(k)) continue;
-    seen.add(k);
-    out.push(term);
-  }
-  return out.slice(0, 80);
-}
-async function transcribe(provider, audio, mime, { hints, title, lang } = {}) {
-  if (!provider || !PROVIDERS.includes(provider)) {
-    throw new Error(`No speech-to-text for ${provider}`);
-  }
-  const p = provider;
-  const key = keyFor(p);
-  if (!key) throw new Error(`No ${p} key saved`);
-  const terms = hintTerms(hints);
-  if (MOCK) return `mock transcript of ${audio.length} bytes`;
-  const ext = mime.includes("wav") ? "wav" : mime.includes("mp4") ? "mp4" : mime.includes("ogg") ? "ogg" : "webm";
-  const file = new Blob([new Uint8Array(audio)], { type: mime });
-  const language = (lang || "").split("-")[0] || void 0;
-  if (p === "elevenlabs") {
-    const attempt = async (model, withTerms) => {
-      const form = new FormData();
-      form.append("model_id", model);
-      form.append("file", file, `speech.${ext}`);
-      form.append("tag_audio_events", "false");
-      if (language) form.append("language_code", language);
-      if (withTerms) for (const t of terms) form.append("keyterms", t);
-      return fetch("https://api.elevenlabs.io/v1/speech-to-text", { method: "POST", headers: { "xi-api-key": key }, body: form });
-    };
-    let res = await attempt("scribe_v2", true);
-    if (res.status === 400 || res.status === 422) res = await attempt("scribe_v2", false);
-    if (res.status === 400 || res.status === 422) res = await attempt("scribe_v1", false);
-    if (!res.ok) throw await providerError(res, "elevenlabs");
-    const data = await res.json();
-    return (data.text || "").trim();
-  }
-  if (p === "openai") {
-    const form = new FormData();
-    form.append("model", "gpt-4o-transcribe");
-    form.append("file", file, `speech.${ext}`);
-    if (language) form.append("language", language);
-    form.append(
-      "prompt",
-      `A software engineer talking through a system design at a whiteboard${title ? `, about "${title}"` : ""}. Terms that may come up: ${terms.join(", ")}.`
-    );
-    const res = await fetch("https://api.openai.com/v1/audio/transcriptions", { method: "POST", headers: { authorization: `Bearer ${key}` }, body: form });
-    if (!res.ok) throw await providerError(res, "openai");
-    const data = await res.json();
-    return (data.text || "").trim();
-  }
-  if (p === "deepgram") {
-    const q2 = new URLSearchParams({ model: "nova-3", smart_format: "true", punctuate: "true" });
-    if (language) q2.set("language", language);
-    for (const t of terms.slice(0, 50)) q2.append("keyterm", t);
-    const res = await fetch(`https://api.deepgram.com/v1/listen?${q2}`, {
-      method: "POST",
-      headers: { authorization: `Token ${key}`, "content-type": mime },
-      body: new Uint8Array(audio)
-    });
-    if (!res.ok) throw await providerError(res, "deepgram");
-    const data = await res.json();
-    return (data.results?.channels?.[0]?.alternatives?.[0]?.transcript || "").trim();
-  }
-  throw new Error(`No speech-to-text for ${provider}`);
-}
 
 // src/server/hub.ts
-var MIME = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript",
-  ".css": "text/css",
-  ".woff2": "font/woff2",
-  ".json": "application/json",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".txt": "text/plain; charset=utf-8"
-};
 var Hub = class {
   webRoot;
   onMessage;
@@ -8635,78 +8243,39 @@ var Hub = class {
   getMetrics;
   onApiMetric;
   onClientChange;
+  extraApi;
   log;
   clients;
   pending;
   seq;
   port;
   starting;
-  mode;
-  remoteUrl;
-  relayWs;
-  remoteClientCount;
-  preferredMode;
-  preferredRelayUrl;
-  activeRelayBaseUrl;
-  _switching;
-  sessionId;
-  hostSecret;
-  viewToken;
   closing;
-  _relayRetry;
-  _relayReconnectTimer;
-  _retryingRelay;
   wss;
   server;
-  constructor({ webRoot: webRoot2, onMessage, getSnapshot, getMetrics, onApiMetric, onClientChange, log: log2 }) {
-    this.webRoot = webRoot2;
+  constructor({ webRoot, onMessage, getSnapshot, getMetrics, onApiMetric, onClientChange, extraApi, log: log2 }) {
+    this.webRoot = webRoot;
     this.onMessage = onMessage;
     this.getSnapshot = getSnapshot;
     this.getMetrics = getMetrics;
     this.onApiMetric = onApiMetric;
     this.onClientChange = onClientChange;
+    this.extraApi = extraApi;
     this.log = log2;
     this.clients = /* @__PURE__ */ new Set();
     this.pending = /* @__PURE__ */ new Map();
     this.seq = 0;
     this.port = null;
     this.starting = null;
-    this.mode = null;
-    this.remoteUrl = null;
-    this.relayWs = null;
-    this.remoteClientCount = 0;
-    this.preferredMode = null;
-    this.preferredRelayUrl = null;
-    this.activeRelayBaseUrl = null;
-    this._switching = null;
-    this.sessionId = crypto2.randomBytes(9).toString("base64url");
-    this.hostSecret = crypto2.randomBytes(24).toString("hex");
-    this.viewToken = crypto2.randomBytes(16).toString("hex");
     this.closing = false;
-    this._relayRetry = 500;
-    this._relayReconnectTimer = null;
-    this._retryingRelay = null;
     this.wss = null;
     this.server = null;
   }
   get url() {
-    return this.mode === "relay" ? this.remoteUrl : this.port ? `http://localhost:${this.port}/` : null;
+    return this.port ? `http://localhost:${this.port}/` : null;
   }
   get connected() {
-    return this.mode === "relay" ? this.remoteClientCount > 0 : this.clients.size > 0;
-  }
-  _wantLocal() {
-    if (process.env.SKISS_LOCAL === "1" || process.env.WHITEBOARD_LOCAL === "1") return true;
-    if (process.env.SKISS_LOCAL === "0" || process.env.SKISS_CLOUD === "1") return false;
-    return !process.env.SKISS_URL?.trim();
-  }
-  _effectiveWantLocal() {
-    if (this.preferredMode === "local") return true;
-    if (this.preferredMode === "cloud") return false;
-    return this._wantLocal();
-  }
-  _effectiveRelayBaseUrl() {
-    return (this.preferredRelayUrl || process.env.SKISS_URL || "https://skiss.dev").replace(/\/+$/, "");
+    return this.clients.size > 0;
   }
   closeLocal() {
     for (const ws of this.clients) {
@@ -8728,135 +8297,15 @@ var Hub = class {
     this.server = null;
     this.port = null;
   }
-  closeRelay() {
-    if (this._relayReconnectTimer) {
-      clearTimeout(this._relayReconnectTimer);
-      this._relayReconnectTimer = null;
-    }
-    const oldWs = this.relayWs;
-    this.relayWs = null;
-    this.remoteClientCount = 0;
-    this.remoteUrl = null;
-    this.activeRelayBaseUrl = null;
-    for (const [seq, entry] of this.pending) {
-      this.pending.delete(seq);
-      entry.done({ seq, dropped: true });
-    }
-    if (oldWs) {
-      try {
-        if (oldWs.readyState === 1) oldWs.close(4e3);
-        else oldWs.terminate();
-      } catch {
-      }
-    }
-  }
   closeAll() {
     this.closing = true;
-    this.closeRelay();
     this.closeLocal();
   }
-  async start({
-    retryRelay = false,
-    mode,
-    url
-  } = {}) {
-    if (typeof url === "string") {
-      const trimmed = url.trim().replace(/\/+$/, "");
-      if (trimmed) {
-        this.preferredRelayUrl = trimmed;
-        if (!mode) mode = "cloud";
-      } else if (url === "") {
-        this.preferredRelayUrl = null;
-      }
-    }
-    if (mode === "local" || mode === "cloud") {
-      this.preferredMode = mode;
-    }
-    if (!this.starting) {
-      this.starting = this._listen();
-      return this.starting;
-    }
-    await this.starting;
-    if (this._switching) await this._switching;
-    if (this._effectiveWantLocal()) {
-      if (this.mode !== "local") {
-        this._switching = this._switchToLocal().finally(() => {
-          this._switching = null;
-        });
-        return this._switching;
-      }
-    } else {
-      const targetBase = this._effectiveRelayBaseUrl();
-      if (this.mode === "local" && (retryRelay || mode === "cloud" || Boolean(url && url.trim()))) {
-        this._switching = this._upgradeToRelay(targetBase).finally(() => {
-          this._switching = null;
-        });
-        return this._switching;
-      }
-      if (this.mode === "relay" && this.activeRelayBaseUrl !== targetBase) {
-        this._switching = this._switchRelay(targetBase).finally(() => {
-          this._switching = null;
-        });
-        return this._switching;
-      }
-    }
-    return this.url;
+  async start(_opts) {
+    if (!this.starting) this.starting = this._listen();
+    return this.starting;
   }
-  async _upgradeToRelay(baseUrl = this._effectiveRelayBaseUrl()) {
-    try {
-      await this._connectRelay(baseUrl);
-      this.closeLocal();
-      this.mode = "relay";
-      this.activeRelayBaseUrl = baseUrl;
-      this.remoteUrl = `${baseUrl}/s/${this.sessionId}#${this.viewToken}`;
-      this.starting = Promise.resolve(this.remoteUrl);
-      this.log(`board relay on ${baseUrl}/s/${this.sessionId}`);
-      return this.remoteUrl;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.log(`relay ${baseUrl} still unavailable (${msg}); staying on localhost`);
-      return this.url;
-    }
-  }
-  async _switchToLocal() {
-    this.closeRelay();
-    const url = await this._listenLocal();
-    this.starting = Promise.resolve(url);
-    return url;
-  }
-  async _switchRelay(baseUrl) {
-    this.closeRelay();
-    try {
-      await this._connectRelay(baseUrl);
-      this.mode = "relay";
-      this.activeRelayBaseUrl = baseUrl;
-      this.remoteUrl = `${baseUrl}/s/${this.sessionId}#${this.viewToken}`;
-      this.starting = Promise.resolve(this.remoteUrl);
-      this.log(`board relay on ${baseUrl}/s/${this.sessionId}`);
-      return this.remoteUrl;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.log(`relay ${baseUrl} unavailable (${msg}); falling back to localhost`);
-      const url = await this._listenLocal();
-      this.starting = Promise.resolve(url);
-      return url;
-    }
-  }
-  async _listen() {
-    if (!this._effectiveWantLocal()) {
-      const baseUrl = this._effectiveRelayBaseUrl();
-      try {
-        await this._connectRelay(baseUrl);
-        this.mode = "relay";
-        this.activeRelayBaseUrl = baseUrl;
-        this.remoteUrl = `${baseUrl}/s/${this.sessionId}#${this.viewToken}`;
-        this.log(`board relay on ${baseUrl}/s/${this.sessionId}`);
-        return this.remoteUrl;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        this.log(`relay ${baseUrl} unavailable (${msg}); falling back to localhost`);
-      }
-    }
+  _listen() {
     return this._listenLocal();
   }
   async _listenLocal() {
@@ -8864,7 +8313,6 @@ var Hub = class {
     for (let port = first; port < first + 20; port++) {
       try {
         await this._tryPort(port);
-        this.mode = "local";
         this.port = port;
         this.log(`board server on ${this.url}`);
         return this.url;
@@ -8873,141 +8321,6 @@ var Hub = class {
       }
     }
     throw new Error("No free port for the Skiss server");
-  }
-  _connectRelay(baseUrl, { initial = true } = {}) {
-    const wsBase = baseUrl.replace(/^http/i, "ws");
-    const wsUrl = `${wsBase}/ws/host?session=${encodeURIComponent(this.sessionId)}`;
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      const ws = new wrapper_default(wsUrl, {
-        headers: {
-          "x-skiss-host-secret": this.hostSecret,
-          "x-skiss-view-token": this.viewToken
-        }
-      });
-      const timer = initial ? setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        try {
-          ws.terminate();
-        } catch {
-        }
-        reject(new Error("timeout"));
-      }, 4e3) : null;
-      let pingTimer = null;
-      const cleanup = () => {
-        if (timer) clearTimeout(timer);
-        if (pingTimer) clearInterval(pingTimer);
-      };
-      const fail = (err) => {
-        cleanup();
-        if (!settled) {
-          settled = true;
-          reject(err);
-        }
-      };
-      ws.on("open", () => {
-        this.relayWs = ws;
-        pingTimer = setInterval(() => {
-          if (ws.readyState === 1) try {
-            ws.ping();
-          } catch {
-          }
-        }, 25e3);
-        pingTimer.unref();
-      });
-      ws.on("message", (raw) => {
-        let msg;
-        try {
-          msg = JSON.parse(raw.toString());
-        } catch {
-          return;
-        }
-        if (msg.type === "relay:ready") {
-          if (timer) clearTimeout(timer);
-          this._relayRetry = 500;
-          if (!settled) {
-            settled = true;
-            resolve();
-          }
-          return;
-        }
-        if (msg.type === "relay:client_joined") {
-          this.remoteClientCount = typeof msg.count === "number" ? msg.count : this.remoteClientCount + 1;
-          this.log(`remote page connected (${this.remoteClientCount})`);
-          if (ws.readyState === 1) {
-            ws.send(JSON.stringify({
-              type: "relay:to_client",
-              clientId: msg.clientId,
-              payload: { type: "snapshot", ...this.getSnapshot() }
-            }));
-          }
-          if (!this.closing) this.onClientChange?.(this.remoteClientCount);
-          return;
-        }
-        if (msg.type === "relay:client_left") {
-          this.remoteClientCount = typeof msg.count === "number" ? msg.count : Math.max(0, this.remoteClientCount - 1);
-          this.log(`remote page disconnected (${this.remoteClientCount})`);
-          if (this.remoteClientCount === 0) {
-            for (const [seq, entry] of this.pending) {
-              this.pending.delete(seq);
-              entry.done({ seq, dropped: true });
-            }
-          }
-          if (!this.closing) this.onClientChange?.(this.remoteClientCount);
-          return;
-        }
-        if (msg.type === "relay:from_client") {
-          const payload = msg.payload;
-          if (!payload) return;
-          if (payload.type === "ack") {
-            const entry = this.pending.get(payload.seq);
-            if (entry) {
-              this.pending.delete(payload.seq);
-              entry.done(payload);
-            }
-            return;
-          }
-          this.onMessage(payload, ws);
-          return;
-        }
-        if (msg.type === "relay:api_metric") {
-          this.onApiMetric?.(msg.ev);
-        }
-      });
-      ws.on("error", (err) => {
-        fail(err);
-      });
-      ws.on("close", (code) => {
-        cleanup();
-        const isCurrent = this.relayWs === ws;
-        if (isCurrent) this.relayWs = null;
-        if (!settled) {
-          fail(new Error(`closed (${code})`));
-          return;
-        }
-        if (isCurrent && code === 4404 && this.remoteClientCount > 0) {
-          this.remoteClientCount = 0;
-          if (!this.closing) this.onClientChange?.(0);
-        }
-        if (isCurrent && !this.closing && this.mode === "relay" && code !== 4e3 && code !== 4404) {
-          this._scheduleRelayReconnect(baseUrl);
-        }
-      });
-    });
-  }
-  _scheduleRelayReconnect(baseUrl) {
-    if (this._relayReconnectTimer || this.closing) return;
-    const wait = this._relayRetry;
-    this._relayRetry = Math.min(5e3, this._relayRetry * 1.5);
-    this._relayReconnectTimer = setTimeout(() => {
-      this._relayReconnectTimer = null;
-      if (this.closing || this.mode !== "relay" || this.activeRelayBaseUrl !== baseUrl) return;
-      this._connectRelay(baseUrl, { initial: false }).catch(() => {
-        this._scheduleRelayReconnect(baseUrl);
-      });
-    }, wait);
-    this._relayReconnectTimer.unref();
   }
   _tryPort(port) {
     return new Promise((resolve, reject) => {
@@ -9029,110 +8342,40 @@ var Hub = class {
       this._api(req, res, p).catch((err) => {
         const he2 = err;
         const msg = err instanceof Error ? err.message : String(err);
-        this.log(`voice api ${p}: ${msg}`);
-        if (!res.headersSent) json(res, he2.status === 401 ? 401 : 502, { error: msg });
+        this.log(`api ${p}: ${msg}`);
+        if (!res.headersSent) json(res, he2.status === 401 ? 401 : he2.status === 403 ? 403 : 502, { error: msg });
         else res.end();
       });
       return;
     }
     if (p === "/") p = "/index.html";
-    const file = path3.normalize(path3.join(this.webRoot, p));
+    const file = path2.normalize(path2.join(this.webRoot, p));
     if (!file.startsWith(this.webRoot)) {
       res.writeHead(403).end();
       return;
     }
-    fs2.readFile(file, (err, data) => {
+    fs.readFile(file, (err, data) => {
       if (err) {
         res.writeHead(404).end("not found");
         return;
       }
       res.writeHead(200, {
-        "content-type": MIME[path3.extname(file)] || "application/octet-stream",
+        "content-type": MIME_TYPES[path2.extname(file)] || "application/octet-stream",
         "cache-control": p === "/index.html" ? "no-cache" : "max-age=3600"
       });
       res.end(data);
     });
   }
-  // Speech for the page. Only this page may call it: a request from any other
-  // site carries a different Origin, and can't add the x-wb header without a
-  // CORS preflight, which this server never approves.
   async _api(req, res, p) {
-    const clip = p.match(/^\/api\/tts\/([0-9a-f]{24})$/);
-    if (req.method === "GET" && clip) {
-      streamClip(clip[1], res);
-      return;
-    }
+    if (this.extraApi && await this.extraApi(req, res, p)) return;
     const origin = req.headers.origin;
     const okOrigin = !origin || origin === `http://localhost:${this.port}` || origin === `http://127.0.0.1:${this.port}`;
     if (!okOrigin || req.headers["x-wb"] !== "1") {
       res.writeHead(403).end();
       return;
     }
-    if (req.method === "GET" && p === "/api/voice") {
-      json(res, 200, voiceStatus());
-      return;
-    }
     if (req.method === "GET" && p === "/api/metrics") {
       json(res, 200, this.getMetrics ? this.getMetrics() : { turns: [] });
-      return;
-    }
-    if (req.method === "GET" && p === "/api/voices") {
-      let list = [];
-      try {
-        list = await listElevenVoices();
-      } catch (err) {
-        this.log(`voices: ${err instanceof Error ? err.message : String(err)}`);
-      }
-      json(res, 200, { voices: list });
-      return;
-    }
-    if (req.method !== "POST") {
-      res.writeHead(405).end();
-      return;
-    }
-    const body = await readBody(req, 25 * 1024 * 1024);
-    if (p === "/api/voice/key") {
-      const { provider, key } = JSON.parse(body.toString("utf8"));
-      if (key) await testKey(provider, key);
-      saveKey(provider, key || "");
-      json(res, 200, voiceStatus());
-      return;
-    }
-    if (p === "/api/voice/eleven-voice") {
-      const { id } = JSON.parse(body.toString("utf8"));
-      setElevenVoice(String(id || ""));
-      json(res, 200, voiceStatus());
-      return;
-    }
-    if (p === "/api/tts") {
-      const { provider, text, voice: v, previous, rate } = JSON.parse(body.toString("utf8"));
-      const t0 = Date.now();
-      const id = prepareClip(provider, String(text || "").slice(0, 1e3), { voice: v, previous, rate });
-      const ready = await clipReady(id);
-      this.onApiMetric?.({
-        kind: "tts_api",
-        provider,
-        textLen: String(text || "").length,
-        ms: Date.now() - t0,
-        error: ready.error || null
-      });
-      if (ready.error) {
-        json(res, 502, { error: ready.error });
-        return;
-      }
-      json(res, 200, { id, url: `/api/tts/${id}` });
-      return;
-    }
-    if (p === "/api/stt") {
-      const q2 = new URL(req.url ?? "/", "http://x").searchParams;
-      const meta = JSON.parse(q2.get("meta") || "{}");
-      const provider = q2.get("provider");
-      const t0 = Date.now();
-      const text = await transcribe(provider, body, req.headers["content-type"] || "audio/webm", meta);
-      const ms = Date.now() - t0;
-      this.log(`stt ${provider} ${body.length} bytes in ${ms} ms`);
-      this.onApiMetric?.({ kind: "stt_api", provider: provider || "", bytes: body.length, ms });
-      json(res, 200, { text });
       return;
     }
     res.writeHead(404).end();
@@ -9141,7 +8384,7 @@ var Hub = class {
     this.clients.add(ws);
     this.log(`page connected (${this.clients.size})`);
     ws.send(JSON.stringify({ type: "snapshot", ...this.getSnapshot() }));
-    if (!this.closing && this.mode !== "relay") this.onClientChange?.(this.clients.size);
+    if (!this.closing) this.onClientChange?.(this.clients.size);
     ws.on("message", (raw) => {
       let msg;
       try {
@@ -9168,7 +8411,7 @@ var Hub = class {
           entry.done({ seq, dropped: true });
         }
       }
-      if (!this.closing && this.mode !== "relay") this.onClientChange?.(this.clients.size);
+      if (!this.closing) this.onClientChange?.(this.clients.size);
     });
   }
   interruptPending() {
@@ -9180,12 +8423,6 @@ var Hub = class {
     }
   }
   broadcast(msg) {
-    if (this.mode === "relay") {
-      if (this.relayWs && this.relayWs.readyState === 1) {
-        this.relayWs.send(JSON.stringify({ type: "relay:broadcast", payload: msg }));
-      }
-      return;
-    }
     const data = JSON.stringify(msg);
     for (const ws of this.clients) ws.send(data);
   }
@@ -9210,28 +8447,11 @@ function json(res, status, obj) {
   res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
   res.end(JSON.stringify(obj));
 }
-function readBody(req, limit) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let size = 0;
-    req.on("data", (c) => {
-      size += c.length;
-      if (size > limit) {
-        reject(new Error("too large"));
-        req.destroy();
-        return;
-      }
-      chunks.push(c);
-    });
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", reject);
-  });
-}
 
 // src/server/metrics.ts
-import fs3 from "node:fs";
-import os2 from "node:os";
-import path4 from "node:path";
+import fs2 from "node:fs";
+import os from "node:os";
+import path3 from "node:path";
 function makeStamp() {
   return (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
 }
@@ -9309,17 +8529,17 @@ var Metrics = class {
   }
   _ensureLogFile() {
     if (this.logFile) return this.logFile;
-    const primary = path4.join(this.projectDir || process.cwd(), "skiss", `metrics-${this.sessionId}.jsonl`);
+    const primary = path3.join(this.projectDir || process.cwd(), "skiss", `metrics-${this.sessionId}.jsonl`);
     try {
-      fs3.mkdirSync(path4.dirname(primary), { recursive: true });
-      fs3.appendFileSync(primary, "");
+      fs2.mkdirSync(path3.dirname(primary), { recursive: true });
+      fs2.appendFileSync(primary, "");
       this.logFile = primary;
       return this.logFile;
     } catch {
-      const fallback = path4.join(os2.homedir(), ".config", "skiss", "metrics", `metrics-${this.sessionId}.jsonl`);
+      const fallback = path3.join(os.homedir(), ".config", "skiss", "metrics", `metrics-${this.sessionId}.jsonl`);
       try {
-        fs3.mkdirSync(path4.dirname(fallback), { recursive: true });
-        fs3.appendFileSync(fallback, "");
+        fs2.mkdirSync(path3.dirname(fallback), { recursive: true });
+        fs2.appendFileSync(fallback, "");
         this.logFile = fallback;
         return this.logFile;
       } catch {
@@ -9334,7 +8554,7 @@ var Metrics = class {
     const file = this._ensureLogFile();
     if (file) {
       try {
-        fs3.appendFileSync(file, JSON.stringify(entry) + "\n");
+        fs2.appendFileSync(file, JSON.stringify(entry) + "\n");
       } catch {
       }
     }
@@ -9593,8 +8813,8 @@ var Metrics = class {
 };
 
 // src/server/persistence.ts
-import fs4 from "node:fs";
-import path5 from "node:path";
+import fs3 from "node:fs";
+import path4 from "node:path";
 function fallbackBoardTitle(id) {
   const m = /^board-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-\d{2}$/.exec(id);
   if (m) return `Board ${m[1]} ${m[2]}:${m[3]}`;
@@ -9602,7 +8822,7 @@ function fallbackBoardTitle(id) {
 }
 function extractPlanTitle(planPath) {
   try {
-    const content = fs4.readFileSync(planPath, "utf8");
+    const content = fs3.readFileSync(planPath, "utf8");
     const m = /^\s*#\s+(.+)$/m.exec(content);
     return m ? m[1].trim() : null;
   } catch {
@@ -9614,7 +8834,7 @@ function isGenericTitle(t) {
 }
 function extractStateTitle(statePath) {
   try {
-    const parsed = JSON.parse(fs4.readFileSync(statePath, "utf8"));
+    const parsed = JSON.parse(fs3.readFileSync(statePath, "utf8"));
     if (typeof parsed?.title === "string") {
       const t = parsed.title.trim();
       if (t && !isGenericTitle(t)) return t;
@@ -9624,31 +8844,31 @@ function extractStateTitle(statePath) {
   return null;
 }
 function discoverRecentBoards(projectDir, limit = 5) {
-  const dirs = [path5.join(projectDir, "skiss"), path5.join(projectDir, "whiteboard")];
+  const dirs = [path4.join(projectDir, "skiss"), path4.join(projectDir, "whiteboard")];
   const byId = /* @__PURE__ */ new Map();
   for (const dir of dirs) {
     let names;
     try {
-      names = fs4.readdirSync(dir);
+      names = fs3.readdirSync(dir);
     } catch {
       continue;
     }
     for (const file of names) {
       if (!file.endsWith(".excalidraw")) continue;
-      const excalidrawPath = path5.join(dir, file);
+      const excalidrawPath = path4.join(dir, file);
       let stat;
       try {
-        stat = fs4.statSync(excalidrawPath);
+        stat = fs3.statSync(excalidrawPath);
         if (!stat.isFile()) continue;
       } catch {
         continue;
       }
       const id = file.slice(0, -".excalidraw".length);
       if (!id || byId.has(id)) continue;
-      const statePath = path5.join(dir, `${id}-state.json`);
-      const planPath = path5.join(dir, `${id}-plan.md`);
-      const hasState = fs4.existsSync(statePath);
-      const hasPlan = fs4.existsSync(planPath);
+      const statePath = path4.join(dir, `${id}-state.json`);
+      const planPath = path4.join(dir, `${id}-plan.md`);
+      const hasState = fs3.existsSync(statePath);
+      const hasPlan = fs3.existsSync(planPath);
       const title = (hasState ? extractStateTitle(statePath) : null) || (hasPlan ? extractPlanTitle(planPath) : null) || fallbackBoardTitle(id);
       byId.set(id, {
         id,
@@ -9728,7 +8948,7 @@ function restoreSavedBoard(board, entry, log2) {
   let restoredSemantic = false;
   if (entry.hasState) {
     try {
-      const parsed = JSON.parse(fs4.readFileSync(entry.statePath, "utf8"));
+      const parsed = JSON.parse(fs3.readFileSync(entry.statePath, "utf8"));
       if (parsed && parsed.version === 1) {
         board.importState(parsed);
         restoredSemantic = true;
@@ -9740,7 +8960,7 @@ function restoreSavedBoard(board, entry, log2) {
   if (!restoredSemantic) {
     board.reset();
     try {
-      const scene = JSON.parse(fs4.readFileSync(entry.excalidrawPath, "utf8"));
+      const scene = JSON.parse(fs3.readFileSync(entry.excalidrawPath, "utf8"));
       const rawEls = Array.isArray(scene?.elements) ? scene.elements : [];
       const legacy = rewriteLegacyExcalidraw(rawEls, entry.title);
       board.userElements = legacy.elements;
@@ -9752,7 +8972,7 @@ function restoreSavedBoard(board, entry, log2) {
   let planExcerpt = "";
   if (entry.hasPlan) {
     try {
-      const rawPlan = fs4.readFileSync(entry.planPath, "utf8").trim();
+      const rawPlan = fs3.readFileSync(entry.planPath, "utf8").trim();
       planExcerpt = rawPlan.length > 2500 ? `${rawPlan.slice(0, 2500)}
 \u2026(truncated)` : rawPlan;
     } catch {
@@ -9777,32 +8997,32 @@ async function saveBoardFiles({
     throw new Error("The board tab is not open, so there is nothing to export. Ask the user to open " + hub.url);
   }
   const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  const base = path5.resolve(baseDir, targetPath || path5.join("skiss", `board-${stamp}`));
-  fs4.mkdirSync(path5.dirname(base), { recursive: true });
+  const base = path4.resolve(baseDir, targetPath || path4.join("skiss", `board-${stamp}`));
+  fs3.mkdirSync(path4.dirname(base), { recursive: true });
   const files = {
     excalidraw: `${base}.excalidraw`,
     transcript: `${base}-transcript.md`,
     state: `${base}-state.json`
   };
-  fs4.writeFileSync(files.excalidraw, JSON.stringify(res.scene, null, 2));
-  fs4.writeFileSync(files.state, JSON.stringify({ ...board.exportState(), title }, null, 2));
+  fs3.writeFileSync(files.excalidraw, JSON.stringify(res.scene, null, 2));
+  fs3.writeFileSync(files.state, JSON.stringify({ ...board.exportState(), title }, null, 2));
   if (res.png) {
     files.png = `${base}.png`;
-    fs4.writeFileSync(files.png, Buffer.from(res.png, "base64"));
+    fs3.writeFileSync(files.png, Buffer.from(res.png, "base64"));
   }
   const md = transcript.map((t) => `**${t.who === "user" ? "You" : hostName}:** ${t.text}`).join("\n\n");
-  fs4.writeFileSync(files.transcript, `# Skiss session
+  fs3.writeFileSync(files.transcript, `# Skiss session
 
 ${md}
 `);
   if (plan) {
     files.plan = `${base}-plan.md`;
-    const rel = (f) => path5.relative(path5.dirname(files.plan), f);
+    const rel = (f) => path4.relative(path4.dirname(files.plan), f);
     const links = [
       files.png ? `![Board](${rel(files.png)})` : null,
-      `Board: [${path5.basename(files.excalidraw)}](${rel(files.excalidraw)}) (open at excalidraw.com) \xB7 Transcript: [${path5.basename(files.transcript)}](${rel(files.transcript)})`
+      `Board: [${path4.basename(files.excalidraw)}](${rel(files.excalidraw)}) (open at excalidraw.com) \xB7 Transcript: [${path4.basename(files.transcript)}](${rel(files.transcript)})`
     ].filter((x) => x !== null).join("\n\n");
-    fs4.writeFileSync(files.plan, `${plan.trim()}
+    fs3.writeFileSync(files.plan, `${plan.trim()}
 
 ---
 
@@ -9811,13 +9031,13 @@ ${links}
   }
   if (metrics.events.length > 0) {
     files.metrics = `${base}-metrics.json`;
-    fs4.writeFileSync(files.metrics, JSON.stringify(metrics.snapshot(), null, 2));
+    fs3.writeFileSync(files.metrics, JSON.stringify(metrics.snapshot(), null, 2));
   }
   return files;
 }
 
 // src/server/session.ts
-function createSessionContext(S2, env, webRoot2, log2) {
+function createSessionContext(S2, env, webRoot, log2, createHub = (opts) => new Hub(opts)) {
   if (!S2.board) S2.board = new Board();
   else if (!(S2.board instanceof Board)) S2.board = Object.assign(new Board(), S2.board);
   const board = S2.board;
@@ -9843,12 +9063,11 @@ function createSessionContext(S2, env, webRoot2, log2) {
   const metrics = S2.metrics;
   const inbox = S2.inbox;
   const transcript = S2.transcript;
-  if (S2.hub && (typeof S2.hub.closeAll !== "function" || typeof S2.hub.closeRelay !== "function")) {
-    if (typeof S2.hub.closeAll === "function") S2.hub.closeAll();
+  if (S2.hub && typeof S2.hub.closeAll !== "function") {
     S2.hub = null;
   }
-  S2.hub ??= new Hub({
-    webRoot: webRoot2,
+  S2.hub ??= createHub({
+    webRoot,
     log: log2,
     getSnapshot: () => S2.handlers.getSnapshot(),
     getMetrics: () => S2.handlers.getMetrics(),
@@ -9948,7 +9167,7 @@ function createSessionContext(S2, env, webRoot2, log2) {
     hub.broadcast({ type: "snapshot", ...S2.handlers.getSnapshot() });
     recordUserTranscript(`Resumed "${entry.title}"`, "button");
     const promptLines = [
-      `The user clicked Resume for the saved board "${entry.title}" (${path6.relative(workDir(), entry.excalidrawPath)}${entry.hasPlan ? `, plan: ${path6.relative(workDir(), entry.planPath)}` : ""}).`,
+      `The user clicked Resume for the saved board "${entry.title}" (${path5.relative(workDir(), entry.excalidrawPath)}${entry.hasPlan ? `, plan: ${path5.relative(workDir(), entry.planPath)}` : ""}).`,
       restoredSemantic ? `Full editable board state was restored:
 ${board.summary()}` : `Legacy Excalidraw elements were loaded onto the canvas for the user to see and edit.`,
       ...planExcerpt ? [`Saved plan excerpt:
@@ -10187,7 +9406,7 @@ function toolDetail(name, a = {}) {
 }
 var SINGLE_TOOL_DESCRIPTION = `Skiss shared Excalidraw whiteboard tool. Pass action and optional params object.
 Actions and params:
-- open: { title?, fresh?, project_dir?, mode?, url? } (mode: local|cloud)
+- open: { title?, fresh?, project_dir? }
 - say: { text } (one short spoken sentence; animates while drawing)
 - listen: { timeout_seconds? } (wait for user speech, text, annotations, or sketches)
 - read: { metrics? } (board summary with coordinates, or timing metrics when metrics: true)
@@ -10201,9 +9420,9 @@ Actions and params:
 - remove: { id?, ids? }`;
 
 // src/server/images.ts
-import fs5 from "node:fs";
-import path7 from "node:path";
-import crypto3 from "node:crypto";
+import fs4 from "node:fs";
+import path6 from "node:path";
+import crypto from "node:crypto";
 function sniffImageMime(buf) {
   if (buf[0] === 137 && buf[1] === 80) return "image/png";
   if (buf[0] === 255 && buf[1] === 216) return "image/jpeg";
@@ -10244,14 +9463,14 @@ async function loadImage(src, baseDir) {
     mime = (res.headers.get("content-type") || "").split(";")[0];
     buf = Buffer.from(await res.arrayBuffer());
   } else {
-    const p = path7.resolve(baseDir, src.replace(/^~(?=\/)/, process.env.HOME || "~"));
-    buf = fs5.readFileSync(p);
-    mime = IMAGE_EXT_MIME[path7.extname(p).toLowerCase()];
+    const p = path6.resolve(baseDir, src.replace(/^~(?=\/)/, process.env.HOME || "~"));
+    buf = fs4.readFileSync(p);
+    mime = IMAGE_EXT_MIME[path6.extname(p).toLowerCase()];
   }
   if (buf.length > 4 * 1024 * 1024) throw new Error("That image is over 4 MB; use a smaller one.");
   if (!mime || !mime.startsWith("image/")) mime = sniffImageMime(buf);
   const { w, h } = readImageDimensions(buf, mime);
-  const id = crypto3.createHash("sha1").update(buf).digest("hex");
+  const id = crypto.createHash("sha1").update(buf).digest("hex");
   return { id, mimeType: mime, dataURL: `data:${mime};base64,${buf.toString("base64")}`, aspect: w && h ? w / h : 1 };
 }
 
@@ -10551,17 +9770,15 @@ function registerSessionTools(ctx, h) {
       inputSchema: {
         title: z2.string().optional().describe("Short title for the session, shown at the top of the page"),
         fresh: z2.boolean().optional().describe("Clear the board and the chat first (default false)"),
-        project_dir: z2.string().optional().describe("Absolute path to the user's workspace directory, used when saving files"),
-        mode: z2.enum(["local", "cloud"]).optional().describe("Where to host the board: 'local' (localhost, default) or 'cloud' (skiss.dev or url)"),
-        url: z2.string().optional().describe("Custom cloud relay base URL when mode is 'cloud'")
+        project_dir: z2.string().optional().describe("Absolute path to the user's workspace directory, used when saving files")
       }
     },
-    guard(async ({ title: newTitle, fresh, project_dir, mode, url: cloudUrl }) => {
+    guard(async ({ title: newTitle, fresh, project_dir }) => {
       ctx.clearCloseTimer();
       S2.closedReason = null;
       ctx.drainStopItems();
       const prevUrl = hub.url;
-      const url = await hub.start({ retryRelay: Boolean(fresh) || !hub.connected, mode, url: cloudUrl });
+      const url = await hub.start();
       if (prevUrl && url && prevUrl !== url) S2.sessionActive = false;
       if (project_dir && project_dir.trim()) {
         S2.projectDir = resolveDir(project_dir.trim());
@@ -10918,12 +10135,12 @@ function registerSkissTools(server, ctx) {
 }
 
 // src/server/index.ts
-var here = path8.dirname(fileURLToPath(import.meta.url));
-var webRoot = path8.resolve(process.env.SKISS_WEB_ROOT || process.env.WHITEBOARD_WEB_ROOT || path8.join(here, "web"));
+var here = path7.dirname(fileURLToPath(import.meta.url));
+var defaultWebRoot = path7.resolve(process.env.SKISS_WEB_ROOT || process.env.WHITEBOARD_WEB_ROOT || path7.join(here, "web"));
 var log = (...a) => console.error("[skiss]", ...a);
-function install(server, S2) {
+function install(server, S2, opts = {}) {
   const env = detectHostEnv();
-  const ctx = createSessionContext(S2, env, webRoot, log);
+  const ctx = createSessionContext(S2, env, opts.webRoot || defaultWebRoot, log, opts.createHub);
   return registerSkissTools(server, ctx);
 }
 export {

@@ -12,7 +12,6 @@ export interface AnnotateBarProps {
   setAnnotatePrompt: (v: string) => void;
   annotateSubmitting: boolean;
   recording: boolean;
-  transcribing: boolean;
   inputRef: RefObject<HTMLInputElement | null>;
   onApplyTool: (tool: AnnotateTool) => void;
   onApplyColor: (hex: string) => void;
@@ -35,7 +34,6 @@ export function AnnotateBar({
   setAnnotatePrompt,
   annotateSubmitting,
   recording,
-  transcribing,
   inputRef,
   onApplyTool,
   onApplyColor,
@@ -108,10 +106,10 @@ export function AnnotateBar({
               ref={inputRef}
               type="text"
               className="annotate-prompt"
-              value={transcribing ? (annotatePrompt || "Transcribing…") : annotatePrompt}
+              value={annotatePrompt}
               onChange={(e) => setAnnotatePrompt(e.target.value)}
               placeholder="Optional note (e.g. 'make this async') — or just draw and hit Send"
-              readOnly={recording || transcribing}
+              readOnly={recording}
             />
             <button
               type="button"

@@ -71,7 +71,7 @@ export function toolDetail(name: string, a: Record<string, unknown> = {}): strin
 export const SINGLE_TOOL_DESCRIPTION =
   "Skiss shared Excalidraw whiteboard tool. Pass action and optional params object.\n" +
   "Actions and params:\n" +
-  "- open: { title?, fresh?, project_dir?, mode?, url? } (mode: local|cloud)\n" +
+  "- open: { title?, fresh?, project_dir? }\n" +
   "- say: { text } (one short spoken sentence; animates while drawing)\n" +
   "- listen: { timeout_seconds? } (wait for user speech, text, annotations, or sketches)\n" +
   "- read: { metrics? } (board summary with coordinates, or timing metrics when metrics: true)\n" +

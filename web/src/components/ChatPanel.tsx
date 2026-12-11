@@ -89,14 +89,9 @@ export interface ChatPanelProps {
   drawing: boolean;
   planSent: boolean;
   cancelled: boolean;
-  transcribing: boolean;
   annotating: boolean;
   recording: boolean;
-  isRecordingAuto: boolean;
   hasActiveRec: boolean;
-  handsFree: boolean;
-  cloudStt: boolean;
-  level: number;
   draft: string;
   micError: string;
   talkHint: string;
@@ -120,14 +115,9 @@ export function ChatPanel({
   drawing,
   planSent,
   cancelled,
-  transcribing,
   annotating,
   recording,
-  isRecordingAuto,
   hasActiveRec,
-  handsFree,
-  cloudStt,
-  level,
   draft,
   micError,
   talkHint,
@@ -179,7 +169,7 @@ export function ChatPanel({
             </div>
           );
         })}
-        {connected && !listening && !speaking && !drawing && !planSent && !cancelled && !transcribing && messages.length > 0 && (
+        {connected && !listening && !speaking && !drawing && !planSent && !cancelled && messages.length > 0 && (
           <div className="msg claude thinking"><div className="text"><span>●</span><span>●</span><span>●</span></div></div>
         )}
         <div ref={chatEndRef} />
@@ -196,7 +186,6 @@ export function ChatPanel({
                 onPointerLeave={onMicUp}
                 title="Hold to talk, or click to start and click again to send"
                 aria-label={recording ? "Stop and send" : "Talk"}
-                style={handsFree && cloudStt && !recording ? { boxShadow: `0 0 0 ${Math.min(8, Math.round(level * 160))}px var(--mic-level-ring)` } : undefined}
               >
                 {recording ? (
                   <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
@@ -225,24 +214,24 @@ export function ChatPanel({
                 </button>
               )}
               <textarea
-                value={transcribing ? (draft || "Transcribing…") : draft}
+                value={draft}
                 onChange={onDraftChange}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     if (hasActiveRec) { e.preventDefault(); onStopTalk(); } else onSubmit(e);
                   }
                 }}
-                placeholder={recording ? (isRecordingAuto ? "Listening… pause to send" : "Listening… release to send") : listening ? "Your turn: hold Space to talk, or type and press Enter" : "Hold Space to talk, or type to cut in…"}
+                placeholder={recording ? "Listening… release to send" : listening ? "Your turn: hold Space to talk, or type and press Enter" : "Hold Space to talk, or type to cut in…"}
                 rows={2}
-                readOnly={recording || transcribing}
-                className={recording || transcribing ? "live" : ""}
+                readOnly={recording}
+                className={recording ? "live" : ""}
               />
               <button
                 type="submit"
                 className="sendbtn"
                 aria-label="Send message"
                 title="Send (Enter)"
-                disabled={!draft.trim() || recording || transcribing}
+                disabled={!draft.trim() || recording}
               >
                 <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <line x1="8" y1="13" x2="8" y2="3" />
@@ -253,7 +242,7 @@ export function ChatPanel({
           </div>
           <div className="hint">
             {micError || (recording
-              ? (isRecordingAuto ? "Pause to send · Esc to cancel" : "Release Space (or click stop) to send · Esc to cancel")
+              ? "Release Space (or click stop) to send · Esc to cancel"
               : talkHint)}
           </div>
         </form>

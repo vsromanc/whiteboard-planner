@@ -2,9 +2,9 @@ import { exportToBlob } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { BoardLayout, Rect, SavedFiles } from "../../src/shared/types.js";
-import { CLOUD_PROVIDERS, PROVIDER_NAMES, TEMPLATES } from "./constants.js";
+import { PROVIDER_NAMES, TEMPLATES } from "./constants.js";
 
-export { CLOUD_PROVIDERS, PROVIDER_NAMES, TEMPLATES };
+export { PROVIDER_NAMES, TEMPLATES };
 
 export interface ChatMessage {
   key: number;

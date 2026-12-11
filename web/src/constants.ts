@@ -1,9 +1,4 @@
-export const CLOUD_PROVIDERS = new Set(["elevenlabs", "openai", "deepgram"]);
-
 export const PROVIDER_NAMES: Record<string, string> = {
-  elevenlabs: "ElevenLabs",
-  openai: "OpenAI",
-  deepgram: "Deepgram",
   browser: "Browser",
   off: "Off",
 };
@@ -61,8 +56,6 @@ export const GOOD_VOICE_PATTERNS = [
 ];
 
 export const SPEECH_CHARS_PER_SEC = 15; // a relaxed speaking pace, used to time captions
-export const MIC_SAMPLE_RATE = 16000;
-export const MIC_PREROLL_SEC = 0.35;
 
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";

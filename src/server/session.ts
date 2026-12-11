@@ -2,7 +2,7 @@ import path from "node:path";
 import { Board } from "./board.js";
 import { CANCELLED_MSG, CLOSED_MSG, CUT_IN_MSG } from "./constants.js";
 import { focusHost, resolveDir, type HostEnv } from "./host.js";
-import { Hub, type AckResult } from "./hub.js";
+import { Hub, type AckResult, type HubOptions } from "./hub.js";
 import { Metrics } from "./metrics.js";
 import { discoverRecentBoards, listRecentBoards, restoreSavedBoard } from "./persistence.js";
 import type {
@@ -81,6 +81,7 @@ export function createSessionContext(
   env: HostEnv,
   webRoot: string,
   log: (...args: unknown[]) => void,
+  createHub: (opts: HubOptions) => Hub = (opts) => new Hub(opts),
 ): SessionContext {
   if (!S.board) S.board = new Board();
   else if (!(S.board instanceof Board)) S.board = Object.assign(new Board(), S.board);
@@ -111,11 +112,10 @@ export function createSessionContext(
   const inbox = S.inbox;
   const transcript = S.transcript;
 
-  if (S.hub && (typeof S.hub.closeAll !== "function" || typeof S.hub.closeRelay !== "function")) {
-    if (typeof S.hub.closeAll === "function") S.hub.closeAll();
+  if (S.hub && typeof S.hub.closeAll !== "function") {
     S.hub = null;
   }
-  S.hub ??= new Hub({
+  S.hub ??= createHub({
     webRoot,
     log,
     getSnapshot: () => S.handlers!.getSnapshot(),

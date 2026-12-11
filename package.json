@@ -7,16 +7,13 @@
   "description": "Skiss: plan with AI on a shared whiteboard",
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p tsconfig.web.json",
-    "build": "npm run typecheck && npm run build:server && npm run build:cloud && npm run build:web",
+    "build": "npm run typecheck && npm run build:server && npm run build:web",
     "build:server": "esbuild src/server/shim.ts --bundle --platform=node --format=esm --target=node18 --outfile=plugins/skiss/dist/server.mjs --banner:js=\"import { createRequire } from 'module'; const require = createRequire(import.meta.url);\" && esbuild src/server/index.ts --bundle --platform=node --format=esm --target=node18 --outfile=plugins/skiss/dist/core.mjs --banner:js=\"import { createRequire } from 'module'; const require = createRequire(import.meta.url);\"",
-    "build:cloud": "esbuild src/cloud/server.ts --bundle --platform=node --format=esm --target=node20 --external:ws --outfile=dist/cloud/server.mjs",
     "build:web": "vite build",
     "dev:web": "vite",
     "dev": "node scripts/dev.mjs",
     "link-plugin": "node scripts/link-plugin.mjs",
-    "link-antigravity": "node scripts/link-antigravity.mjs",
-    "start:cloud": "node dist/cloud/server.mjs",
-    "test:relay": "npm run build:cloud && node scripts/relay-test.mjs"
+    "link-antigravity": "node scripts/link-antigravity.mjs"
   },
   "dependencies": {
     "ws": "^8.23.1"

@@ -8,7 +8,7 @@ const outDir = path.resolve("plugins/skiss/dist/web");
 // Ship Excalidraw's hand-drawn fonts with the page so the board works offline.
 // Xiaolai (CJK, 13 MB) is skipped by default so the committed plugin bundle stays
 // lightweight (Excalidraw falls back to esm.sh for CJK); set
-// SKISS_INCLUDE_CJK_FONTS=1 (e.g. in Dockerfile) to self-host all fonts.
+// SKISS_INCLUDE_CJK_FONTS=1 to self-host all fonts.
 function copyAssets(): Plugin {
   return {
     name: "copy-skiss-assets",

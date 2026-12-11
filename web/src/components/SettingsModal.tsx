@@ -1,4 +1,4 @@
-import type { ElevenVoice, MetricsSnapshot, SttMode, TtsMode, VoiceStatus } from "../../../src/shared/types.js";
+import type { MetricsSnapshot, TtsMode } from "../../../src/shared/types.js";
 import { PROVIDER_NAMES, fmtMs } from "../canvasUtils.js";
 import { THEME_OPTIONS, type ThemePreference } from "../constants.js";
 import { browserVoices } from "../voice.js";
@@ -11,29 +11,13 @@ export interface SettingsModalProps {
   themePreference: ThemePreference;
   onSetThemePreference: (t: ThemePreference) => void;
   host: string;
-  staleServer: boolean;
   speed: number;
   setSpeed: (s: number) => void;
   tts: TtsMode;
-  ttsPick: string;
-  setTtsPick: (v: string) => void;
-  stt: SttMode;
-  sttPick: string;
-  setSttPick: (v: string) => void;
-  cloudStt: boolean;
+  ttsPick: TtsMode;
+  setTtsPick: (v: TtsMode) => void;
   voiceName: string;
   setVoiceName: (v: string) => void;
-  elevenVoicePick: string;
-  elevenVoices: ElevenVoice[];
-  onPickElevenVoice: (id: string) => void;
-  handsFree: boolean;
-  setHandsFree: (v: boolean) => void;
-  vstatus: VoiceStatus | null;
-  keys: Partial<Record<string, boolean>>;
-  keyDraft: Record<string, string>;
-  setKeyDraft: (fn: (d: Record<string, string>) => Record<string, string>) => void;
-  keyMsg: Record<string, string>;
-  onSaveKey: (provider: string, remove?: boolean) => void;
   onPreview: () => void;
   metrics: MetricsSnapshot | null;
   metricsCopied: boolean;
@@ -48,28 +32,13 @@ export function SettingsModal({
   themePreference,
   onSetThemePreference,
   host,
-  staleServer,
   speed,
   setSpeed,
   tts,
   ttsPick,
   setTtsPick,
-  sttPick,
-  setSttPick,
-  cloudStt,
   voiceName,
   setVoiceName,
-  elevenVoicePick,
-  elevenVoices,
-  onPickElevenVoice,
-  handsFree,
-  setHandsFree,
-  vstatus,
-  keys,
-  keyDraft,
-  setKeyDraft,
-  keyMsg,
-  onSaveKey,
   onPreview,
   metrics,
   metricsCopied,
@@ -80,7 +49,6 @@ export function SettingsModal({
   const bVoices = browserVoices();
   const metricTurns = (metrics?.turns || []).filter((t) => t.turn > 0 || t.steps?.length > 0);
   const lastUserTurn = [...metricTurns].reverse().find((t) => t.turn > 0);
-  const activeElevenVoice = (vstatus?.hosted ? (elevenVoicePick || vstatus?.elevenVoice) : vstatus?.elevenVoice) || "";
 
   return (
     <div
@@ -126,23 +94,6 @@ export function SettingsModal({
         <div className="modal-body">
           {tab === "general" ? (
             <>
-              {staleServer && (
-                <div className="vstale">
-                  {host === "Antigravity" ? (
-                    <>
-                      This board is still run by an older copy of the Skiss plugin, from before voice was added, so ElevenLabs
-                      and keys aren't available here. Disable and re-enable the Skiss plugin in Customizations (or reload Antigravity),
-                      then ask {host} to open the board again and use the new tab.
-                    </>
-                  ) : (
-                    <>
-                      This board is still run by an older copy of the Skiss plugin, from before voice was added, so ElevenLabs
-                      and keys aren't available here. In Claude Code, run <b>/reload-plugins</b> (or <b>/mcp</b> and reconnect
-                      skiss), then ask Claude to open the board again and use the new tab.
-                    </>
-                  )}
-                </div>
-              )}
               <div className="settings-section">
                 <div className="settings-section-title">Appearance</div>
                 <div className="vrow">
@@ -189,32 +140,12 @@ export function SettingsModal({
                 <div className="settings-section-title">Voice</div>
                 <div className="vrow">
                   <label>{host}'s voice</label>
-                  <select value={ttsPick} onChange={(e) => setTtsPick(e.target.value)}>
-                    <option value="auto">Best available ({PROVIDER_NAMES[vstatus?.tts || "browser"]})</option>
-                    <option value="elevenlabs" disabled={!keys.elevenlabs}>ElevenLabs{keys.elevenlabs ? "" : vstatus?.hosted ? " (unavailable)" : " (add a key below)"}</option>
-                    <option value="openai" disabled={!keys.openai}>OpenAI{keys.openai ? "" : vstatus?.hosted ? " (unavailable)" : " (add a key below)"}</option>
+                  <select value={ttsPick} onChange={(e) => setTtsPick(e.target.value as TtsMode)}>
                     <option value="browser">Browser voice (free)</option>
                     <option value="off">Off, captions only</option>
                   </select>
                   <button className="small" onClick={onPreview} disabled={tts === "off"}>Play</button>
                 </div>
-                {tts === "elevenlabs" && elevenVoices.length > 0 && (
-                  <div className="vrow">
-                    <label>Voice</label>
-                    <select value={activeElevenVoice} onChange={(e) => onPickElevenVoice(e.target.value)}>
-                      {!elevenVoices.some((v) => v.id === activeElevenVoice) && <option value={activeElevenVoice}>Default</option>}
-                      {elevenVoices.map((v) => <option key={v.id} value={v.id}>{v.name}{v.desc ? ` · ${v.desc}` : ""}</option>)}
-                    </select>
-                  </div>
-                )}
-                {tts === "openai" && (
-                  <div className="vrow">
-                    <label>Voice</label>
-                    <select value={voiceName.replace(/^openai:/, "") || "ash"} onChange={(e) => setVoiceName(`openai:${e.target.value}`)}>
-                      {(vstatus?.voices?.openai || []).map((v) => <option key={v} value={v}>{v}</option>)}
-                    </select>
-                  </div>
-                )}
                 {tts === "browser" && bVoices.length > 0 && (
                   <div className="vrow">
                     <label>Voice</label>
@@ -224,52 +155,8 @@ export function SettingsModal({
                     </select>
                   </div>
                 )}
-                <div className="vrow">
-                  <label>Hearing you</label>
-                  <select value={sttPick} onChange={(e) => setSttPick(e.target.value)}>
-                    <option value="auto">Best available ({PROVIDER_NAMES[vstatus?.stt || "browser"]})</option>
-                    <option value="elevenlabs" disabled={!keys.elevenlabs}>ElevenLabs Scribe{keys.elevenlabs ? "" : vstatus?.hosted ? " (unavailable)" : " (add a key below)"}</option>
-                    <option value="openai" disabled={!keys.openai}>OpenAI{keys.openai ? "" : vstatus?.hosted ? " (unavailable)" : " (add a key below)"}</option>
-                    <option value="deepgram" disabled={!keys.deepgram}>Deepgram{keys.deepgram ? "" : vstatus?.hosted ? " (unavailable)" : " (add a key below)"}</option>
-                    <option value="browser">Browser (free, less accurate)</option>
-                  </select>
-                </div>
-                <label className="vcheck" title={cloudStt ? "" : "Needs a speech key"}>
-                  <input type="checkbox" checked={handsFree && cloudStt} disabled={!cloudStt} onChange={(e) => setHandsFree(e.target.checked)} />
-                  Hands-free: no Space needed, a pause ends your turn, and talking cuts {host} off. Best with headphones.
-                </label>
               </div>
-              {vstatus?.hosted ? (
-                <div className="vnote">Hosted voice is included on Skiss — no API keys needed.</div>
-              ) : (
-                <div className="vkeys">
-                  <div className="vhead">API keys</div>
-                  {(["elevenlabs", "openai", "deepgram"] as const).map((p) => (
-                    <div className="vrow" key={p}>
-                      <label>{PROVIDER_NAMES[p]}</label>
-                      {keys[p] ? (
-                        <>
-                          <span className="vok">✓ saved{vstatus?.fromEnv?.[p] ? " (from environment)" : ""}</span>
-                          {!vstatus?.fromEnv?.[p] && <button className="small link" onClick={() => onSaveKey(p, true)}>Remove</button>}
-                        </>
-                      ) : (
-                        <>
-                          <input
-                            type="password"
-                            placeholder="Paste API key"
-                            value={keyDraft[p] || ""}
-                            onChange={(e) => setKeyDraft((d) => ({ ...d, [p]: e.target.value }))}
-                            onKeyDown={(e) => { if (e.key === "Enter") onSaveKey(p); }}
-                          />
-                          <button className="small" onClick={() => onSaveKey(p)} disabled={!keyDraft[p]}>Save</button>
-                        </>
-                      )}
-                      {keyMsg[p] && <div className="vmsg">{keyMsg[p]}</div>}
-                    </div>
-                  ))}
-                  <div className="vnote">Keys stay on this Mac in {vstatus?.configFile || "~/.config/skiss/voice.json"}, never in your project. Only the local board server uses them.</div>
-                </div>
-              )}
+              <div className="vnote">Voice runs locally in your browser — no API keys required.</div>
             </>
           ) : (
             <>
