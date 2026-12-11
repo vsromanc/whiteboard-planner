@@ -10,6 +10,12 @@
 // and stops talking (for hands-free mode and for cutting in).
 
 import type { TtsMode } from "../../src/shared/types.js";
+import {
+  GOOD_VOICE_PATTERNS,
+  MIC_PREROLL_SEC,
+  MIC_SAMPLE_RATE,
+  SPEECH_CHARS_PER_SEC,
+} from "./constants.js";
 import { sessionHeaders } from "./session.js";
 
 export const voiceApi = async <T = unknown>(path: string, opts: RequestInit = {}): Promise<T> => {
@@ -21,17 +27,7 @@ export const voiceApi = async <T = unknown>(path: string, opts: RequestInit = {}
 
 // ---- browser voices ---------------------------------------------------------
 
-// The built-in voices vary a lot. These names are the natural-sounding ones on
-// macOS, Windows, Chrome and Edge; anything else is the robotic default.
-const GOOD_VOICE = [
-  /natural/i,
-  /neural/i,
-  /premium/i,
-  /enhanced/i,
-  /siri/i,
-  /^Google (US|UK) English/i,
-  /^(Ava|Evan|Zoe|Samantha|Alex|Daniel|Karen|Moira|Serena|Tom)\b/i,
-];
+const GOOD_VOICE = GOOD_VOICE_PATTERNS;
 
 export function browserVoices(): SpeechSynthesisVoice[] {
   return (window.speechSynthesis?.getVoices() || []).filter((v) => v.lang?.startsWith((navigator.language || "en").split("-")[0]));
@@ -52,7 +48,7 @@ export function bestBrowserVoice(name?: string): SpeechSynthesisVoice | null {
 
 // ---- Speaker ----------------------------------------------------------------
 
-const CHARS_PER_SEC = 15; // a relaxed speaking pace, used to time captions
+const CHARS_PER_SEC = SPEECH_CHARS_PER_SEC;
 
 export interface SpeakerSettings {
   tts: TtsMode;
@@ -199,8 +195,8 @@ export class Speaker {
 
 // ---- Mic --------------------------------------------------------------------
 
-const RATE = 16000;
-const PREROLL_SEC = 0.35;
+const RATE = MIC_SAMPLE_RATE;
+const PREROLL_SEC = MIC_PREROLL_SEC;
 
 function encodeWav(samples: Float32Array): Blob {
   const buf = new ArrayBuffer(44 + samples.length * 2);

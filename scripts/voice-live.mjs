@@ -11,13 +11,13 @@ const provider = process.argv[3] || "elevenlabs";
 const port = 3900 + Math.floor(Math.random() * 50);
 const transport = new StdioClientTransport({
   command: "node",
-  args: ["plugins/whiteboard/dist/server.mjs"],
-  env: { ...process.env, WHITEBOARD_NO_OPEN: "1", WHITEBOARD_PORT: String(port) },
+  args: ["plugins/skiss/dist/server.mjs"],
+  env: { ...process.env, SKISS_NO_OPEN: "1", SKISS_LOCAL: "1", SKISS_PORT: String(port) },
   stderr: "inherit",
 });
 const client = new Client({ name: "voice-live", version: "0" });
 await client.connect(transport);
-const opened = await client.callTool({ name: "open_board", arguments: { title: "Voice live test" } });
+const opened = await client.callTool({ name: "open", arguments: { title: "Voice live test" } });
 const base = opened.content[0].text.match(/http:\/\/localhost:\d+\//)[0];
 const H = { "x-wb": "1" };
 

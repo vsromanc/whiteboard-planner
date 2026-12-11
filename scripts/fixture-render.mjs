@@ -3,7 +3,7 @@
 // Usage: node scripts/fixture-render.mjs [fixture.json] [out dir]
 import fs from "node:fs";
 import { createRequire } from "node:module";
-import { Board, Hub } from "../plugins/whiteboard/dist/core.mjs";
+import { Board, Hub } from "../plugins/skiss/dist/core.mjs";
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || "playwright");
 
@@ -26,7 +26,8 @@ b.direction = L.direction || "LR";
 b.root = L.root || null;
 for (const f of L.files || []) b.files.set(f.id, f);
 
-process.env.WHITEBOARD_PORT = process.env.WHITEBOARD_PORT || "3789";
+process.env.SKISS_LOCAL = "1";
+process.env.SKISS_PORT = process.env.SKISS_PORT || process.env.WHITEBOARD_PORT || "3789";
 const sampleTranscript = (snap.transcript && snap.transcript.length > 0)
   ? snap.transcript
   : [
@@ -40,7 +41,7 @@ const sampleTranscript = (snap.transcript && snap.transcript.length > 0)
     ];
 
 const hub = new Hub({
-  webRoot: new URL("../plugins/whiteboard/dist/web", import.meta.url).pathname,
+  webRoot: new URL("../plugins/skiss/dist/web", import.meta.url).pathname,
   log: () => {},
   getSnapshot: () => ({ layout: b.layout(), userElements: [], transcript: sampleTranscript, listening: true, title: snap.title }),
   onMessage: () => {},

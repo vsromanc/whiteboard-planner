@@ -18,8 +18,8 @@ const FIRST_PORT = 3850 + Math.floor(Math.random() * 100);
 let PORT = FIRST_PORT;
 const transport = new StdioClientTransport({
   command: "node",
-  args: ["plugins/whiteboard/dist/server.mjs"],
-  env: { ...process.env, WHITEBOARD_NO_OPEN: "1", WHITEBOARD_PORT: String(FIRST_PORT), WHITEBOARD_VOICE_MOCK: "1", WHITEBOARD_VOICE_CONFIG: cfg },
+  args: ["plugins/skiss/dist/server.mjs"],
+  env: { ...process.env, SKISS_NO_OPEN: "1", SKISS_LOCAL: "1", SKISS_PORT: String(FIRST_PORT), SKISS_VOICE_MOCK: "1", SKISS_VOICE_CONFIG: cfg },
   stderr: "inherit",
 });
 const client = new Client({ name: "voice-test", version: "0" });
@@ -35,7 +35,7 @@ const call = async (name, args = {}) => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const opened = call("open_board", { title: "Voice test", fresh: true });
+const opened = call("open", { title: "Voice test", fresh: true });
 // The server picks the next free port if the first is taken; wait for its log line.
 const browser = await chromium.launch({
   args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required"],
@@ -68,7 +68,7 @@ check(s1.ms < 2500 && /Saying/.test(s1.text), `say returns once speaking starts 
 const playing = await page.evaluate(() => [...document.querySelectorAll("audio")].length >= 0);
 void playing;
 // 2. Drawing happens while the voice is still going.
-const drawn = call("add_component", { id: "api", label: "API service", importance: "core" });
+const drawn = call("draw", { id: "api", label: "API service", importance: "core" });
 await sleep(400);
 const st = await page.textContent(".status");
 check(/drawing and talking|talking/.test(st), `status while drawing over speech: "${st}"`);
@@ -96,7 +96,7 @@ const s3 = await call("say", { text: "Okay, so for storage we have a few options
 await sleep(300);
 await page.keyboard.down("Space");
 await sleep(200);
-const afterCut = await call("add_component", { id: "db", label: "Links table", kind: "database" });
+const afterCut = await call("draw", { id: "db", label: "Links table", kind: "database" });
 check(/talking over you|cut in/.test(afterCut.text), "next tool call tells Claude the user cut in");
 const s4 = await call("say", { text: "This sentence should not be spoken." });
 check(/Not said/.test(s4.text), "say is refused until Claude listens");

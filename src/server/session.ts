@@ -1,5 +1,6 @@
 import path from "node:path";
 import { Board } from "./board.js";
+import { CANCELLED_MSG, CLOSED_MSG, CUT_IN_MSG } from "./constants.js";
 import { focusHost, resolveDir, type HostEnv } from "./host.js";
 import { Hub, type AckResult } from "./hub.js";
 import { Metrics } from "./metrics.js";
@@ -53,14 +54,7 @@ export interface ServerState {
   finishInstruction?: string | null;
 }
 
-export const CUT_IN_MSG = " The user has started talking over you, so stop here and call listen() now to hear them.";
-export const CANCELLED_MSG =
-  "The user cancelled the whiteboard session and returned to the chat without saving a plan. " +
-  "Do not call say(), finish_plan(), or listen(). Stop using whiteboard tools and respond briefly in the chat to continue normally.";
-export const CLOSED_MSG =
-  "The user closed the whiteboard tab, so the whiteboard session has ended without saving a plan. " +
-  "Do not call say(), finish_plan(), listen(), or open_board() again unless the user asks. " +
-  "Stop using whiteboard tools and reply briefly in the chat to continue normally.";
+export { CANCELLED_MSG, CLOSED_MSG, CUT_IN_MSG };
 
 export interface SessionContext {
   S: ServerState;
@@ -98,14 +92,14 @@ export function createSessionContext(
   S.lastSeenUser ??= new Map();
   S.listening ??= false;
   S.cutIn ??= false;
-  S.title ??= "Whiteboard";
+  S.title ??= "Skiss";
   S.viewedDrawing ??= null;
   S.userDrawingEvents ??= [];
   S.projectDir ??= null;
   S.viewport ??= null;
   S.finishInstruction ??= null;
   board.viewport = S.viewport;
-  board.ensureMigrated(S.title && S.title !== "Whiteboard" ? S.title : "Overview");
+  board.ensureMigrated(S.title && S.title !== "Skiss" && S.title !== "Whiteboard" ? S.title : "Overview");
 
   const workDir = (override?: string): string => (override ? resolveDir(override) : S.projectDir || process.cwd());
 
@@ -198,7 +192,7 @@ export function createSessionContext(
 
   const stopMessage = (kind: "cancel" | "closed"): string => (kind === "cancel" ? CANCELLED_MSG : CLOSED_MSG);
   const noPageHint = (res: AckResult): string =>
-    res.noPage ? ` (No board tab is open, so nothing was shown. Ask the user to open ${hub.url} or call open_board.)` : "";
+    res.noPage ? ` (No board tab is open, so nothing was shown. Ask the user to open ${hub.url} or call open.)` : "";
 
   const recordUserTranscript = (
     text: string,
@@ -245,7 +239,7 @@ export function createSessionContext(
         ? `Full editable board state was restored:\n${board.summary()}`
         : `Legacy Excalidraw elements were loaded onto the canvas for the user to see and edit.`,
       ...(planExcerpt ? [`Saved plan excerpt:\n${planExcerpt}`] : []),
-      "Do NOT call open_board(fresh: true) or clear the board — it is already loaded on screen. Briefly welcome the user back to this board and ask what they would like to revise or explore next.",
+      "Do NOT call open(fresh: true) or clear the board — it is already loaded on screen. Briefly welcome the user back to this board and ask what they would like to revise or explore next.",
     ];
     pushInbox({ text: promptLines.join("\n\n"), source: "button" });
   };
@@ -343,9 +337,9 @@ export function createSessionContext(
           S.sessionActive = false;
           S.closedReason = "cancel";
           S.finishInstruction = null;
-          recordUserTranscript("(cancelled whiteboard)", "button");
+          recordUserTranscript("(cancelled session)", "button");
           S.cutIn = true;
-          pushInbox({ text: "(cancelled whiteboard)", source: "button", cancel: true });
+          pushInbox({ text: "(cancelled session)", source: "button", cancel: true });
           hub.interruptPending();
           hub.broadcast({ type: "cancelled" });
           setTimeout(focusHost, 400);
@@ -358,7 +352,7 @@ export function createSessionContext(
           return;
         case "create_drawing": {
           if (typeof msg.title !== "string") return;
-          const defaultMainTitle = S.title && S.title !== "Whiteboard" ? S.title : "Overview";
+          const defaultMainTitle = S.title && S.title !== "Skiss" && S.title !== "Whiteboard" ? S.title : "Overview";
           const created = board.newDrawing({ title: msg.title }, defaultMainTitle);
           S.viewedDrawing = created.id;
           S.userDrawingEvents?.push(`User created a new side-by-side drawing "${created.title}" (id: ${created.id}) and switched to it.`);
@@ -400,11 +394,11 @@ export function createSessionContext(
         if (hub.connected || !S.sessionActive) return;
         S.sessionActive = false;
         S.closedReason = "closed";
-        transcript.push({ who: "user", text: "(closed whiteboard)", at: Date.now() });
-        metrics.onUserMessage({ text: "(closed whiteboard)", source: "tab" });
+        transcript.push({ who: "user", text: "(closed tab)", at: Date.now() });
+        metrics.onUserMessage({ text: "(closed tab)", source: "tab" });
         pushMetrics();
         S.cutIn = true;
-        pushInbox({ text: "(closed whiteboard)", source: "tab", closed: true });
+        pushInbox({ text: "(closed tab)", source: "tab", closed: true });
         hub.interruptPending();
       };
       if (env.closeGraceMs === 0) fire();

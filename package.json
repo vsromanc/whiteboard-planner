@@ -1,13 +1,13 @@
 {
-  "name": "whiteboard-planner",
+  "name": "skiss",
   "private": true,
-  "version": "0.7.0",
+  "version": "0.8.0",
   "type": "module",
-  "description": "Claude Code plugin: plan with Claude on a shared Excalidraw whiteboard",
+  "description": "Skiss: plan with AI on a shared Excalidraw whiteboard",
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p tsconfig.web.json",
     "build": "npm run typecheck && npm run build:server && npm run build:cloud && npm run build:web",
-    "build:server": "esbuild src/server/shim.ts --bundle --platform=node --format=esm --target=node18 --outfile=plugins/whiteboard/dist/server.mjs --banner:js=\"import { createRequire } from 'module'; const require = createRequire(import.meta.url);\" && esbuild src/server/index.ts --bundle --platform=node --format=esm --target=node18 --outfile=plugins/whiteboard/dist/core.mjs --banner:js=\"import { createRequire } from 'module'; const require = createRequire(import.meta.url);\"",
+    "build:server": "esbuild src/server/shim.ts --bundle --platform=node --format=esm --target=node18 --outfile=plugins/skiss/dist/server.mjs --banner:js=\"import { createRequire } from 'module'; const require = createRequire(import.meta.url);\" && esbuild src/server/index.ts --bundle --platform=node --format=esm --target=node18 --outfile=plugins/skiss/dist/core.mjs --banner:js=\"import { createRequire } from 'module'; const require = createRequire(import.meta.url);\"",
     "build:cloud": "esbuild src/cloud/server.ts --bundle --platform=node --format=esm --target=node20 --external:ws --outfile=dist/cloud/server.mjs",
     "build:web": "vite build",
     "dev:web": "vite",

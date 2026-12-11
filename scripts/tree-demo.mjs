@@ -11,8 +11,8 @@ const { chromium } = require(process.env.PLAYWRIGHT_PATH || "playwright");
 const out = process.argv[2] || ".";
 const transport = new StdioClientTransport({
   command: "node",
-  args: ["plugins/whiteboard/dist/server.mjs"],
-  env: { ...process.env, WHITEBOARD_NO_OPEN: "1", WHITEBOARD_PORT: "3796", WHITEBOARD_TTS: "off" },
+  args: ["plugins/skiss/dist/server.mjs"],
+  env: { ...process.env, SKISS_NO_OPEN: "1", SKISS_LOCAL: "1", SKISS_PORT: "3796" },
   stderr: "inherit",
 });
 const client = new Client({ name: "tree-demo", version: "0" });
@@ -24,7 +24,7 @@ const call = async (name, args = {}) => {
   if (r.isError) { failures++; console.log("ERROR", name, "->", t); }
   return t;
 };
-const opened = call("open_board", { title: "Apache Superset", fresh: true });
+const opened = call("open", { title: "Apache Superset", fresh: true });
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 page.on("pageerror", (e) => console.log("PAGEERROR:", e.message));
@@ -60,23 +60,23 @@ const crossings = () => page.evaluate(() => {
   return hits;
 });
 
-await call("add_component", { id: "superset", label: "Apache Superset", icon: "chart", importance: "core" });
-await call("add_component", { id: "data", label: "Data & datasets", kind: "generic" });
+await call("draw", { id: "superset", label: "Apache Superset", icon: "chart", importance: "core" });
+await call("draw", { id: "data", label: "Data & datasets", kind: "generic" });
 await call("connect", { from: "superset", to: "data" });
 await call("draw", { type: "list", id: "data-list", items: ["Connect 70+ databases", "Auto-discover tables & columns", "Physical & virtual datasets", "Saved metrics, calculated columns", "CSV / Excel upload", "Query caching"], place: { relative_to: "data", side: "below" } });
-await call("add_component", { id: "export", label: "Getting data out", kind: "generic" });
+await call("draw", { id: "export", label: "Getting data out", kind: "generic" });
 await call("connect", { from: "superset", to: "export" });
 await call("draw", { type: "list", id: "export-list", items: ["Chart → CSV / Excel / image", "SQL Lab → CSV", "Dashboard → PDF / image", "Config → YAML export / import"], place: { relative_to: "export", side: "below" } });
-await call("add_component", { id: "sqllab", label: "SQL Lab", kind: "generic" });
+await call("draw", { id: "sqllab", label: "SQL Lab", kind: "generic" });
 await call("connect", { from: "superset", to: "sqllab" });
 await call("draw", { type: "list", id: "sqllab-list", items: ["Editor with autocomplete", "Schema & table browser", "Saved queries & history", "Jinja templating", "Save result as dataset"], place: { relative_to: "sqllab", side: "below" } });
-await call("add_component", { id: "bigquery", label: "BigQuery", kind: "external", icon: "cloud" });
+await call("draw", { id: "bigquery", label: "BigQuery", kind: "external", icon: "cloud" });
 await call("connect", { from: "data", to: "bigquery", label: "live SQL" });
-await call("annotate", { target: "bigquery", side: "right", text: "- driver: sqlalchemy-bigquery\n- service account JSON key\n- URI: bigquery://your-project-id" });
+await call("draw", { type: "note", target: "bigquery", side: "right", text: "- driver: sqlalchemy-bigquery\n- service account JSON key\n- URI: bigquery://your-project-id" });
 await page.screenshot({ path: `${out}/1-flow.png` });
 console.log("flow crossings:", await crossings());
 
-console.log(await call("set_direction", { direction: "TB", root: "superset", reset_positions: true }));
+console.log(await call("canvas", { op: "layout", direction: "TB", root: "superset", reset_positions: true }));
 await page.screenshot({ path: `${out}/2-tree.png` });
 const tree = await crossings();
 console.log("tree crossings:", tree);

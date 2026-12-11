@@ -11,8 +11,8 @@ const { chromium } = require(process.env.PLAYWRIGHT_PATH || "playwright");
 const out = process.argv[2] || ".";
 const transport = new StdioClientTransport({
   command: "node",
-  args: ["plugins/whiteboard/dist/server.mjs"],
-  env: { ...process.env, WHITEBOARD_NO_OPEN: "1", WHITEBOARD_PORT: "3798" },
+  args: ["plugins/skiss/dist/server.mjs"],
+  env: { ...process.env, SKISS_NO_OPEN: "1", SKISS_LOCAL: "1", SKISS_PORT: "3798" },
   stderr: "inherit",
 });
 const client = new Client({ name: "layout-demo", version: "0" });
@@ -22,7 +22,7 @@ const call = async (name, args = {}) => {
   if (r.isError) console.log("ERROR", name, r.content[0].text);
   return r.content[0].text;
 };
-const opened = call("open_board", { title: "Upload & paste monitoring extension", fresh: true });
+const opened = call("open", { title: "Upload & paste monitoring extension", fresh: true });
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1400, height: 850 } });
 page.on("console", (m) => m.type() === "error" && console.log("PAGE:", m.text()));
@@ -33,26 +33,26 @@ await page.evaluate(() => localStorage.setItem("wb-speed", "2"));
 let shot = 0;
 const snap = async (name) => page.screenshot({ path: `${out}/${String(++shot).padStart(2, "0")}-${name}.png` });
 
-await call("add_component", { id: "bg", label: "Background\nservice worker", importance: "core" });
-await call("add_component", { id: "cs-top", label: "Content script\n(top frame)" });
+await call("draw", { id: "bg", label: "Background\nservice worker", importance: "core" });
+await call("draw", { id: "cs-top", label: "Content script\n(top frame)" });
 await call("connect", { from: "cs-top", to: "bg", label: "event + page data" });
 await snap("two");
-await call("add_component", { id: "cs-iframe", label: "Content script\n(iframe)" });
+await call("draw", { id: "cs-iframe", label: "Content script\n(iframe)" });
 await call("connect", { from: "cs-iframe", to: "bg", label: "runtime message" });
 await call("connect", { from: "bg", to: "cs-top", label: "getPageData(frameId 0)" });
 await snap("bidirectional");
-await call("add_component", { id: "server", label: "Event server", kind: "external" });
+await call("draw", { id: "server", label: "Event server", kind: "external" });
 await call("connect", { from: "bg", to: "server", label: "HTTPS POST" });
-await call("add_component", { id: "store", label: "chrome.storage", kind: "storage", importance: "detail" });
+await call("draw", { id: "store", label: "chrome.storage", kind: "storage", importance: "detail" });
 await call("connect", { from: "bg", to: "store", label: "queue offline" });
-await call("add_component", { id: "popup", label: "Popup", kind: "client", importance: "detail" });
+await call("draw", { id: "popup", label: "Popup", kind: "client", importance: "detail" });
 await call("connect", { from: "bg", to: "popup", label: "status" });
 await snap("hub");
-await call("annotate", { target: "cs-iframe", text: "sends only event + frame URL" });
-await call("annotate", { target: "bg", text: "- merge top-frame data\n- retry with backoff" });
-await call("annotate", { target: "server", text: "what counts as page data?" });
+await call("draw", { type: "note", target: "cs-iframe", text: "sends only event + frame URL" });
+await call("draw", { type: "note", target: "bg", text: "- merge top-frame data\n- retry with backoff" });
+await call("draw", { type: "note", target: "server", text: "what counts as page data?" });
 await snap("notes");
-await call("group", { label: "Every frame", members: ["cs-top", "cs-iframe"] });
+await call("draw", { type: "group", label: "Every frame", members: ["cs-top", "cs-iframe"] });
 await snap("group");
 const layout = await page.evaluate(() => {
   const els = window.__wbApi.getSceneElements();
@@ -60,7 +60,7 @@ const layout = await page.evaluate(() => {
 });
 console.log(layout.join("\n"));
 // Finish: the page should switch to a short "done" screen.
-await call("finish_plan", { plan: "# Demo\n\n## Goal\nCheck the layout." });
+await call("finish", { plan: "# Demo\n\n## Goal\nCheck the layout." });
 await new Promise((r) => setTimeout(r, 400));
 await snap("done");
 await browser.close();

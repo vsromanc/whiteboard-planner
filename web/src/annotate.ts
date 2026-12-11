@@ -1,16 +1,10 @@
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { BoardLayout, Point, Rect } from "../../src/shared/types.js";
+import { ANNOTATE_COLORS, DEFAULT_ANNOTATE_COLOR, TARGET_WB_KINDS } from "./constants.js";
+
+export { ANNOTATE_COLORS, DEFAULT_ANNOTATE_COLOR };
 
 export type AnnotateTool = "freedraw" | "arrow" | "text" | "eraser";
-
-export const ANNOTATE_COLORS = [
-  { name: "red", hex: "#e03131" },
-  { name: "orange", hex: "#e8590c" },
-  { name: "blue", hex: "#1971c2" },
-  { name: "green", hex: "#2f9e44" },
-] as const;
-
-export const DEFAULT_ANNOTATE_COLOR = "#e03131";
 
 export interface AnnotationSummary {
   items: string[];
@@ -21,8 +15,6 @@ export interface AnnotationSummary {
 const COLOR_NAMES: Record<string, string> = Object.fromEntries(
   ANNOTATE_COLORS.map((c) => [c.hex.toLowerCase(), c.name]),
 );
-
-const TARGET_WB_KINDS = new Set(["component", "item", "group", "note", "edge"]);
 
 export function colorNameOf(hex: string | undefined): string {
   if (!hex) return "marked";

@@ -136,14 +136,14 @@ function makeLayout(overrides = {}) {
 async function runMcpTest({ singleTool, port, instruction }) {
   const transport = new StdioClientTransport({
     command: "node",
-    args: ["plugins/whiteboard/dist/server.mjs"],
+    args: ["plugins/skiss/dist/server.mjs"],
     env: {
       ...process.env,
-      WHITEBOARD_NO_OPEN: "1",
-      WHITEBOARD_LOCAL: "1",
-      WHITEBOARD_PORT: String(port),
-      WHITEBOARD_SINGLE_TOOL: singleTool ? "1" : "0",
-      WHITEBOARD_CLOSE_GRACE_MS: "0",
+      SKISS_NO_OPEN: "1",
+      SKISS_LOCAL: "1",
+      SKISS_PORT: String(port),
+      SKISS_SINGLE_TOOL: singleTool ? "1" : "0",
+      SKISS_CLOSE_GRACE_MS: "0",
     },
     stderr: "pipe",
   });
@@ -153,7 +153,7 @@ async function runMcpTest({ singleTool, port, instruction }) {
 
   const call = async (name, args = {}) => {
     const res = singleTool
-      ? await client.callTool({ name: "whiteboard", arguments: { action: name, params: args } })
+      ? await client.callTool({ name: "skiss", arguments: { action: name, params: args } })
       : await client.callTool({ name: name, arguments: args });
     assert.ok(!res.isError, `${name} failed: ${res.content?.[0]?.text}`);
     return res;
@@ -162,7 +162,14 @@ async function runMcpTest({ singleTool, port, instruction }) {
   let ws = null;
   try {
     const boardDir = path.join(tmpDir, `board-${port}`);
-    await call("open_board", { title: "User Schema API", fresh: true, project_dir: boardDir });
+    // Seed a legacy whiteboard/ saved board to verify backwards-compatible Resume discovery.
+    const legacyDir = path.join(boardDir, "whiteboard");
+    fs.mkdirSync(legacyDir, { recursive: true });
+    fs.writeFileSync(path.join(legacyDir, "legacy-demo.excalidraw"), JSON.stringify({ type: "excalidraw", version: 2, elements: [], appState: {}, files: {} }));
+    fs.writeFileSync(path.join(legacyDir, "legacy-demo-state.json"), JSON.stringify({ version: 1, title: "Legacy Board" }));
+
+    const openRes = await call("open", { title: "User Schema API", fresh: true, project_dir: boardDir });
+    assert.match(openRes.content[0].text, /Legacy Board/, "open should discover legacy whiteboard/ saved boards");
 
     ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
     const transcripts = [];
@@ -197,7 +204,15 @@ async function runMcpTest({ singleTool, port, instruction }) {
     });
     await new Promise((r) => setTimeout(r, 100));
 
-    await call("add_component", { id: "api", label: "User Schema API", kind: "service" });
+    await call("draw", { id: "api", label: "User Schema API", kind: "service" });
+    await call("draw", { id: "tmp1", label: "Temp 1" });
+    await call("draw", { id: "tmp2", label: "Temp 2" });
+    await call("remove", { ids: ["tmp1", "tmp2"] });
+
+    const metricsRes = await call("read", { metrics: true });
+    assert.match(metricsRes.content[0].text, /Skiss timing metrics/, "read(metrics: true) should return Skiss timing metrics");
+    assert.match(metricsRes.content[0].text, /remove \(tmp1,tmp2\)/, "read(metrics: true) should include batch remove step");
+    assert.ok(metricsRes.content[0].text.includes(`${path.sep}skiss${path.sep}metrics-`), "metrics log path should live in skiss/");
 
     const listenP = call("listen", { timeout_seconds: 15 });
     for (let i = 0; i < 30 && !isListening; i++) await new Promise((r) => setTimeout(r, 30));
@@ -208,14 +223,14 @@ async function runMcpTest({ singleTool, port, instruction }) {
     const listenText = listenRes.content[0].text;
     if (instruction) {
       assert.ok(listenText.includes(instruction), `listen should include instruction "${instruction}", got: ${listenText}`);
-      assert.ok(listenText.includes("finish_plan()"), "listen should prompt calling finish_plan()");
+      assert.ok(listenText.includes("finish()"), "listen should prompt calling finish()");
       assert.equal(transcripts[0]?.text, `Done: ${instruction}`);
     } else {
       assert.ok(listenText.includes("pressed Done"), `listen should mention Done, got: ${listenText}`);
       assert.equal(transcripts[0]?.text, "(pressed Done)");
     }
 
-    const finishRes = await call("finish_plan", {
+    const finishRes = await call("finish", {
       plan: "# User Schema API\n\n## Goal\nBuild the user schema API.",
       project_dir: boardDir,
     });
@@ -223,15 +238,16 @@ async function runMcpTest({ singleTool, port, instruction }) {
     if (instruction) {
       assert.ok(
         finishText.includes(`The user's handoff instruction is: "${instruction}"`),
-        `finish_plan should include handoff instruction, got: ${finishText}`,
+        `finish should include handoff instruction, got: ${finishText}`,
       );
     } else {
       assert.ok(
         finishText.includes("show the user the plan in full"),
-        `finish_plan without instruction should keep default guidance, got: ${finishText}`,
+        `finish without instruction should keep default guidance, got: ${finishText}`,
       );
     }
     assert.ok(planMsg && planMsg.files?.plan && fs.existsSync(planMsg.files.plan), "plan file should be saved");
+    assert.ok(planMsg.files.plan.includes(`${path.sep}skiss${path.sep}`), `plan file should save into skiss/, got: ${planMsg.files.plan}`);
 
     console.log(`E2E MCP finish test passed (singleTool=${singleTool}, instruction=${Boolean(instruction)})`);
   } finally {

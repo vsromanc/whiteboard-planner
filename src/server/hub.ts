@@ -129,7 +129,7 @@ export class Hub {
     return (
       process.env.SKISS_LOCAL === "1" ||
       process.env.WHITEBOARD_LOCAL === "1" ||
-      (Boolean(process.env.WHITEBOARD_PORT) && !process.env.SKISS_URL)
+      (Boolean(process.env.SKISS_PORT || process.env.WHITEBOARD_PORT) && !process.env.SKISS_URL)
     );
   }
 
@@ -293,7 +293,7 @@ export class Hub {
   }
 
   async _listenLocal(): Promise<string | null> {
-    const first = Number(process.env.WHITEBOARD_PORT || 3737);
+    const first = Number(process.env.SKISS_PORT || process.env.WHITEBOARD_PORT || 3737);
     for (let port = first; port < first + 20; port++) {
       try {
         await this._tryPort(port);
@@ -305,7 +305,7 @@ export class Hub {
         if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE") throw err;
       }
     }
-    throw new Error("No free port for the whiteboard server");
+    throw new Error("No free port for the Skiss server");
   }
 
   _connectRelay(baseUrl: string, { initial = true }: { initial?: boolean } = {}): Promise<void> {

@@ -1,13 +1,14 @@
-// Session timing & latency metrics for debugging slow whiteboard turns.
+// Session timing & latency metrics for debugging slow Skiss turns.
 //
 // Captures per-turn timestamps across speech-to-text, listen() handoff, LLM
 // thinking gaps between tool calls, TTS startup/playback, layout calculation,
-// and browser animation. Events stream to whiteboard/metrics-<session>.jsonl
-// and are summarized per turn for the UI debug panel and get_metrics tool.
+// and browser animation. Events stream to skiss/metrics-<session>.jsonl
+// and are summarized per turn for the UI debug panel and read(metrics: true).
 
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DRAW_TOOLS } from "./constants.js";
 import type {
   ApiMetricEvent,
   ClientTiming,
@@ -16,23 +17,6 @@ import type {
   MetricStep,
   MetricTurn,
 } from "../shared/types.js";
-
-const DRAW_TOOLS = new Set([
-  "add_component",
-  "draw",
-  "draw_raw",
-  "connect",
-  "group",
-  "annotate",
-  "update",
-  "style",
-  "move",
-  "mark",
-  "remove",
-  "highlight",
-  "set_direction",
-  "clear_board",
-]);
 
 function makeStamp(): string {
   return new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -101,7 +85,7 @@ export class Metrics {
   lastToolName: string | null;
   listenReturnedAt: number | null;
 
-  constructor({ host = "Claude", title = "Whiteboard", projectDir = null }: MetricsOptions = {}) {
+  constructor({ host = "Claude", title = "Skiss", projectDir = null }: MetricsOptions = {}) {
     this.sessionId = makeStamp();
     this.startedAt = Date.now();
     this.host = host;
@@ -136,14 +120,14 @@ export class Metrics {
 
   _ensureLogFile(): string | null {
     if (this.logFile) return this.logFile;
-    const primary = path.join(this.projectDir || process.cwd(), "whiteboard", `metrics-${this.sessionId}.jsonl`);
+    const primary = path.join(this.projectDir || process.cwd(), "skiss", `metrics-${this.sessionId}.jsonl`);
     try {
       fs.mkdirSync(path.dirname(primary), { recursive: true });
       fs.appendFileSync(primary, "");
       this.logFile = primary;
       return this.logFile;
     } catch {
-      const fallback = path.join(os.homedir(), ".config", "whiteboard", "metrics", `metrics-${this.sessionId}.jsonl`);
+      const fallback = path.join(os.homedir(), ".config", "skiss", "metrics", `metrics-${this.sessionId}.jsonl`);
       try {
         fs.mkdirSync(path.dirname(fallback), { recursive: true });
         fs.appendFileSync(fallback, "");
@@ -314,7 +298,8 @@ export class Metrics {
   onToolStart(name: string, detail = ""): ToolHandle {
     const startAt = Date.now();
     const t = this.currentTurn();
-    if (name !== "listen" && name !== "get_metrics" && this.lastToolEndAt) {
+    const isMeta = name === "listen" || name === "get_metrics" || (name === "read" && detail === "metrics");
+    if (!isMeta && this.lastToolEndAt) {
       const gapMs = Math.max(0, startAt - this.lastToolEndAt);
       this.record({ type: "llm_gap", turn: t.turn, from: this.lastToolName, to: name, ms: gapMs });
       t.steps.push({
@@ -338,7 +323,8 @@ export class Metrics {
     this.lastToolEndAt = endAt;
     this.lastToolName = handle.name;
 
-    if (handle.name !== "listen" && handle.name !== "get_metrics") {
+    const isMeta = handle.name === "listen" || handle.name === "get_metrics" || (handle.name === "read" && handle.detail === "metrics");
+    if (!isMeta) {
       t.steps.push({
         kind: "tool",
         name: handle.name,
@@ -392,7 +378,7 @@ export class Metrics {
   formatMarkdown(): string {
     this._ensureLogFile();
     const lines = [
-      `# Whiteboard timing metrics (${this.title})`,
+      `# Skiss timing metrics (${this.title})`,
       `- **Session:** \`${this.sessionId}\` (${this.host})`,
       `- **JSONL log:** ${this.logFile ? `\`${this.logFile}\`` : "(not written yet)"}`,
       "",

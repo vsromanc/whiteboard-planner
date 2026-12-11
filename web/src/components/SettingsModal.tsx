@@ -1,5 +1,6 @@
 import type { ElevenVoice, MetricsSnapshot, SttMode, TtsMode, VoiceStatus } from "../../../src/shared/types.js";
 import { PROVIDER_NAMES, fmtMs } from "../canvasUtils.js";
+import { THEME_OPTIONS, type ThemePreference } from "../constants.js";
 import { browserVoices } from "../voice.js";
 
 export interface SettingsModalProps {
@@ -7,6 +8,8 @@ export interface SettingsModalProps {
   tab: "general" | "timing";
   setTab: (t: "general" | "timing") => void;
   onClose: () => void;
+  themePreference: ThemePreference;
+  onSetThemePreference: (t: ThemePreference) => void;
   host: string;
   staleServer: boolean;
   speed: number;
@@ -42,6 +45,8 @@ export function SettingsModal({
   tab,
   setTab,
   onClose,
+  themePreference,
+  onSetThemePreference,
   host,
   staleServer,
   speed,
@@ -125,19 +130,38 @@ export function SettingsModal({
                 <div className="vstale">
                   {host === "Antigravity" ? (
                     <>
-                      This board is still run by an older copy of the whiteboard plugin, from before voice was added, so ElevenLabs
-                      and keys aren't available here. Disable and re-enable the whiteboard plugin in Customizations (or reload Antigravity),
+                      This board is still run by an older copy of the Skiss plugin, from before voice was added, so ElevenLabs
+                      and keys aren't available here. Disable and re-enable the Skiss plugin in Customizations (or reload Antigravity),
                       then ask {host} to open the board again and use the new tab.
                     </>
                   ) : (
                     <>
-                      This board is still run by an older copy of the whiteboard plugin, from before voice was added, so ElevenLabs
+                      This board is still run by an older copy of the Skiss plugin, from before voice was added, so ElevenLabs
                       and keys aren't available here. In Claude Code, run <b>/reload-plugins</b> (or <b>/mcp</b> and reconnect
-                      whiteboard), then ask Claude to open the board again and use the new tab.
+                      skiss), then ask Claude to open the board again and use the new tab.
                     </>
                   )}
                 </div>
               )}
+              <div className="settings-section">
+                <div className="settings-section-title">Appearance</div>
+                <div className="vrow">
+                  <label>Theme</label>
+                  <div className="speed-segment" role="group" aria-label="Appearance">
+                    {THEME_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={themePreference === opt.id ? "active" : ""}
+                        aria-pressed={themePreference === opt.id}
+                        onClick={() => onSetThemePreference(opt.id)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
               <div className="settings-section">
                 <div className="settings-section-title">Drawing</div>
                 <div className="vrow">
@@ -243,7 +267,7 @@ export function SettingsModal({
                       {keyMsg[p] && <div className="vmsg">{keyMsg[p]}</div>}
                     </div>
                   ))}
-                  <div className="vnote">Keys stay on this Mac in {vstatus?.configFile || "~/.config/whiteboard/voice.json"}, never in your project. Only the local board server uses them.</div>
+                  <div className="vnote">Keys stay on this Mac in {vstatus?.configFile || "~/.config/skiss/voice.json"}, never in your project. Only the local board server uses them.</div>
                 </div>
               )}
             </>

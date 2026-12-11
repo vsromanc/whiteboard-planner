@@ -16,8 +16,8 @@ const check = (ok, what) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}`); if
 
 const transport = new StdioClientTransport({
   command: "node",
-  args: ["plugins/whiteboard/dist/server.mjs"],
-  env: { ...process.env, WHITEBOARD_NO_OPEN: "1", WHITEBOARD_PORT: "3795" },
+  args: ["plugins/skiss/dist/server.mjs"],
+  env: { ...process.env, SKISS_NO_OPEN: "1", SKISS_LOCAL: "1", SKISS_PORT: "3795" },
   stderr: "pipe",
 });
 let stderr = "";
@@ -28,31 +28,31 @@ client.setNotificationHandler(ToolListChangedNotificationSchema, () => { listCha
 await client.connect(transport);
 const call = async (name, args = {}) => (await client.callTool({ name, arguments: args })).content[0].text;
 
-const opened = call("open_board", { title: "Reload test", fresh: true });
+const opened = call("open", { title: "Reload test", fresh: true });
 const browser = await chromium.launch();
 const page = await browser.newPage();
 await sleep(300);
 await page.goto("http://localhost:3795/");
 await opened;
-await call("add_component", { id: "api", label: "API" });
+await call("draw", { id: "api", label: "API" });
 
 // 1. New server code.
-const core = "plugins/whiteboard/dist/core.mjs";
+const core = "plugins/skiss/dist/core.mjs";
 const now = new Date();
 fs.utimesSync(core, now, now);
 await sleep(2500);
 check(stderr.includes("reloaded the board code"), "server code reloaded after a rebuild");
 check(listChanged > 0, "Claude was told the tool list changed");
 const tools = (await client.listTools()).tools.map((t) => t.name);
-check(tools.includes("add_component") && tools.includes("draw"), `tools still there after reload (${tools.length})`);
-check((await call("read_board")).includes("api"), "board kept across the reload");
-await call("add_component", { id: "db", label: "DB", kind: "database" });
-check((await call("read_board")).includes("db"), "drawing works with the new code");
+check(tools.includes("draw") && tools.includes("edit"), `tools still there after reload (${tools.length})`);
+check((await call("read")).includes("api"), "board kept across the reload");
+await call("draw", { id: "db", label: "DB", kind: "database" });
+check((await call("read")).includes("db"), "drawing works with the new code");
 
 // 2. New page.
 let reloaded = false;
 page.on("framenavigated", () => { reloaded = true; });
-const html = "plugins/whiteboard/dist/web/index.html";
+const html = "plugins/skiss/dist/web/index.html";
 fs.utimesSync(html, new Date(), new Date());
 await sleep(3500);
 check(reloaded, "board tab reloaded itself after a page rebuild");

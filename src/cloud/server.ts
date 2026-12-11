@@ -140,7 +140,7 @@ export interface CloudServerHandle {
 }
 
 export function createCloudServer(opts: CloudServerOptions = {}): CloudServerHandle {
-  const webRoot = path.resolve(opts.webRoot || process.env.SKISS_WEB_ROOT || path.join(repoRoot, "plugins/whiteboard/dist/web"));
+  const webRoot = path.resolve(opts.webRoot || process.env.SKISS_WEB_ROOT || path.join(repoRoot, "plugins/skiss/dist/web"));
   const defaultLanding = fs.existsSync(path.join(here, "landing.html"))
     ? path.join(here, "landing.html")
     : path.join(repoRoot, "src/cloud/landing.html");

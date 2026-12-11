@@ -2,23 +2,9 @@ import { exportToBlob } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { BoardLayout, Rect, SavedFiles } from "../../src/shared/types.js";
+import { CLOUD_PROVIDERS, PROVIDER_NAMES, TEMPLATES } from "./constants.js";
 
-export const CLOUD_PROVIDERS = new Set(["elevenlabs", "openai", "deepgram"]);
-
-export const PROVIDER_NAMES: Record<string, string> = {
-  elevenlabs: "ElevenLabs",
-  openai: "OpenAI",
-  deepgram: "Deepgram",
-  browser: "Browser",
-  off: "Off",
-};
-
-export const TEMPLATES: Array<{ id: string; icon: string; label: string; prompt: string }> = [
-  { id: "arch", icon: "🏗", label: "Architecture", prompt: "Let's design a system architecture. Ask me what we're building." },
-  { id: "flow", icon: "🔀", label: "User flow", prompt: "Let's map out a user flow step by step. Ask me what flow we're designing." },
-  { id: "data", icon: "🗄", label: "Data model", prompt: "Let's design a data model with entities and relationships. Ask me what domain we're modeling." },
-  { id: "compare", icon: "⚖️", label: "Compare options", prompt: "Let's compare a few design options side by side using a decision diagram. Ask me what decision we're weighing." },
-];
+export { CLOUD_PROVIDERS, PROVIDER_NAMES, TEMPLATES };
 
 export interface ChatMessage {
   key: number;

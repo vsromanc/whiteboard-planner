@@ -27,57 +27,64 @@ function extractPlanTitle(planPath: string): string | null {
   }
 }
 
+function isGenericTitle(t: string): boolean {
+  return t === "Whiteboard" || t === "Skiss";
+}
+
 function extractStateTitle(statePath: string): string | null {
   try {
     const parsed = JSON.parse(fs.readFileSync(statePath, "utf8")) as { title?: unknown };
     if (typeof parsed?.title === "string") {
       const t = parsed.title.trim();
-      if (t && t !== "Whiteboard") return t;
+      if (t && !isGenericTitle(t)) return t;
     }
   } catch { /* ignore invalid state file when scanning */ }
   return null;
 }
 
 export function discoverRecentBoards(projectDir: string, limit = 5): DiscoveredBoard[] {
-  const dir = path.join(projectDir, "whiteboard");
-  let names: string[];
-  try {
-    names = fs.readdirSync(dir);
-  } catch {
-    return [];
-  }
-  const entries: DiscoveredBoard[] = [];
-  for (const file of names) {
-    if (!file.endsWith(".excalidraw")) continue;
-    const excalidrawPath = path.join(dir, file);
-    let stat: fs.Stats;
+  const dirs = [path.join(projectDir, "skiss"), path.join(projectDir, "whiteboard")];
+  const byId = new Map<string, DiscoveredBoard>();
+  for (const dir of dirs) {
+    let names: string[];
     try {
-      stat = fs.statSync(excalidrawPath);
-      if (!stat.isFile()) continue;
+      names = fs.readdirSync(dir);
     } catch {
       continue;
     }
-    const id = file.slice(0, -".excalidraw".length);
-    if (!id) continue;
-    const statePath = path.join(dir, `${id}-state.json`);
-    const planPath = path.join(dir, `${id}-plan.md`);
-    const hasState = fs.existsSync(statePath);
-    const hasPlan = fs.existsSync(planPath);
-    const title =
-      (hasState ? extractStateTitle(statePath) : null) ||
-      (hasPlan ? extractPlanTitle(planPath) : null) ||
-      fallbackBoardTitle(id);
-    entries.push({
-      id,
-      title,
-      updatedAt: stat.mtimeMs,
-      hasPlan,
-      hasState,
-      excalidrawPath,
-      statePath,
-      planPath,
-    });
+    for (const file of names) {
+      if (!file.endsWith(".excalidraw")) continue;
+      const excalidrawPath = path.join(dir, file);
+      let stat: fs.Stats;
+      try {
+        stat = fs.statSync(excalidrawPath);
+        if (!stat.isFile()) continue;
+      } catch {
+        continue;
+      }
+      const id = file.slice(0, -".excalidraw".length);
+      if (!id || byId.has(id)) continue;
+      const statePath = path.join(dir, `${id}-state.json`);
+      const planPath = path.join(dir, `${id}-plan.md`);
+      const hasState = fs.existsSync(statePath);
+      const hasPlan = fs.existsSync(planPath);
+      const title =
+        (hasState ? extractStateTitle(statePath) : null) ||
+        (hasPlan ? extractPlanTitle(planPath) : null) ||
+        fallbackBoardTitle(id);
+      byId.set(id, {
+        id,
+        title,
+        updatedAt: stat.mtimeMs,
+        hasPlan,
+        hasState,
+        excalidrawPath,
+        statePath,
+        planPath,
+      });
+    }
   }
+  const entries = [...byId.values()];
   entries.sort((a, b) => b.updatedAt - a.updatedAt);
   return entries.slice(0, limit);
 }
@@ -215,7 +222,7 @@ export async function saveBoardFiles({
     throw new Error("The board tab is not open, so there is nothing to export. Ask the user to open " + hub.url);
   }
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  const base = path.resolve(baseDir, targetPath || path.join("whiteboard", `board-${stamp}`));
+  const base = path.resolve(baseDir, targetPath || path.join("skiss", `board-${stamp}`));
   fs.mkdirSync(path.dirname(base), { recursive: true });
 
   const files: SavedFiles = {
@@ -230,7 +237,7 @@ export async function saveBoardFiles({
     fs.writeFileSync(files.png, Buffer.from(res.png, "base64"));
   }
   const md = transcript.map((t) => `**${t.who === "user" ? "You" : hostName}:** ${t.text}`).join("\n\n");
-  fs.writeFileSync(files.transcript, `# Whiteboard session\n\n${md}\n`);
+  fs.writeFileSync(files.transcript, `# Skiss session\n\n${md}\n`);
   if (plan) {
     files.plan = `${base}-plan.md`;
     const rel = (f: string): string => path.relative(path.dirname(files.plan!), f);

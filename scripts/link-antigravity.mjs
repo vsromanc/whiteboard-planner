@@ -1,5 +1,5 @@
-// Link this checkout's whiteboard plugin into Antigravity's global plugins folder
-// (~/.gemini/config/plugins/whiteboard) so Antigravity runs directly from plugins/whiteboard.
+// Link this checkout's skiss plugin into Antigravity's global plugins folder
+// (~/.gemini/config/plugins/skiss) so Antigravity runs directly from plugins/skiss.
 // Usage: npm run link-antigravity [-- --force]
 import fs from "node:fs";
 import os from "node:os";
@@ -7,11 +7,24 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const force = process.argv.includes("--force");
-const repoPlugin = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "plugins", "whiteboard");
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const repoPlugin = path.join(repoRoot, "plugins", "skiss");
 const pluginsDir = path.join(os.homedir(), ".gemini", "config", "plugins");
-const target = path.join(pluginsDir, "whiteboard");
+const target = path.join(pluginsDir, "skiss");
+const legacyTarget = path.join(pluginsDir, "whiteboard");
 
 fs.mkdirSync(pluginsDir, { recursive: true });
+
+try {
+  const legacyStat = fs.lstatSync(legacyTarget);
+  if (legacyStat.isSymbolicLink()) {
+    const legacyDest = fs.readlinkSync(legacyTarget);
+    if (legacyDest.startsWith(repoRoot) || legacyDest.includes(`${path.sep}plugins${path.sep}whiteboard`)) {
+      fs.rmSync(legacyTarget, { recursive: true, force: true });
+      console.log(`Removed stale legacy plugin link: ${legacyTarget}`);
+    }
+  }
+} catch { /* no legacy link */ }
 
 let stat = null;
 try { stat = fs.lstatSync(target); } catch { /* missing */ }

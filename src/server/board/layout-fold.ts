@@ -225,8 +225,9 @@ export function foldHorizontalLayout(
     const mirror = r % 2 === 1;
     const rawX = (x: number): number => (mirror ? origMinX + origMaxX - x : x);
     const shiftX = r === 0 ? -origMinX : prevExitX! - rawX(cols[rowCols[0]!]!.cx);
+    const rowY = cursorY;
     const mapX = (x: number): number => rawX(x) + shiftX;
-    const mapY = (y: number): number => y - origMinY + cursorY;
+    const mapY = (y: number): number => y - origMinY + rowY;
     prevExitX = mapX(cols[rowCols[rowCols.length - 1]!]!.cx);
     rowTransforms.push({ mapX, mapY });
 

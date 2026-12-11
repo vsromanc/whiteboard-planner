@@ -196,7 +196,7 @@ export function ChatPanel({
                 onPointerLeave={onMicUp}
                 title="Hold to talk, or click to start and click again to send"
                 aria-label={recording ? "Stop and send" : "Talk"}
-                style={handsFree && cloudStt && !recording ? { boxShadow: `0 0 0 ${Math.min(8, Math.round(level * 160))}px #d0ebff` } : undefined}
+                style={handsFree && cloudStt && !recording ? { boxShadow: `0 0 0 ${Math.min(8, Math.round(level * 160))}px var(--mic-level-ring)` } : undefined}
               >
                 {recording ? (
                   <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">

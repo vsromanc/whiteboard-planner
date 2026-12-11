@@ -5,29 +5,22 @@
 import { convertToExcalidrawElements } from "@excalidraw/excalidraw";
 import type { ExcalidrawElementSkeleton } from "@excalidraw/excalidraw/data/transform";
 import type { ExcalidrawElement, OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
+import { ARROWHEAD_TYPES, COLORS, FONT_SIZES as SHARED_FONT_SIZES, WB_ELEMENT_PREFIX } from "../../src/shared/constants.js";
 import type { ArrowheadType, BoardLayout, Look, Point, Rect } from "../../src/shared/types.js";
+import { EXCALIDRAW_FONTS, HIGHLIGHT_COLOR, SLOPPINESS, STROKE_WIDTHS } from "./constants.js";
 
-export const PREFIX = "wb:";
+export const PREFIX = WB_ELEMENT_PREFIX;
 export const isClaude = (el: { id?: unknown }): boolean => typeof el.id === "string" && el.id.startsWith(PREFIX);
 
-const HIGHLIGHT = "#e8590c";
-
-const PALETTE: Record<string, [string, string]> = {
-  black: ["#1e1e1e", "#e9ecef"], gray: ["#495057", "#e9ecef"], red: ["#e03131", "#ffc9c9"], pink: ["#c2255c", "#fcc2d7"],
-  purple: ["#6741d9", "#d0bfff"], blue: ["#1971c2", "#a5d8ff"], cyan: ["#0c8599", "#99e9f2"], teal: ["#099268", "#96f2d7"],
-  green: ["#2f9e44", "#b2f2bb"], yellow: ["#f08c00", "#ffec99"], orange: ["#e8590c", "#ffd8a8"], white: ["#ffffff", "#ffffff"],
-};
-const strokeOf = (c: string | null | undefined): string | undefined => (c == null ? undefined : PALETTE[c] ? PALETTE[c][0] : c);
+const HIGHLIGHT = HIGHLIGHT_COLOR;
+const strokeOf = (c: string | null | undefined): string | undefined => (c == null ? undefined : COLORS[c] ? COLORS[c].stroke : c);
 const bgOf = (c: string | null | undefined): string | undefined =>
-  c == null ? undefined : c === "none" ? "transparent" : PALETTE[c] ? PALETTE[c][1] : c;
-const FONTS: Record<string, number> = { hand: 5, normal: 6, heading: 7, code: 8 };
-const FONT_SIZES: Record<string, number> = { small: 16, medium: 20, large: 28, xl: 36 };
-const WIDTHS: Record<string, number> = { thin: 1, bold: 2, extra: 4 };
-const SLOPPY: Record<string, number> = { architect: 0, artist: 1, cartoonist: 2 };
-const HEADS = new Set<ArrowheadType>([
-  "arrow", "bar", "dot", "circle", "circle_outline", "triangle", "triangle_outline",
-  "diamond", "diamond_outline", "crowfoot_one", "crowfoot_many", "crowfoot_one_or_many",
-]);
+  c == null ? undefined : c === "none" ? "transparent" : COLORS[c] ? COLORS[c].bg : c;
+const FONTS = EXCALIDRAW_FONTS;
+const FONT_SIZES: Record<string, number> = SHARED_FONT_SIZES;
+const WIDTHS = STROKE_WIDTHS;
+const SLOPPY = SLOPPINESS;
+const HEADS = new Set<ArrowheadType>(ARROWHEAD_TYPES.filter((h) => h !== "none"));
 const head = (h: ArrowheadType | null | undefined): ArrowheadType | null | undefined =>
   h === "none" ? null : h && HEADS.has(h) ? h : undefined;
 

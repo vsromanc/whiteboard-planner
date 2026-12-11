@@ -3,9 +3,8 @@
 
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { UserBoardSummaryEntry } from "../../src/shared/types.js";
+import { SHAPE_NAMES } from "./constants.js";
 import { isClaude } from "./scene.js";
-
-const SHAPE_NAMES: Record<string, string> = { rectangle: "box", ellipse: "ellipse", diamond: "diamond" };
 
 export function describeUserBoard(
   elements: readonly ExcalidrawElement[],

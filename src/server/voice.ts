@@ -1,6 +1,6 @@
 // Cloud speech for the board page: speech-to-text and text-to-speech through
 // ElevenLabs, OpenAI or Deepgram. API keys stay on this machine, in
-// ~/.config/whiteboard/voice.json (or environment variables), and only this
+// ~/.config/skiss/voice.json (or environment variables), and only this
 // local server talks to the providers. The page never sees a key.
 
 import fs from "node:fs";
@@ -8,27 +8,15 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import type http from "node:http";
+import { DEFAULT_ELEVEN_VOICE, OPENAI_VOICES, TECH_TERMS, VOICE_ENV_KEYS } from "./constants.js";
 import type { ElevenVoice, HttpError, SttMode, TtsMode, VoiceProvider, VoiceStatus } from "../shared/types.js";
 
-const CONFIG_FILE = process.env.WHITEBOARD_VOICE_CONFIG || path.join(os.homedir(), ".config", "whiteboard", "voice.json");
-const ENV_KEYS: Record<VoiceProvider, string> = {
-  elevenlabs: "ELEVENLABS_API_KEY",
-  openai: "OPENAI_API_KEY",
-  deepgram: "DEEPGRAM_API_KEY",
-};
+const EXPLICIT_CONFIG_FILE = process.env.SKISS_VOICE_CONFIG || process.env.WHITEBOARD_VOICE_CONFIG;
+const CONFIG_FILE = EXPLICIT_CONFIG_FILE || path.join(os.homedir(), ".config", "skiss", "voice.json");
+const LEGACY_CONFIG_FILE = path.join(os.homedir(), ".config", "whiteboard", "voice.json");
+const ENV_KEYS = VOICE_ENV_KEYS;
 export const PROVIDERS = Object.keys(ENV_KEYS) as VoiceProvider[];
 const isHosted = (): boolean => process.env.SKISS_HOSTED === "1";
-
-// Speech-to-text knows these words better when we tell it to expect them.
-const TECH_TERMS = [
-  "URL", "API", "REST", "gRPC", "HTTP", "HTTPS", "WebSocket", "JSON", "CDN", "DNS", "S3", "SQL", "NoSQL",
-  "Postgres", "MySQL", "Redis", "Kafka", "RabbitMQ", "SQS", "DynamoDB", "Cassandra", "MongoDB", "Elasticsearch",
-  "Kubernetes", "Docker", "Lambda", "load balancer", "cache", "queue", "shard", "replica", "microservice",
-  "OAuth", "JWT", "SDK", "CLI", "UI", "latency", "throughput", "QPS", "idempotent", "webhook", "cron",
-];
-
-const OPENAI_VOICES = ["ash", "coral", "ballad", "sage", "verse", "alloy", "echo", "shimmer", "nova", "onyx", "fable"];
-const DEFAULT_ELEVEN_VOICE = "JBFqnCBsd6RMkjVDRZzb"; // "George", a warm, natural male voice from the default library
 
 interface VoiceConfig {
   keys?: Partial<Record<VoiceProvider, string>>;
@@ -39,6 +27,11 @@ function readConfig(): VoiceConfig {
   try {
     return JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8")) as VoiceConfig;
   } catch {
+    if (!EXPLICIT_CONFIG_FILE) {
+      try {
+        return JSON.parse(fs.readFileSync(LEGACY_CONFIG_FILE, "utf8")) as VoiceConfig;
+      } catch { /* ignore */ }
+    }
     return {};
   }
 }
@@ -50,7 +43,7 @@ function writeConfig(cfg: VoiceConfig): void {
 }
 
 // For headless tests: pretend every provider works, with a beep for speech.
-const MOCK = !!process.env.WHITEBOARD_VOICE_MOCK;
+const MOCK = !!(process.env.SKISS_VOICE_MOCK || process.env.WHITEBOARD_VOICE_MOCK);
 
 function mockWav(text: string): Buffer {
   const rate = 16000;

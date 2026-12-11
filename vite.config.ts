@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 import fs from "node:fs";
 import path from "node:path";
 
-const outDir = path.resolve("plugins/whiteboard/dist/web");
+const outDir = path.resolve("plugins/skiss/dist/web");
 
 // Ship Excalidraw's hand-drawn fonts with the page so the board works offline.
 // Xiaolai (CJK, 13 MB) is left out; Excalidraw falls back to its CDN for it.

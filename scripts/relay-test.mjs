@@ -22,7 +22,7 @@ const cloud = spawn("node", ["dist/cloud/server.mjs"], {
     ...process.env,
     PORT: String(CLOUD_PORT),
     HOST: "127.0.0.1",
-    WHITEBOARD_VOICE_MOCK: "1",
+    SKISS_VOICE_MOCK: "1",
     OPENAI_API_KEY: "mock-key",
     SKISS_MAX_TTS_CHARS_PER_SESSION: "150",
   },
@@ -72,13 +72,13 @@ try {
   // Start MCP server pointed at local cloud relay
   const t1 = new StdioClientTransport({
     command: "node",
-    args: ["plugins/whiteboard/dist/server.mjs"],
+    args: ["plugins/skiss/dist/server.mjs"],
     env: {
       ...process.env,
       SKISS_URL: BASE,
-      WHITEBOARD_NO_OPEN: "1",
-      WHITEBOARD_NO_WATCH: "1",
-      WHITEBOARD_CLOSE_GRACE_MS: "250",
+      SKISS_NO_OPEN: "1",
+      SKISS_NO_WATCH: "1",
+      SKISS_CLOSE_GRACE_MS: "250",
     },
     stderr: "pipe",
   });
@@ -86,10 +86,10 @@ try {
   await client1.connect(t1);
   const call1 = async (name, args = {}) => (await client1.callTool({ name, arguments: args })).content[0].text;
 
-  // Call open_board -> verify URL matches http://127.0.0.1:8789/s/<id>#<token>
-  const openText = await call1("open_board", { title: "Relay test", fresh: true });
+  // Call open -> verify URL matches http://127.0.0.1:8789/s/<id>#<token>
+  const openText = await call1("open", { title: "Relay test", fresh: true });
   const m = openText.match(/http:\/\/127\.0\.0\.1:8789\/s\/([A-Za-z0-9_-]+)#([A-Za-z0-9]+)/);
-  check(Boolean(m), `open_board returned relay URL (${openText.split("\n")[0]})`);
+  check(Boolean(m), `open returned relay URL (${openText.split("\n")[0]})`);
   const sessionId = m?.[1] || "";
   const viewToken = m?.[2] || "";
 
@@ -146,13 +146,13 @@ try {
   const snap = await nextMsg((msg) => msg.type === "snapshot");
   check(snap.type === "snapshot" && snap.title === "Relay test", "client receives initial snapshot");
 
-  // add_component -> step -> ack -> resolves
-  const addPromise = call1("add_component", { id: "api", label: "API" });
+  // draw(box) -> step -> ack -> resolves
+  const addPromise = call1("draw", { id: "api", label: "API" });
   const step = await nextMsg((msg) => msg.type === "step");
   check(typeof step.seq === "number" && step.layout?.components?.length === 1, "client receives step with seq");
   wsClient.send(JSON.stringify({ type: "ack", seq: step.seq }));
   const addResult = await addPromise;
-  check(addResult.includes("Drew api") && !addResult.includes("No board tab"), `add_component resolves cleanly after ack (${addResult})`);
+  check(addResult.includes("Drew api") && !addResult.includes("No board tab"), `draw(box) resolves cleanly after ack (${addResult})`);
 
   // user_message -> listen resolves
   const listenPromise = call1("listen", { timeout_seconds: 10 });
@@ -221,7 +221,7 @@ try {
   check(cancelledMsg.type === "cancelled", "client receives cancelled broadcast after cancel");
   check(
     cancelListenResult.includes("cancelled") &&
-      cancelListenResult.includes("Do not call say(), finish_plan(), or listen()"),
+      cancelListenResult.includes("Do not call say(), finish(), or listen()"),
     `listen resolves immediately on cancel (${cancelListenResult})`,
   );
 
@@ -247,7 +247,7 @@ try {
     });
 
   // Reopen fresh session so sessionActive is true for close tests
-  await call1("open_board", { title: "Reload & Close test", fresh: true });
+  await call1("open", { title: "Reload & Close test", fresh: true });
   const clientWsUrl = `ws://127.0.0.1:${CLOUD_PORT}/ws/client?session=${encodeURIComponent(sessionId)}&token=${encodeURIComponent(viewToken)}`;
 
   // 1. Relay reload / reconnect within grace period does not close session
@@ -279,8 +279,8 @@ try {
   const closeElapsed = Date.now() - tClose0;
   check(
     closeElapsed < 3000 &&
-      closeListenResult.includes("closed the whiteboard tab") &&
-      closeListenResult.includes("Do not call say(), finish_plan(), listen(), or open_board()"),
+      closeListenResult.includes("closed the Skiss tab") &&
+      closeListenResult.includes("Do not call say(), finish(), listen(), or open()"),
     `relay tab close ends listen() in ${closeElapsed}ms (${closeListenResult})`,
   );
 
@@ -289,30 +289,30 @@ try {
   const repeatListenResult = await call1("listen", { timeout_seconds: 10 });
   const repeatElapsed = Date.now() - tRepeat0;
   check(
-    repeatElapsed < 500 && repeatListenResult.includes("closed the whiteboard tab"),
+    repeatElapsed < 500 && repeatListenResult.includes("closed the Skiss tab"),
     `repeated listen() after close returns immediately in ${repeatElapsed}ms`,
   );
 
   // Fallback to localhost when relay is unreachable, then upgrade to relay once available
   const t2 = new StdioClientTransport({
     command: "node",
-    args: ["plugins/whiteboard/dist/server.mjs"],
+    args: ["plugins/skiss/dist/server.mjs"],
     env: {
       ...process.env,
       SKISS_URL: "http://127.0.0.1:8790",
-      WHITEBOARD_PORT: "3798",
-      WHITEBOARD_NO_OPEN: "1",
-      WHITEBOARD_NO_WATCH: "1",
-      WHITEBOARD_CLOSE_GRACE_MS: "250",
+      SKISS_PORT: "3798",
+      SKISS_NO_OPEN: "1",
+      SKISS_NO_WATCH: "1",
+      SKISS_CLOSE_GRACE_MS: "250",
     },
     stderr: "pipe",
   });
   client2 = new Client({ name: "relay-test-2", version: "0" });
   await client2.connect(t2);
-  const fallbackText = (await client2.callTool({ name: "open_board", arguments: { title: "Fallback" } })).content[0].text;
+  const fallbackText = (await client2.callTool({ name: "open", arguments: { title: "Fallback" } })).content[0].text;
   check(fallbackText.includes("http://localhost:3798/"), `unreachable relay falls back to localhost (${fallbackText.split("\n")[0]})`);
 
-  // 5. Local mode tab close ends listen() promptly, then open_board reopens cleanly
+  // 5. Local mode tab close ends listen() promptly, then open reopens cleanly
   wsLocal = await connectAndWaitSnapshot("ws://127.0.0.1:3798/ws");
   const localListenPromise = client2.callTool({ name: "listen", arguments: { timeout_seconds: 10 } });
   const tLocal0 = Date.now();
@@ -321,29 +321,29 @@ try {
   const localListenResult = (await localListenPromise).content[0].text;
   const localElapsed = Date.now() - tLocal0;
   check(
-    localElapsed < 3000 && localListenResult.includes("closed the whiteboard tab"),
+    localElapsed < 3000 && localListenResult.includes("closed the Skiss tab"),
     `local mode tab close ends listen() in ${localElapsed}ms (${localListenResult})`,
   );
 
   cloud2 = createCloudServer();
   await new Promise((resolve) => cloud2.server.listen(8790, "127.0.0.1", resolve));
-  const recoveredText = (await client2.callTool({ name: "open_board", arguments: { title: "Recovered", fresh: true } })).content[0].text;
+  const recoveredText = (await client2.callTool({ name: "open", arguments: { title: "Recovered", fresh: true } })).content[0].text;
   check(
     /http:\/\/127\.0\.0\.1:8790\/s\/[A-Za-z0-9_-]+#[A-Za-z0-9]+/.test(recoveredText),
-    `fresh open_board upgrades from localhost fallback to relay (${recoveredText.split("\n")[0]})`,
+    `fresh open upgrades from localhost fallback to relay (${recoveredText.split("\n")[0]})`,
   );
 
   // 6. Runtime mode switching between local and cloud (with optional custom url)
-  const switchedLocalText = (await client2.callTool({ name: "open_board", arguments: { title: "Switch Local", fresh: true, mode: "local" } })).content[0].text;
+  const switchedLocalText = (await client2.callTool({ name: "open", arguments: { title: "Switch Local", fresh: true, mode: "local" } })).content[0].text;
   check(
     switchedLocalText.includes("http://localhost:3798/"),
-    `open_board(mode: "local") switches back to localhost (${switchedLocalText.split("\n")[0]})`,
+    `open(mode: "local") switches back to localhost (${switchedLocalText.split("\n")[0]})`,
   );
 
-  const switchedCloudText = (await client2.callTool({ name: "open_board", arguments: { title: "Switch Cloud", fresh: true, mode: "cloud", url: BASE } })).content[0].text;
+  const switchedCloudText = (await client2.callTool({ name: "open", arguments: { title: "Switch Cloud", fresh: true, mode: "cloud", url: BASE } })).content[0].text;
   check(
     /http:\/\/127\.0\.0\.1:8789\/s\/[A-Za-z0-9_-]+#[A-Za-z0-9]+/.test(switchedCloudText),
-    `open_board(mode: "cloud", url) switches to target relay (${switchedCloudText.split("\n")[0]})`,
+    `open(mode: "cloud", url) switches to target relay (${switchedCloudText.split("\n")[0]})`,
   );
 } finally {
   try { wsClient?.close(); } catch { /* ignore */ }

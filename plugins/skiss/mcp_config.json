@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "skiss": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/dist/server.mjs"],
+      "env": {
+        "SKISS_HOST": "Antigravity",
+        "SKISS_LISTEN_TIMEOUT": "120",
+        "SKISS_SINGLE_TOOL": "1"
+      }
+    }
+  }
+}

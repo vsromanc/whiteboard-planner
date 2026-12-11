@@ -1,12 +1,11 @@
-// Whiteboard MCP launcher.
+// Skiss MCP launcher.
 //
-// Claude Code starts this file over stdio and keeps the connection for the
-// whole session. All the real work lives in core.mjs (built from index.ts).
+// Claude Code / Antigravity starts this file over stdio and keeps the connection
+// for the whole session. All the real work lives in core.mjs (built from index.ts).
 // When core.mjs is rebuilt, the launcher loads the new code and swaps the
 // tools in place, keeping the board, the chat and the browser connection, and
-// tells Claude the tool list changed. When the board page is rebuilt, the
-// open tab reloads itself. So a rebuild takes effect without restarting
-// Claude.
+// tells the host the tool list changed. When the board page is rebuilt, the
+// open tab reloads itself. So a rebuild takes effect without restarting.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -20,21 +19,21 @@ globalThis.__wbZod = z;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const corePath = path.join(here, "core.mjs");
-const pageIndex = path.join(process.env.WHITEBOARD_WEB_ROOT || path.join(here, "web"), "index.html");
-const log = (...a: unknown[]): void => console.error("[whiteboard]", ...a);
+const pageIndex = path.join(process.env.SKISS_WEB_ROOT || process.env.WHITEBOARD_WEB_ROOT || path.join(here, "web"), "index.html");
+const log = (...a: unknown[]): void => console.error("[skiss]", ...a);
 
 interface CoreModule {
   install(server: McpServer, S: ServerState): RegisteredTool[];
 }
 
 const server = new McpServer(
-  { name: "whiteboard", version: "0.7.0" },
+  { name: "skiss", version: "0.8.0" },
   {
     capabilities: { tools: { listChanged: true } },
     instructions:
-      "Tools for a shared whiteboard in the user's browser. When the user types /whiteboard or asks for the whiteboard, call open_board at once, without asking anything in chat first, and ask your questions on the board with say(). " +
-      "Talk with say(), wait for the user with listen(), and draw one small step at a time with add_component, draw, connect, group and annotate. " +
-      "You can draw anything a person could draw in the editor (text, lists, shapes, icons, lines, freehand, images, frames, any style), placed relative to anything, so never tell the user you can't draw something. " +
+      "Tools for Skiss, a live shared whiteboard in the user's browser. When the user types /skiss or asks for the whiteboard, call open at once, without asking anything in chat first, and ask your questions on the board with say(). " +
+      "Talk with say(), wait for the user with listen(), and draw one small step at a time with draw, connect, edit, canvas, focus, and remove. Read or save with read, save, and finish. " +
+      "You can draw anything a person could draw in the editor (boxes, lists, notes, groups, text, shapes, icons, lines, freehand, images, raw elements, any style), placed relative to anything, so never tell the user you can't draw something. " +
       "Each drawing call animates on the board before it returns, so draw a little, then check in.",
   },
 );
@@ -78,7 +77,7 @@ await load();
 await server.connect(new StdioServerTransport());
 log("MCP server ready");
 
-if (!process.env.WHITEBOARD_NO_WATCH) {
+if (!process.env.SKISS_NO_WATCH && !process.env.WHITEBOARD_NO_WATCH) {
   // Poll rather than fs.watch: builds replace whole folders, which drops
   // directory watchers.
   let timer: ReturnType<typeof setTimeout> | undefined;

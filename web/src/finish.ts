@@ -1,26 +1,13 @@
 import type { BoardLayout, LayoutDrawing } from "../../src/shared/types.js";
+import { FINISH_PRESETS, GENERIC_TITLES, type FinishPreset, type FinishPresetId } from "./constants.js";
 
-export type FinishPresetId = "plan" | "implement" | "spec" | "summarize";
-
-export interface FinishPreset {
-  id: FinishPresetId;
-  label: string;
-}
+export { FINISH_PRESETS, type FinishPreset, type FinishPresetId };
 
 export interface FinishContext {
   title: string;
   drawings: LayoutDrawing[];
   layout: BoardLayout | null;
 }
-
-export const FINISH_PRESETS: FinishPreset[] = [
-  { id: "plan", label: "Create a plan" },
-  { id: "implement", label: "Implement it" },
-  { id: "spec", label: "Write a spec" },
-  { id: "summarize", label: "Summarize decisions" },
-];
-
-const GENERIC_TITLES = new Set(["skiss", "whiteboard", "untitled", "overview", "main"]);
 
 function cleanLabel(s: string | undefined | null): string {
   return (s || "").replace(/\s+/g, " ").trim();

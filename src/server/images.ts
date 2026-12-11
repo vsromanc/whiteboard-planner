@@ -1,16 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { IMAGE_EXT_MIME } from "./constants.js";
 import type { LayoutFile } from "../shared/types.js";
-
-const EXT_MIME: Record<string, string> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".svg": "image/svg+xml",
-  ".webp": "image/webp",
-};
 
 function sniffImageMime(buf: Buffer): string {
   if (buf[0] === 0x89 && buf[1] === 0x50) return "image/png";
@@ -56,7 +48,7 @@ export async function loadImage(src: string, baseDir: string): Promise<LayoutFil
   } else {
     const p = path.resolve(baseDir, src.replace(/^~(?=\/)/, process.env.HOME || "~"));
     buf = fs.readFileSync(p);
-    mime = EXT_MIME[path.extname(p).toLowerCase()];
+    mime = IMAGE_EXT_MIME[path.extname(p).toLowerCase()];
   }
 
   if (buf.length > 4 * 1024 * 1024) throw new Error("That image is over 4 MB; use a smaller one.");

@@ -14,13 +14,13 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wb-drawings-test-"));
 
 const transport = new StdioClientTransport({
   command: "node",
-  args: ["plugins/whiteboard/dist/server.mjs"],
+  args: ["plugins/skiss/dist/server.mjs"],
   env: {
     ...process.env,
-    WHITEBOARD_NO_OPEN: "1",
-    WHITEBOARD_LOCAL: "1",
-    WHITEBOARD_PORT: String(PORT),
-    WHITEBOARD_SINGLE_TOOL: "0",
+    SKISS_NO_OPEN: "1",
+    SKISS_LOCAL: "1",
+    SKISS_PORT: String(PORT),
+    SKISS_SINGLE_TOOL: "0",
   },
   stderr: "pipe",
 });
@@ -37,7 +37,7 @@ const call = async (name, args = {}) => {
 
 let ws = null;
 try {
-  await call("open_board", { title: "System Overview", fresh: true, project_dir: tmpDir });
+  await call("open", { title: "System Overview", fresh: true, project_dir: tmpDir });
 
   // Connect a WebSocket client simulating the browser page.
   ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
@@ -78,9 +78,9 @@ try {
   await new Promise((r) => setTimeout(r, 150));
 
   // 1. Single implicit drawing backwards-compatibility.
-  await call("add_component", { id: "client", label: "Web App", kind: "client" });
-  await call("add_component", { id: "api", label: "API Gateway", importance: "core" });
-  await call("add_component", { id: "auth", label: "Auth Service" });
+  await call("draw", { id: "client", label: "Web App", kind: "client" });
+  await call("draw", { id: "api", label: "API Gateway", importance: "core" });
+  await call("draw", { id: "auth", label: "Auth Service" });
   await call("connect", { from: "client", to: "api", label: "HTTPS" });
   await call("connect", { from: "api", to: "auth", label: "verify" });
 
@@ -90,7 +90,7 @@ try {
   assert.equal(latestLayout.drawings[0].title, "System Overview");
 
   // 2. Create Drawing 2 side-by-side (TB direction) with link_from="auth" and auto-scoped collision check.
-  const d2Res = await call("new_drawing", { title: "Auth Flow", direction: "TB", link_from: "auth" });
+  const d2Res = await call("canvas", { op: "new", title: "Auth Flow", direction: "TB", link_from: "auth" });
   assert.match(d2Res, /id: auth-flow/);
   assert.equal(latestLayout.activeDrawing, "auth-flow");
   assert.equal(latestLayout.drawings.length, 2);
@@ -102,11 +102,16 @@ try {
   assert.deepEqual(latestLayout.drawings[0].linkedTo, ["auth-flow"]);
 
   // Adding id "client" in Drawing 2 must NOT overwrite Drawing 1's "client".
-  const dupRes = await call("add_component", { id: "client", label: "Mobile App", kind: "client" });
+  const dupRes = await call("draw", { id: "client", label: "Mobile App", kind: "client" });
   assert.match(dupRes, /auth-flow-client/);
-  await call("add_component", { id: "oauth", label: "OAuth Provider", kind: "external" });
+  await call("draw", { id: "oauth", label: "OAuth Provider", kind: "external" });
   // Connecting using "client" resolves within active Drawing 2!
   await call("connect", { from: "client", to: "oauth", label: "PKCE" });
+  await call("edit", { id: "oauth", label: "OAuth 2.0", look: { color: "violet" }, mark: "check" });
+  const oauthComp = latestLayout.components.find((c) => c.id === "oauth");
+  assert.equal(oauthComp?.label, "OAuth 2.0");
+  assert.equal(oauthComp?.look?.color, "violet");
+  assert.ok(latestLayout.marks.some((m) => m.target === "oauth" && m.mark === "check"), "edit should support multi-field + mark in one step");
   await call("say", { text: "Here is the OAuth flow in Auth Flow." });
 
   assert.ok(latestLayout.components.some((c) => c.id === "client" && c.drawing === "main"));
@@ -117,9 +122,9 @@ try {
   assert.equal(lastTranscript?.drawingTitle, "Auth Flow");
 
   // 3. Create Drawing 3 side-by-side.
-  await call("new_drawing", { title: "Data Model", direction: "LR" });
-  await call("add_component", { id: "users-tbl", label: "Users Table", kind: "database" });
-  await call("add_component", { id: "tokens-tbl", label: "Tokens Table", kind: "database" });
+  await call("canvas", { op: "new", title: "Data Model", direction: "LR" });
+  await call("draw", { id: "users-tbl", label: "Users Table", kind: "database" });
+  await call("draw", { id: "tokens-tbl", label: "Tokens Table", kind: "database" });
   await call("connect", { from: "users-tbl", to: "tokens-tbl", label: "1:N" });
 
   assert.equal(latestLayout.drawings.length, 3);
@@ -130,7 +135,7 @@ try {
   }
 
   // 4. Switch back to Drawing 1 and verify independent directions preserved.
-  await call("switch_drawing", { id: "main" });
+  await call("canvas", { op: "switch", id: "main" });
   assert.equal(latestLayout.activeDrawing, "main");
   assert.equal(latestLayout.direction, "LR");
   assert.equal(latestLayout.drawings.find((d) => d.id === "auth-flow")?.direction, "TB");
@@ -138,7 +143,7 @@ try {
   // 5. Client-initiated focus_drawing & create_drawing via WebSocket.
   ws.send(JSON.stringify({ type: "focus_drawing", id: "data-model" }));
   await new Promise((r) => setTimeout(r, 80));
-  const summary = await call("read_board");
+  const summary = await call("read");
   assert.match(summary, /Drawings \(side-by-side, left to right\):/);
   assert.match(summary, /User is currently viewing drawing: data-model/);
 
@@ -147,9 +152,9 @@ try {
   assert.equal(latestLayout.drawings.length, 4);
   assert.equal(latestLayout.activeDrawing, "deployment");
 
-  // 6. Save state and verify multi-drawing persistence + remove(drawingId).
+  // 6. Save state and verify multi-drawing persistence + remove(drawingId) + canvas(clear).
   const savePath = path.join(tmpDir, "multi");
-  await call("save_board", { path: savePath });
+  await call("save", { path: savePath });
   const savedState = JSON.parse(fs.readFileSync(`${savePath}-state.json`, "utf8"));
   assert.equal(savedState.drawings.length, 4);
   assert.equal(savedState.activeDrawing, "deployment");

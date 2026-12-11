@@ -186,6 +186,34 @@
         border-bottom: 1px solid var(--line);
       }
       footer a:hover { border-bottom-color: var(--ink); }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #121216;
+          --paper: #1b1b21;
+          --ink: #ececf1;
+          --muted: #a1a3b0;
+          --line: #2d2d37;
+          --accent: #4dabf7;
+          --accent-soft: rgba(51, 154, 240, 0.16);
+          --code-bg: #16161b;
+          --code-ink: #e4e6ec;
+        }
+        body {
+          background:
+            radial-gradient(#262630 1px, transparent 1px) 0 0 / 22px 22px,
+            var(--bg);
+        }
+        .badge.primary {
+          border-color: rgba(116, 192, 252, 0.35);
+          color: #74c0fc;
+        }
+        .demo {
+          box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+        }
+        .copy-btn:hover { background: #26262f; }
+        pre { border: 1px solid var(--line); }
+        .hint code { background: #22222a; }
+      }
     </style>
   </head>
   <body>
@@ -224,7 +252,7 @@
               <button class="copy-btn" type="button" data-copy="ag">Copy</button>
             </div>
             <pre id="cmd-ag">git clone https://github.com/vsromanc/whiteboard-planner.git
-agy plugin install ./whiteboard-planner/plugins/whiteboard</pre>
+agy plugin install ./whiteboard-planner/plugins/skiss</pre>
           </div>
 
           <div class="card">
@@ -233,12 +261,12 @@ agy plugin install ./whiteboard-planner/plugins/whiteboard</pre>
               <button class="copy-btn" type="button" data-copy="cc">Copy</button>
             </div>
             <pre id="cmd-cc">/plugin marketplace add vsromanc/whiteboard-planner
-/plugin install whiteboard@whiteboard-planner</pre>
+/plugin install skiss@skiss</pre>
           </div>
         </div>
         <p class="hint">
-          Then type <code>/whiteboard</code> in your project — your browser opens automatically at <code>skiss.dev</code>
-          (with automatic offline fallback to <code>localhost</code>), and your plan saves locally in <code>whiteboard/</code>.
+          Then type <code>/skiss</code> in your project — your browser opens automatically at <code>skiss.dev</code>
+          (with automatic offline fallback to <code>localhost</code>), and your plan saves locally in <code>skiss/</code>.
         </p>
       </section>
 

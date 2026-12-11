@@ -1,4 +1,5 @@
 import { PROVIDER_NAMES } from "../canvasUtils.js";
+import type { ResolvedTheme } from "../constants.js";
 import type { TtsMode } from "../../../src/shared/types.js";
 
 export interface HeaderBarProps {
@@ -25,6 +26,8 @@ export interface HeaderBarProps {
   onCancelAnnotate: () => void;
   onSubmitAnnotate: () => void;
   onOpenSettings: () => void;
+  resolvedTheme: ResolvedTheme;
+  onToggleTheme: () => void;
   onCancel: () => void;
   onOpenFinish: () => void;
 }
@@ -53,6 +56,8 @@ export function HeaderBar({
   onCancelAnnotate,
   onSubmitAnnotate,
   onOpenSettings,
+  resolvedTheme,
+  onToggleTheme,
   onCancel,
   onOpenFinish,
 }: HeaderBarProps) {
@@ -108,6 +113,31 @@ export function HeaderBar({
           ✎ Annotate
         </button>
       )}
+      <button
+        type="button"
+        className="themebtn"
+        onClick={onToggleTheme}
+        aria-label={resolvedTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+        title={resolvedTheme === "dark" ? "Switch to light mode (Shift+Alt+D)" : "Switch to dark mode (Shift+Alt+D)"}
+      >
+        {resolvedTheme === "dark" ? (
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="8" cy="8" r="3" />
+            <line x1="8" y1="1.5" x2="8" y2="3" />
+            <line x1="8" y1="13" x2="8" y2="14.5" />
+            <line x1="1.5" y1="8" x2="3" y2="8" />
+            <line x1="13" y1="8" x2="14.5" y2="8" />
+            <line x1="3.4" y1="3.4" x2="4.5" y2="4.5" />
+            <line x1="11.5" y1="11.5" x2="12.6" y2="12.6" />
+            <line x1="12.6" y1="3.4" x2="11.5" y2="4.5" />
+            <line x1="4.5" y1="11.5" x2="3.4" y2="12.6" />
+          </svg>
+        ) : (
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M13.5 9.8A5.5 5.5 0 0 1 6.2 2.5a5.5 5.5 0 1 0 7.3 7.3Z" />
+          </svg>
+        )}
+      </button>
       <button
         className={`settingsbtn ${staleServer ? "warn" : ""}`}
         data-voice={tts}

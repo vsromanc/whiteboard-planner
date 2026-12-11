@@ -1,6 +1,6 @@
 // Unit & integration tests for Annotate Mode:
 // 1. Spatial classification & multi-drawing export scoping in web/src/annotate.ts
-// 2. End-to-end MCP + WebSocket user_annotation handling (WHITEBOARD_SINGLE_TOOL=0 and 1)
+// 2. End-to-end MCP + WebSocket user_annotation handling (SKISS_SINGLE_TOOL=0 and 1)
 // Usage: node scripts/annotate-test.mjs
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -222,13 +222,13 @@ const { describeAnnotations, selectElementsForAnnotationExport } = await import(
 async function runMcpTest({ singleTool, port }) {
   const transport = new StdioClientTransport({
     command: "node",
-    args: ["plugins/whiteboard/dist/server.mjs"],
+    args: ["plugins/skiss/dist/server.mjs"],
     env: {
       ...process.env,
-      WHITEBOARD_NO_OPEN: "1",
-      WHITEBOARD_LOCAL: "1",
-      WHITEBOARD_PORT: String(port),
-      WHITEBOARD_SINGLE_TOOL: singleTool ? "1" : "0",
+      SKISS_NO_OPEN: "1",
+      SKISS_LOCAL: "1",
+      SKISS_PORT: String(port),
+      SKISS_SINGLE_TOOL: singleTool ? "1" : "0",
     },
     stderr: "pipe",
   });
@@ -238,7 +238,7 @@ async function runMcpTest({ singleTool, port }) {
 
   const call = async (name, args = {}) => {
     const res = singleTool
-      ? await client.callTool({ name: "whiteboard", arguments: { action: name, params: args } })
+      ? await client.callTool({ name: "skiss", arguments: { action: name, params: args } })
       : await client.callTool({ name: name, arguments: args });
     assert.ok(!res.isError, `${name} failed: ${res.content?.[0]?.text}`);
     return res;
@@ -246,7 +246,7 @@ async function runMcpTest({ singleTool, port }) {
 
   let ws = null;
   try {
-    await call("open_board", { title: "Annotate Test", fresh: true, project_dir: tmpDir });
+    await call("open", { title: "Annotate Test", fresh: true, project_dir: tmpDir });
 
     ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
     const transcripts = [];
@@ -271,7 +271,7 @@ async function runMcpTest({ singleTool, port }) {
     });
     await new Promise((r) => setTimeout(r, 100));
 
-    await call("add_component", { id: "api", label: "API Service", kind: "service" });
+    await call("draw", { id: "api", label: "API Service", kind: "service" });
 
     // Test 1: Annotation with prompt + summary + targets + png while listening
     const listenP = call("listen", { timeout_seconds: 15 });

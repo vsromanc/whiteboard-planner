@@ -1,4 +1,4 @@
-// Integration test for atomic add_component+connections, directed hubFlips
+// Integration test for atomic draw(type: "box")+connections, directed hubFlips
 // stability, single-drawing coordinate anchoring, and multi-leaf balancing.
 // Usage: node scripts/layout-stability-test.mjs
 import assert from "node:assert/strict";
@@ -14,13 +14,13 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wb-stability-test-"));
 
 const transport = new StdioClientTransport({
   command: "node",
-  args: ["plugins/whiteboard/dist/server.mjs"],
+  args: ["plugins/skiss/dist/server.mjs"],
   env: {
     ...process.env,
-    WHITEBOARD_NO_OPEN: "1",
-    WHITEBOARD_LOCAL: "1",
-    WHITEBOARD_PORT: String(PORT),
-    WHITEBOARD_SINGLE_TOOL: "0",
+    SKISS_NO_OPEN: "1",
+    SKISS_LOCAL: "1",
+    SKISS_PORT: String(PORT),
+    SKISS_SINGLE_TOOL: "0",
   },
   stderr: "pipe",
 });
@@ -37,7 +37,7 @@ const call = async (name, args = {}) => {
 
 let ws = null;
 try {
-  await call("open_board", { title: "Chrome DLP Extension", fresh: true, project_dir: tmpDir });
+  await call("open", { title: "Chrome DLP Extension", fresh: true, project_dir: tmpDir });
 
   ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
   let latestLayout = null;
@@ -65,7 +65,8 @@ try {
   const comp = (id) => latestLayout.components.find((c) => c.id === id);
 
   // 1. Draw core hub
-  await call("add_component", {
+  await call("draw", {
+    type: "box",
     id: "sw",
     label: "Extension\nService Worker",
     kind: "service",
@@ -75,21 +76,23 @@ try {
   const stepsAfterSw = stepCount;
 
   // 2. Add Content Script with inline connection -> sw in 1 atomic step
-  const contentRes = await call("add_component", {
+  const contentRes = await call("draw", {
+    type: "box",
     id: "content",
     label: "Content Script",
     kind: "client",
     connections: [{ to: "sw", label: "pastes & uploads" }],
   });
   assert.match(contentRes, /e-content-sw/);
-  assert.equal(stepCount, stepsAfterSw + 1, "add_component + connections should emit exactly 1 step");
+  assert.equal(stepCount, stepsAfterSw + 1, "draw(box) + connections should emit exactly 1 step");
   assert.equal(comp("sw").x, sw0.x, "sw.x should stay anchored when adding content to its left");
   assert.equal(comp("sw").y, sw0.y, "sw.y should stay anchored when adding content to its left");
   assert.ok(comp("content").x < comp("sw").x, "content should land left of sw");
   assert.ok(latestLayout.edges.some((e) => e.id === "e-content-sw"), "edge e-content-sw should exist");
 
   // 3. Add Cloud DLP API with inline connection <- sw
-  await call("add_component", {
+  await call("draw", {
+    type: "box",
     id: "dlp-api",
     label: "Cloud DLP API",
     kind: "external",
@@ -101,7 +104,8 @@ try {
   assert.ok(comp("content").x < comp("sw").x, "content should stay left of sw");
 
   // 4. Add Downloads API with inline connection -> sw
-  await call("add_component", {
+  await call("draw", {
+    type: "box",
     id: "downloads",
     label: "Downloads API",
     kind: "client",
@@ -114,7 +118,8 @@ try {
   assert.ok(comp("dlp-api").x > comp("sw").x, "dlp-api should stay right of sw");
 
   // 5. Add Chrome Identity with inline connection -> sw (3rd input): must stay on LEFT, not flip right!
-  await call("add_component", {
+  await call("draw", {
+    type: "box",
     id: "identity",
     label: "Chrome Identity",
     kind: "generic",
@@ -129,12 +134,12 @@ try {
   );
 
   // 6. Pure 1-sided star hub rebalancing: 4+ outgoing leaves should balance the 4th onto the opposite side
-  await call("open_board", { title: "Star Hub Balance", fresh: true, project_dir: tmpDir });
-  await call("add_component", { id: "hub", label: "Core Hub", importance: "core" });
-  await call("add_component", { id: "a", label: "Leaf A", connections: [{ from: "hub" }] });
-  await call("add_component", { id: "b", label: "Leaf B", connections: [{ from: "hub" }] });
-  await call("add_component", { id: "c", label: "Leaf C", connections: [{ from: "hub" }] });
-  await call("add_component", { id: "d", label: "Leaf D", connections: [{ from: "hub" }] });
+  await call("open", { title: "Star Hub Balance", fresh: true, project_dir: tmpDir });
+  await call("draw", { id: "hub", label: "Core Hub", importance: "core" });
+  await call("draw", { id: "a", label: "Leaf A", connections: [{ from: "hub" }] });
+  await call("draw", { id: "b", label: "Leaf B", connections: [{ from: "hub" }] });
+  await call("draw", { id: "c", label: "Leaf C", connections: [{ from: "hub" }] });
+  await call("draw", { id: "d", label: "Leaf D", connections: [{ from: "hub" }] });
 
   const hubX = comp("hub").x;
   assert.ok(comp("a").x > hubX, "Leaf A should be on right");

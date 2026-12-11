@@ -9,8 +9,8 @@ const { chromium } = require(process.env.PLAYWRIGHT_PATH || "playwright");
 const out = process.argv[2] || ".";
 const transport = new StdioClientTransport({
   command: "node",
-  args: ["plugins/whiteboard/dist/server.mjs"],
-  env: { ...process.env, WHITEBOARD_NO_OPEN: "1", WHITEBOARD_PORT: "3799" },
+  args: ["plugins/skiss/dist/server.mjs"],
+  env: { ...process.env, SKISS_NO_OPEN: "1", SKISS_PORT: "3799" },
   stderr: "inherit",
 });
 const client = new Client({ name: "smoke", version: "0" });
@@ -23,7 +23,7 @@ const call = async (name, args = {}) => {
 };
 console.log((await client.listTools()).tools.map((t) => t.name).join(", "));
 
-const opened = call("open_board", { title: "URL shortener" });
+const opened = call("open", { title: "URL shortener" });
 const browser = await chromium.launch();
 const ctx = await browser.newContext({
   viewport: { width: 1400, height: 850 },
@@ -49,24 +49,24 @@ const reply = call("listen", { timeout_seconds: 30 });
 await page.fill("textarea", "mostly clicks, like 100x more reads than writes");
 await page.keyboard.press("Enter");
 console.log(await reply);
-await call("add_component", { id: "client", label: "Browser", kind: "client" });
+await call("draw", { id: "client", label: "Browser", kind: "client" });
 await page.screenshot({ path: `${out}/1.png` });
-await call("add_component", { id: "api", label: "API service" });
+await call("draw", { id: "api", label: "API service" });
 const p = call("connect", { from: "client", to: "api", label: "GET /abc" });
 await new Promise((r) => setTimeout(r, 250));
 await page.screenshot({ path: `${out}/2-mid-arrow.png` });
 await p;
-await call("add_component", { id: "db", label: "URL table", kind: "database" });
+await call("draw", { id: "db", label: "URL table", kind: "database" });
 await call("connect", { from: "api", to: "db", label: "reads" });
-const c = call("add_component", { id: "cache", label: "Redis cache", kind: "cache", near: "api" });
+const c = call("draw", { id: "cache", label: "Redis cache", kind: "cache", near: "api" });
 await new Promise((r) => setTimeout(r, 900));
 await page.screenshot({ path: `${out}/3-mid-trace.png` });
 await c;
 await call("connect", { from: "api", to: "cache", label: "hot keys", style: "dashed" });
-await call("annotate", { target: "cache", text: "100:1 reads, so cache the hot links" });
-await call("group", { label: "Backend", members: ["api", "cache", "db"] });
-await call("highlight", { ids: ["cache"] });
-await call("update", { id: "db", label: "URLs (Postgres)" });
+await call("draw", { type: "note", target: "cache", text: "100:1 reads, so cache the hot links" });
+await call("draw", { type: "group", label: "Backend", members: ["api", "cache", "db"] });
+await call("focus", { ids: ["cache"], highlight: true, pan: false });
+await call("edit", { id: "db", label: "URLs (Postgres)" });
 await page.screenshot({ path: `${out}/4.png` });
 
 // Push-to-talk: hold Space, release, and listen() gets the spoken words.
@@ -79,11 +79,11 @@ await page.keyboard.up("Space");
 console.log(await heard);
 
 // Literal \n in a label, bullet notes, decision diamond wired to options.
-await call("add_component", { id: "codegen", label: "Short code\\ngeneration", kind: "decision", near: "api" });
+await call("draw", { id: "codegen", label: "Short code\\ngeneration", kind: "decision", near: "api" });
 await call("connect", { from: "api", to: "codegen" });
-await call("add_component", { id: "hash", label: "Hash + truncate", kind: "generic" });
+await call("draw", { id: "hash", label: "Hash + truncate", kind: "generic" });
 await call("connect", { from: "codegen", to: "hash", label: "dedupes, collides", style: "dashed" });
-await call("annotate", { target: "codegen", text: "- A: hash the URL and truncate\n- B: counter ID in base62\n- C: random base62 plus a collision check" });
+await call("draw", { type: "note", target: "codegen", text: "- A: hash the URL and truncate\n- B: counter ID in base62\n- C: random base62 plus a collision check" });
 await page.screenshot({ path: `${out}/6.png` });
 
 // Drag Claude's API box: its arrows must follow.
@@ -95,8 +95,8 @@ console.log("arrow bindings:", await page.evaluate(() => {
 }));
 // User draws a box
 await page.mouse.click(700, 760);
-console.log(await call("read_board"));
-console.log(await call("save_board", { path: `${out}/saved/board` }));
+console.log(await call("read"));
+console.log(await call("save", { path: `${out}/saved/board` }));
 await ctx.close();
 await browser.close();
 await client.close();

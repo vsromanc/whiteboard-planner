@@ -1,7 +1,98 @@
 import type { EdgeLabel, graphlib } from "@dagrejs/dagre";
 import type { Direction, Size } from "../../shared/types.js";
 import { edgeLabelSize, formatEdgeLabel } from "./catalog.js";
-import type { BlockLayout, BoardEdge } from "./types.js";
+import { pairKey } from "./geometry.js";
+import type { BlockLayout, BoardComponent, BoardEdge } from "./types.js";
+
+// The hub of the drawing: boxes marked core, or else the one box clearly
+// more connected than any other.
+export function coreIds(comps: BoardComponent[], edges: BoardEdge[]): string[] {
+  const compIds = new Set(comps.map((c) => c.id));
+  const explicit = comps.filter((c) => c.importance === "core").map((c) => c.id);
+  if (explicit.length) return explicit;
+  const deg = new Map<string, number>();
+  for (const e of edges) {
+    if (!compIds.has(e.from) || !compIds.has(e.to)) continue;
+    for (const n of [e.from, e.to]) deg.set(n, (deg.get(n) || 0) + 1);
+  }
+  const ranked = [...deg].sort((a, b) => b[1] - a[1]);
+  if (ranked.length && ranked[0][1] >= 3 && (ranked.length < 2 || ranked[0][1] > ranked[1][1])) return [ranked[0][0]];
+  return [];
+}
+
+// Decide, once and for all, which side of each hub its leaf boxes sit on,
+// so the hub ends up in the middle with its helpers around it instead of at
+// one end of a long row. Decisions stick, so the drawing stays put as it
+// grows. `links` are the layout edges as [from, to] node ids.
+export function computeHubFlips(
+  links: Array<[string, string]>,
+  cores: Set<string>,
+  sides: Map<string, "flip" | "keep">,
+): Set<string> {
+  const flips = new Set<string>();
+  const nbrs = new Map<string, Set<string>>();
+  for (const [a, b] of links) {
+    if (a === b) continue;
+    if (!nbrs.has(a)) nbrs.set(a, new Set());
+    if (!nbrs.has(b)) nbrs.set(b, new Set());
+    nbrs.get(a)!.add(b);
+    nbrs.get(b)!.add(a);
+  }
+  for (const c of cores) {
+    const around = [...(nbrs.get(c) || [])];
+    const natural = (n: string): "out" | "in" => {
+      let out = 0;
+      let inn = 0;
+      for (const [a, b] of links) {
+        if (a === c && b === n) out++;
+        if (a === n && b === c) inn++;
+      }
+      return out >= inn ? "out" : "in";
+    };
+    const sideOf = (n: string): "out" | "in" => {
+      const s = natural(n);
+      return sides.get(`${c}|${n}`) === "flip" ? (s === "out" ? "in" : "out") : s;
+    };
+    for (const n of around) {
+      const key = `${c}|${n}`;
+      if (sides.has(key) || (nbrs.get(n)?.size ?? 0) !== 1) continue;
+      let out = 0;
+      let inn = 0;
+      for (const m of around) {
+        if (m === n) continue;
+        const counted = sides.has(`${c}|${m}`) || (nbrs.get(m)?.size ?? 0) > 1;
+        if (counted) sideOf(m) === "out" ? out++ : inn++;
+      }
+      const s = natural(n);
+      const same = s === "out" ? out : inn;
+      const other = s === "out" ? inn : out;
+      sides.set(key, same - other >= 3 ? "flip" : "keep");
+    }
+    for (const n of around) {
+      if (sides.get(`${c}|${n}`) !== "flip") continue;
+      const branch = new Set([n]);
+      const queue = [n];
+      let tied = false;
+      while (queue.length && !tied) {
+        const x = queue.shift()!;
+        for (const y of nbrs.get(x) || []) {
+          if (y === c) {
+            if (x !== n) tied = true;
+            continue;
+          }
+          if (!branch.has(y)) {
+            branch.add(y);
+            queue.push(y);
+          }
+        }
+      }
+      if (tied || branch.size > 12) continue;
+      flips.add(pairKey(c, n));
+      for (const [a, b] of links) if (branch.has(a) && branch.has(b)) flips.add(pairKey(a, b));
+    }
+  }
+  return flips;
+}
 
 type DagreEdgeData = EdgeLabel & {
   elbow?: boolean;

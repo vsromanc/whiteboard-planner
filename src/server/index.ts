@@ -1,4 +1,4 @@
-// Whiteboard MCP server: the tools and their state handling.
+// Skiss MCP server: the tools and their state handling.
 //
 // Claude Code / Antigravity starts shim.ts over stdio. The first tool call
 // starts the web server with the board page. The launcher owns the MCP
@@ -10,18 +10,18 @@ import { fileURLToPath } from "node:url";
 import type { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { detectHostEnv } from "./host.js";
 import { createSessionContext, type ServerState } from "./session.js";
-import { registerWhiteboardTools } from "./tools.js";
+import { registerSkissTools } from "./tools.js";
 
 export { Board } from "./board.js";
 export { Hub } from "./hub.js";
 export type { HubHandlers, InboxItem, ServerState } from "./session.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const webRoot = path.resolve(process.env.WHITEBOARD_WEB_ROOT || path.join(here, "web"));
-const log = (...a: unknown[]): void => console.error("[whiteboard]", ...a);
+const webRoot = path.resolve(process.env.SKISS_WEB_ROOT || process.env.WHITEBOARD_WEB_ROOT || path.join(here, "web"));
+const log = (...a: unknown[]): void => console.error("[skiss]", ...a);
 
 export function install(server: McpServer, S: ServerState): RegisteredTool[] {
   const env = detectHostEnv();
   const ctx = createSessionContext(S, env, webRoot, log);
-  return registerWhiteboardTools(server, ctx);
+  return registerSkissTools(server, ctx);
 }

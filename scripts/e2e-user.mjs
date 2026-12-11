@@ -1,4 +1,4 @@
-// Plays the user in the browser during a real /whiteboard session.
+// Plays the user in the browser during a real /skiss session.
 // Usage: node scripts/e2e-user.mjs <port> <screenshot dir>
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);

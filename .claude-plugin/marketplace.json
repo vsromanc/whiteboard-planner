@@ -1,13 +1,13 @@
 {
-  "name": "whiteboard-planner",
+  "name": "skiss",
   "owner": { "name": "vsromanc" },
-  "metadata": { "description": "Plan with Claude on a shared whiteboard" },
+  "metadata": { "description": "Skiss: plan with AI on a shared Excalidraw whiteboard" },
   "plugins": [
     {
-      "name": "whiteboard",
-      "source": "./plugins/whiteboard",
-      "description": "Plan with Claude on a shared Excalidraw whiteboard. Claude draws step by step, like a colleague at a whiteboard.",
-      "version": "0.7.0"
+      "name": "skiss",
+      "source": "./plugins/skiss",
+      "description": "Skiss: plan on a shared Excalidraw whiteboard. Talks it through and draws step by step, like a colleague at a whiteboard.",
+      "version": "0.8.0"
     }
   ]
 }

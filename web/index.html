@@ -4,7 +4,15 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Skiss</title>
-    <script>window.EXCALIDRAW_ASSET_PATH = location.origin + "/";</script>
+    <script>
+      window.EXCALIDRAW_ASSET_PATH = location.origin + "/";
+      try {
+        var p = localStorage.getItem("wb-theme");
+        var t = (p === "light" || p === "dark") ? p : (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.dataset.theme = t;
+        document.documentElement.style.colorScheme = t;
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

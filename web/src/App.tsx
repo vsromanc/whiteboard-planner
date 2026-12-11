@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { CaptureUpdateAction, Excalidraw, serializeAsJSON } from "@excalidraw/excalidraw";
-import type { BinaryFileData, DataURL, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
+import type { AppState, BinaryFileData, DataURL, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { ExcalidrawElement, FileId } from "@excalidraw/excalidraw/element/types";
 import "@excalidraw/excalidraw/index.css";
 import type {
@@ -36,6 +36,7 @@ import { StartStrip } from "./components/StartStrip.js";
 import { describeUserBoard } from "./describe.js";
 import { buildDefaultFinishPrompt, type FinishPresetId } from "./finish.js";
 import { useAnnotateMode } from "./hooks/useAnnotateMode.js";
+import { useTheme } from "./hooks/useTheme.js";
 import { useVoiceInput } from "./hooks/useVoiceInput.js";
 import { buildSkeleton, isClaude, toElements } from "./scene.js";
 import { getSession } from "./session.js";
@@ -43,6 +44,9 @@ import type { PreparedSpeech } from "./voice.js";
 
 export default function App() {
   const session = getSession();
+  const theme = useTheme();
+  const themeSyncRef = useRef(theme.syncFromExcalidraw);
+  themeSyncRef.current = theme.syncFromExcalidraw;
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
   const [title, setTitle] = useState("Skiss");
   const [host, setHost] = useState("Claude");
@@ -647,7 +651,8 @@ export default function App() {
   }, [api, onServerMessage, loadVoiceStatus]);
 
   // Tell the server what the user drew, and which of Claude's boxes they moved.
-  const onBoardChange = useCallback((elements: readonly ExcalidrawElement[]) => {
+  const onBoardChange = useCallback((elements: readonly ExcalidrawElement[], appState: AppState) => {
+    themeSyncRef.current(appState.theme);
     if (annotate.annotatingRef.current) {
       clearTimeout(reportTimer.current);
       annotate.setAnnotateCount(annotate.countActiveAnnotations(elements));
@@ -807,7 +812,7 @@ export default function App() {
   };
 
   const status = sessionEnded
-    ? { text: "Session ended — run /whiteboard to start a new one", cls: "off" }
+    ? { text: "Session ended — run /skiss to start a new one", cls: "off" }
     : !connected
       ? { text: `Reconnecting to ${host}…`, cls: "off" }
     : finishing
@@ -931,6 +936,8 @@ export default function App() {
         onCancelAnnotate={annotate.cancelAnnotate}
         onSubmitAnnotate={() => { void annotate.submitAnnotate(); }}
         onOpenSettings={() => { setSettingsOpen(true); void voice.loadVoiceStatus(); }}
+        resolvedTheme={theme.resolved}
+        onToggleTheme={theme.toggle}
         onCancel={cancelSession}
         onOpenFinish={openFinishModal}
       />
@@ -939,6 +946,8 @@ export default function App() {
         tab={settingsTab}
         setTab={setSettingsTab}
         onClose={() => setSettingsOpen(false)}
+        themePreference={theme.preference}
+        onSetThemePreference={theme.setPreference}
         host={host}
         staleServer={voice.staleServer}
         speed={speed}
@@ -1017,6 +1026,7 @@ export default function App() {
         <div className={`board ${annotate.annotating ? "annotating" : ""}`} ref={boardRef}>
           <Excalidraw
             excalidrawAPI={(a) => { window.__wbApi = a; setApi(a); }}
+            theme={theme.resolved}
             onChange={onBoardChange}
             onScrollChange={onCanvasScroll}
             onLinkOpen={(element, event) => {
@@ -1028,7 +1038,7 @@ export default function App() {
               }
             }}
             initialData={{ appState: { viewBackgroundColor: "#ffffff", currentItemFontFamily: 5 } }}
-            UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false } }}
+            UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, toggleTheme: true } }}
           />
           <AnnotateBar
             annotating={annotate.annotating}
