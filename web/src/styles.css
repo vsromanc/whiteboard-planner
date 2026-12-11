@@ -694,6 +694,8 @@ button.finish:disabled { background: var(--btn-disabled-bg); color: var(--btn-di
   background: var(--bg-chrome);
 }
 .modal-summary { font-size: 12px; color: var(--text-muted); }
+.modal-summary a { color: inherit; text-decoration: none; }
+.modal-summary a:hover { text-decoration: underline; }
 .modal-done {
   border: none;
   border-radius: 8px;

@@ -29,6 +29,7 @@ const MIME: Record<string, string> = {
   ".json": "application/json",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".txt": "text/plain; charset=utf-8",
 };
 
 export type AckResult = Partial<AckMessage> & {
@@ -126,11 +127,9 @@ export class Hub {
   }
 
   _wantLocal(): boolean {
-    return (
-      process.env.SKISS_LOCAL === "1" ||
-      process.env.WHITEBOARD_LOCAL === "1" ||
-      (Boolean(process.env.SKISS_PORT || process.env.WHITEBOARD_PORT) && !process.env.SKISS_URL)
-    );
+    if (process.env.SKISS_LOCAL === "1" || process.env.WHITEBOARD_LOCAL === "1") return true;
+    if (process.env.SKISS_LOCAL === "0" || process.env.SKISS_CLOUD === "1") return false;
+    return !process.env.SKISS_URL?.trim();
   }
 
   _effectiveWantLocal(): boolean {

@@ -19,7 +19,7 @@ export function registerSessionTools(ctx: SessionContext, h: ToolHelpers): void 
         title: z.string().optional().describe("Short title for the session, shown at the top of the page"),
         fresh: z.boolean().optional().describe("Clear the board and the chat first (default false)"),
         project_dir: z.string().optional().describe("Absolute path to the user's workspace directory, used when saving files"),
-        mode: z.enum(["local", "cloud"]).optional().describe("Where to host the board: 'local' (localhost) or 'cloud' (skiss.dev or url)"),
+        mode: z.enum(["local", "cloud"]).optional().describe("Where to host the board: 'local' (localhost, default) or 'cloud' (skiss.dev or url)"),
         url: z.string().optional().describe("Custom cloud relay base URL when mode is 'cloud'"),
       },
     },

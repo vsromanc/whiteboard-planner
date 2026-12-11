@@ -31,6 +31,7 @@ const MIME: Record<string, string> = {
   ".png": "image/png",
   ".gif": "image/gif",
   ".ico": "image/x-icon",
+  ".txt": "text/plain; charset=utf-8",
 };
 
 const envNum = (name: string, fallback: number): number => {

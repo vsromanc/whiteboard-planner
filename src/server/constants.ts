@@ -10,6 +10,7 @@ export const MIME_TYPES: Record<string, string> = {
   ".png": "image/png",
   ".gif": "image/gif",
   ".ico": "image/x-icon",
+  ".txt": "text/plain; charset=utf-8",
 };
 
 export const IMAGE_EXT_MIME: Record<string, string> = {

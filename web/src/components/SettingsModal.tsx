@@ -343,7 +343,8 @@ export function SettingsModal({
         </div>
         <div className="modal-footer">
           <span className="modal-summary">
-            Voice: {PROVIDER_NAMES[tts]} · Speed: {speed === 0.5 ? "Slow" : speed === 2 ? "Fast" : "Normal"}
+            Voice: {PROVIDER_NAMES[tts]} · Speed: {speed === 0.5 ? "Slow" : speed === 2 ? "Fast" : "Normal"} ·{" "}
+            <a href="/THIRD_PARTY_LICENSES.txt" target="_blank" rel="noreferrer">Open source licenses</a>
           </span>
           <button type="button" className="modal-done" onClick={onClose}>Done</button>
         </div>

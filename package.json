@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.8.0",
   "type": "module",
-  "description": "Skiss: plan with AI on a shared Excalidraw whiteboard",
+  "description": "Skiss: plan with AI on a shared whiteboard",
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p tsconfig.web.json",
     "build": "npm run typecheck && npm run build:server && npm run build:cloud && npm run build:web",
@@ -22,7 +22,7 @@
   },
   "devDependencies": {
     "@dagrejs/dagre": "^3.1.4",
-    "@excalidraw/excalidraw": "^0.18.1",
+    "@excalidraw/excalidraw": "0.18.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",

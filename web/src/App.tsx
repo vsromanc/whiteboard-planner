@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { CaptureUpdateAction, Excalidraw, serializeAsJSON } from "@excalidraw/excalidraw";
+import { CaptureUpdateAction, Excalidraw, MainMenu, serializeAsJSON } from "@excalidraw/excalidraw";
 import type { AppState, BinaryFileData, DataURL, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import type { ExcalidrawElement, FileId } from "@excalidraw/excalidraw/element/types";
 import "@excalidraw/excalidraw/index.css";
@@ -1038,8 +1038,24 @@ export default function App() {
               }
             }}
             initialData={{ appState: { viewBackgroundColor: "#ffffff", currentItemFontFamily: 5 } }}
+            aiEnabled={false}
             UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, toggleTheme: true } }}
-          />
+          >
+            <MainMenu>
+              <MainMenu.DefaultItems.Export />
+              <MainMenu.DefaultItems.SaveAsImage />
+              <MainMenu.DefaultItems.SearchMenu />
+              <MainMenu.DefaultItems.Help />
+              <MainMenu.DefaultItems.ClearCanvas />
+              <MainMenu.Separator />
+              <MainMenu.DefaultItems.ToggleTheme />
+              <MainMenu.DefaultItems.ChangeCanvasBackground />
+              <MainMenu.Separator />
+              <MainMenu.ItemLink href="/THIRD_PARTY_LICENSES.txt" target="_blank" rel="noreferrer">
+                Open source licenses
+              </MainMenu.ItemLink>
+            </MainMenu>
+          </Excalidraw>
           <AnnotateBar
             annotating={annotate.annotating}
             hasSubmittedAnnotations={annotate.hasSubmittedAnnotations}

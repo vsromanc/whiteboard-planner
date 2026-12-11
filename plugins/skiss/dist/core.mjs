@@ -8625,7 +8625,8 @@ var MIME = {
   ".woff2": "font/woff2",
   ".json": "application/json",
   ".svg": "image/svg+xml",
-  ".png": "image/png"
+  ".png": "image/png",
+  ".txt": "text/plain; charset=utf-8"
 };
 var Hub = class {
   webRoot;
@@ -8695,7 +8696,9 @@ var Hub = class {
     return this.mode === "relay" ? this.remoteClientCount > 0 : this.clients.size > 0;
   }
   _wantLocal() {
-    return process.env.SKISS_LOCAL === "1" || process.env.WHITEBOARD_LOCAL === "1" || Boolean(process.env.SKISS_PORT || process.env.WHITEBOARD_PORT) && !process.env.SKISS_URL;
+    if (process.env.SKISS_LOCAL === "1" || process.env.WHITEBOARD_LOCAL === "1") return true;
+    if (process.env.SKISS_LOCAL === "0" || process.env.SKISS_CLOUD === "1") return false;
+    return !process.env.SKISS_URL?.trim();
   }
   _effectiveWantLocal() {
     if (this.preferredMode === "local") return true;
@@ -10549,7 +10552,7 @@ function registerSessionTools(ctx, h) {
         title: z2.string().optional().describe("Short title for the session, shown at the top of the page"),
         fresh: z2.boolean().optional().describe("Clear the board and the chat first (default false)"),
         project_dir: z2.string().optional().describe("Absolute path to the user's workspace directory, used when saving files"),
-        mode: z2.enum(["local", "cloud"]).optional().describe("Where to host the board: 'local' (localhost) or 'cloud' (skiss.dev or url)"),
+        mode: z2.enum(["local", "cloud"]).optional().describe("Where to host the board: 'local' (localhost, default) or 'cloud' (skiss.dev or url)"),
         url: z2.string().optional().describe("Custom cloud relay base URL when mode is 'cloud'")
       }
     },

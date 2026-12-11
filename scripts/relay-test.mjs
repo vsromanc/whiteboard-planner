@@ -33,6 +33,7 @@ cloud.stderr.on("data", (d) => process.stderr.write(`[cloud-err] ${d}`));
 
 let client1 = null;
 let client2 = null;
+let clientDefault = null;
 let cloud2 = null;
 let wsBadToken = null;
 let wsMissing = null;
@@ -345,6 +346,28 @@ try {
     /http:\/\/127\.0\.0\.1:8789\/s\/[A-Za-z0-9_-]+#[A-Za-z0-9]+/.test(switchedCloudText),
     `open(mode: "cloud", url) switches to target relay (${switchedCloudText.split("\n")[0]})`,
   );
+
+  // 7. Default mode without env vars opens localhost
+  const defaultEnv = { ...process.env, SKISS_NO_OPEN: "1", SKISS_NO_WATCH: "1" };
+  delete defaultEnv.SKISS_URL;
+  delete defaultEnv.SKISS_LOCAL;
+  delete defaultEnv.WHITEBOARD_LOCAL;
+  delete defaultEnv.SKISS_CLOUD;
+  delete defaultEnv.SKISS_PORT;
+  delete defaultEnv.WHITEBOARD_PORT;
+  const tDefault = new StdioClientTransport({
+    command: "node",
+    args: ["plugins/skiss/dist/server.mjs"],
+    env: defaultEnv,
+    stderr: "pipe",
+  });
+  clientDefault = new Client({ name: "relay-test-default", version: "0" });
+  await clientDefault.connect(tDefault);
+  const defaultOpenText = (await clientDefault.callTool({ name: "open", arguments: { title: "Default Local", fresh: true } })).content[0].text;
+  check(
+    /http:\/\/localhost:\d+\//.test(defaultOpenText),
+    `default mode without env vars opens localhost (${defaultOpenText.split("\n")[0]})`,
+  );
 } finally {
   try { wsClient?.close(); } catch { /* ignore */ }
   try { wsClient2?.close(); } catch { /* ignore */ }
@@ -354,6 +377,7 @@ try {
   try { wsMissing?.close(); } catch { /* ignore */ }
   try { await client1?.close(); } catch { /* ignore */ }
   try { await client2?.close(); } catch { /* ignore */ }
+  try { await clientDefault?.close(); } catch { /* ignore */ }
   try { await cloud2?.close(); } catch { /* ignore */ }
   try { cloud.kill("SIGTERM"); } catch { /* ignore */ }
 }

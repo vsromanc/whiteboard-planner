@@ -6,15 +6,23 @@ import path from "node:path";
 const outDir = path.resolve("plugins/skiss/dist/web");
 
 // Ship Excalidraw's hand-drawn fonts with the page so the board works offline.
-// Xiaolai (CJK, 13 MB) is left out; Excalidraw falls back to its CDN for it.
-function copyFonts(): Plugin {
+// Xiaolai (CJK, 13 MB) is skipped by default so the committed plugin bundle stays
+// lightweight (Excalidraw falls back to esm.sh for CJK); set
+// SKISS_INCLUDE_CJK_FONTS=1 (e.g. in Dockerfile) to self-host all fonts.
+function copyAssets(): Plugin {
   return {
-    name: "copy-excalidraw-fonts",
+    name: "copy-skiss-assets",
     closeBundle() {
+      const includeCjk = process.env.SKISS_INCLUDE_CJK_FONTS === "1";
       const src = path.resolve("node_modules/@excalidraw/excalidraw/dist/prod/fonts");
       for (const family of fs.readdirSync(src)) {
-        if (family === "Xiaolai") continue;
+        if (family === "Xiaolai" && !includeCjk) continue;
         fs.cpSync(path.join(src, family), path.join(outDir, "fonts", family), { recursive: true });
+      }
+      const notices = path.resolve("THIRD_PARTY_LICENSES.txt");
+      if (fs.existsSync(notices)) {
+        fs.copyFileSync(notices, path.join(outDir, "THIRD_PARTY_LICENSES.txt"));
+        fs.copyFileSync(notices, path.resolve("plugins/skiss/THIRD_PARTY_LICENSES.txt"));
       }
     },
   };
@@ -22,7 +30,7 @@ function copyFonts(): Plugin {
 
 export default defineConfig({
   root: "web",
-  plugins: [react(), copyFonts()],
+  plugins: [react(), copyAssets()],
   define: { "process.env.IS_PREACT": JSON.stringify("false") },
   build: { outDir, emptyOutDir: true, chunkSizeWarningLimit: 5000 },
   server: { proxy: { "/ws": { target: "ws://localhost:3737", ws: true } } },

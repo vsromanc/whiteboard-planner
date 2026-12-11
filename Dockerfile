@@ -8,9 +8,10 @@ COPY src ./src
 COPY web ./web
 COPY vite.config.ts ./
 COPY tsconfig*.json ./
+COPY THIRD_PARTY_LICENSES.txt ./
 COPY docs/demo.gif ./docs/demo.gif
 
-RUN npm run build:cloud && npm run build:web && npm prune --omit=dev
+RUN npm run build:cloud && SKISS_INCLUDE_CJK_FONTS=1 npm run build:web && npm prune --omit=dev
 
 ENV NODE_ENV=production PORT=8080 HOST=0.0.0.0
 EXPOSE 8080
